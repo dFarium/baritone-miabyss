@@ -98,7 +98,8 @@ Para 2.000.000 de bloques, unas 41 capas de 128 × 128 × 3 (≈ 122 bloques de 
 3. **Silk Touch.** Reparar con stone exige obtener stone y no cobblestone: un pico con Silk Touch o un suministro aparte.
 4. **Prioridad de minerales caídos.** Seguida al pie de la letra provoca paradas constantes. Propongo un umbral por cantidad, distancia y tiempo restante del objeto.
 5. **Lease y latencia.** El worker debe detenerse con un margen antes de que venza el lease, usando su reloj monótono.
-6. **Dónde se ejecuta.** La especificación prohíbe el servidor público, pero no dice dónde está el volumen de 2.000.000 de bloques. El mod llevará una lista de servidores permitidos, vacía por defecto salvo localhost.
+6. **Dónde se ejecuta.** Resuelto el 2026-12-23: en un servidor propio del usuario, clon de Mine in Abyss. El worker llevará una lista de servidores permitidos: localhost y ese servidor.
+   - Varios plugins de la configuración son de pago o privados (Nexo, ModelEngine, MythicMobs Premium y otros). El clon necesita sus propias licencias o prescindir de ellos.
 
 ## 8. Plan por partes
 
