@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "mining-probe-selftest",
+  "version": "0",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.miningprobe.selftest.SelfTest"] },
+  "depends": { "mining-probe": "*" }
+}

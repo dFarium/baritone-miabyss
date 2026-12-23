@@ -1,0 +1,49 @@
+plugins {
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+}
+
+group = 'dev.miningprobe'
+base { archivesName = "mining-probe-mc${minecraft_version}" }
+
+// Autotest: mina solo en 127.0.0.1 para comprobar el registro. Nunca forma parte del jar publicado.
+sourceSets {
+	selftest {
+		compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+		runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${minecraft_version}"
+	mappings loom.officialMojangMappings()
+	modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+}
+
+processResources {
+	def version = project.version
+	inputs.property 'version', version
+	filesMatching('fabric.mod.json') { expand 'version': version }
+}
+
+tasks.withType(JavaCompile).configureEach { options.release = 21 }
+
+def selftestJar = tasks.register('selftestJar', Jar) {
+	from sourceSets.selftest.output
+	archiveClassifier = 'selftest-dev'
+	destinationDirectory = layout.buildDirectory.dir('devlibs')
+}
+
+def remapSelftestJar = tasks.register('remapSelftestJar', net.fabricmc.loom.task.RemapJarTask) {
+	inputFile = selftestJar.flatMap { it.archiveFile }
+	classpath.from sourceSets.selftest.compileClasspath
+	archiveClassifier = 'selftest'
+	destinationDirectory = layout.buildDirectory.dir('selftest')
+	addNestedDependencies = false
+}
+
+// Cliente real con el jar final, igual que en el launcher.
+tasks.register('selftestClient', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+	mods.from remapSelftestJar
+	runDir = layout.projectDirectory.dir('run')
+	programArgs.addAll '--quickPlayMultiplayer', "127.0.0.1:${findProperty('selftestPort') ?: 25665}", '--width', '640', '--height', '360'
+}

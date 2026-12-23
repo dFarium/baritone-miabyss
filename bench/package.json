@@ -1,0 +1,19 @@
+{
+  "name": "mining-bench",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "up": "node src/cli.ts up",
+    "kit": "node src/cli.ts kit",
+    "verify": "node src/cli.ts verify",
+    "analyze": "node src/analyze-cli.ts",
+    "probe:selftest": "node src/probe-selftest.ts --mc=1.21.11 --ports=100",
+    "test": "node --test \"test/*.test.ts\"",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
