@@ -8,7 +8,7 @@
     "kit": "node src/cli.ts kit",
     "verify": "node src/cli.ts verify",
     "analyze": "node src/analyze-cli.ts",
-    "probe:selftest": "node src/probe-selftest.ts --mc=1.21.11 --ports=100",
+    "probe:selftest": "node src/probe-selftest.ts --mc=1.21.11 --ports=100 && node src/probe-selftest.ts --mc=26.3 --ports=100",
     "test": "node --test \"test/*.test.ts\"",
     "check": "tsc --noEmit"
   },

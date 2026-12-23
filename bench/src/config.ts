@@ -8,9 +8,11 @@ const flag = (name: string): string | undefined =>
 
 /** `--mc=1.21.11` elige otra versión; cada una usa su propio mundo. */
 export const MINECRAFT_VERSION = flag("mc") ?? "26.3";
-export const SERVER_DIR = join(RUNTIME_DIR, MINECRAFT_VERSION === "26.3" ? "server" : `server-${MINECRAFT_VERSION}`);
 /** `--ports=100` desplaza todos los puertos, para convivir con otro servidor abierto. */
 const OFFSET = Number(flag("ports") ?? 0);
+/** Un servidor desplazado nunca comparte carpeta con el normal: pisaría su configuración y su mundo. */
+export const SERVER_DIR = join(RUNTIME_DIR,
+  MINECRAFT_VERSION === "26.3" && OFFSET === 0 ? "server" : `server-${MINECRAFT_VERSION}${OFFSET ? `-p${OFFSET}` : ""}`);
 
 /** Todo escucha solo en localhost: el servidor no autentica jugadores. */
 export const HOST = "127.0.0.1";

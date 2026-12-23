@@ -10,7 +10,7 @@ import { Rcon } from "./rcon.ts";
 
 const run = promisify(execFile);
 
-async function findJava(): Promise<string> {
+export async function findJava(): Promise<string> {
   const candidates: string[] = [];
   if (process.env.JAVA_HOME) candidates.push(join(process.env.JAVA_HOME, "bin", "java.exe"));
   const adoptium = join(process.env.ProgramFiles ?? "C:\\Program Files", "Eclipse Adoptium");

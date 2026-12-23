@@ -1,0 +1,13 @@
+name: BenchProbe
+version: 0.1.0
+main: dev.benchprobe.BenchProbe
+api-version: '1.21.11'
+description: Registra roturas y duración de ticks desde el servidor durante una corrida del benchmark
+commands:
+  bench:
+    description: Inicia o detiene el registro
+    usage: /bench start <nombre> | /bench stop
+    permission: benchprobe.admin
+permissions:
+  benchprobe.admin:
+    default: op

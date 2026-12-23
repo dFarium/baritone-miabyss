@@ -1,0 +1,15 @@
+plugins { id 'java' }
+
+version = '0.1.0'
+
+repositories {
+	mavenCentral()
+	maven { url = 'https://repo.papermc.io/repository/maven-public/' }
+}
+
+dependencies { compileOnly 'io.papermc.paper:paper-api:26.3.build.278-stable' }
+
+// Nombre sin versión: así una copia nueva siempre reemplaza a la anterior.
+jar { archiveFileName = 'bench-probe.jar' }
+
+tasks.withType(JavaCompile).configureEach { options.release = 25 }
