@@ -4,6 +4,7 @@ import net.fabricmc.api.ClientModInitializer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.ItemStack;
 
 /** Rompe bloques al alcance durante unos segundos y cierra el juego. Solo contra 127.0.0.1. */
@@ -41,7 +42,7 @@ public final class SelfTest implements ClientModInitializer {
 		if (warmup++ < WARMUP_TICKS) return;
 		if (ticks == MINING_TICKS - 20) {
 			for (var entity : mc.level.entitiesForRendering()) {
-				if (entity.getType() == net.minecraft.world.entity.EntityType.COW) mc.gameMode.attack(mc.player, entity);
+				if (BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).getPath().equals("cow")) mc.gameMode.attack(mc.player, entity);
 			}
 		}
 		if (ticks++ >= MINING_TICKS) return;

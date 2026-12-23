@@ -2,8 +2,10 @@ package dev.miningprobe;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import java.util.Objects;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -55,14 +57,17 @@ final class Describe {
 		return text.length() <= MAX_TEXT ? text : text.substring(0, MAX_TEXT) + "…";
 	}
 
+	private static boolean isChanged(ItemStack stack, DataComponentType<?> type) {
+		return !Objects.equals(stack.get(type), stack.getPrototype().get(type));
+	}
+
 	static JsonObject item(ItemStack stack) {
 		JsonObject json = new JsonObject();
 		json.addProperty("id", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
 		if (stack.getCount() != 1) json.addProperty("count", stack.getCount());
 		if (stack.isDamageableItem()) json.addProperty("damage", stack.getDamageValue() + "/" + stack.getMaxDamage());
-		var changed = stack.getComponentsPatch();
 		// Componentes que distinguen un objeto personalizado de uno vanilla.
-		if (changed.get(DataComponents.ITEM_MODEL) != null) {
+		if (isChanged(stack, DataComponents.ITEM_MODEL)) {
 			json.addProperty("model", String.valueOf(stack.get(DataComponents.ITEM_MODEL)));
 		}
 		if (stack.has(DataComponents.CUSTOM_MODEL_DATA)) {
@@ -71,7 +76,7 @@ final class Describe {
 		if (stack.has(DataComponents.CUSTOM_DATA)) {
 			json.addProperty("customData", limit(String.valueOf(stack.get(DataComponents.CUSTOM_DATA))));
 		}
-		if (stack.has(DataComponents.CUSTOM_NAME) || changed.get(DataComponents.ITEM_NAME) != null) {
+		if (stack.has(DataComponents.CUSTOM_NAME) || isChanged(stack, DataComponents.ITEM_NAME)) {
 			json.addProperty("name", text(stack.getHoverName()));
 		}
 		if (stack.isEnchanted()) {
@@ -87,7 +92,7 @@ final class Describe {
 		}
 		var container = stack.get(DataComponents.CONTAINER);
 		if (container != null) {
-			json.addProperty("containerStacks", container.nonEmptyStream().count());
+			json.addProperty("containerStacks", Compat.filledSlots(container));
 		}
 		return json;
 	}

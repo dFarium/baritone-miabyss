@@ -3,6 +3,7 @@ package dev.miningprobe;
 import com.google.gson.JsonObject;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 
 /** Cambios que el jugador ve en su mundo, con el motivo. Solo se usa desde el hilo del juego. */
 public final class BlockTap {
@@ -37,7 +38,7 @@ public final class BlockTap {
 			predictedFrom = from;
 		}
 		ProbeLog.guard(() -> {
-			if (!Sampler.isNear(pos.getCenter(), 16)) return;
+			if (!Sampler.isNear(Vec3.atCenterOf(pos), 16)) return;
 			JsonObject e = ProbeLog.event("blockVisible");
 			e.add("pos", Describe.pos(pos));
 			e.addProperty("from", Describe.state(from));

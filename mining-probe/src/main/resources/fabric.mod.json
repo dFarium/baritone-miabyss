@@ -7,5 +7,5 @@
   "environment": "client",
   "license": "All-Rights-Reserved",
   "mixins": ["mining-probe.mixins.json"],
-  "depends": { "fabricloader": ">=0.18.4", "minecraft": "1.21.11", "java": ">=21" }
+  "depends": { "fabricloader": ">=0.18.4", "minecraft": "${minecraft}", "java": ">=${java}" }
 }

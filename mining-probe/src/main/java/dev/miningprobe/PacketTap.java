@@ -2,7 +2,6 @@ package dev.miningprobe;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import dev.miningprobe.mixin.InteractAccess;
 import java.util.List;
 import java.util.Locale;
 import net.minecraft.core.BlockPos;
@@ -159,6 +158,15 @@ public final class PacketTap {
 	}
 
 	private static void handleOutbound(Packet<?> packet) {
+		// Permite distinguir un mob que ataca de uno que responde a un golpe.
+		Integer entity = Compat.interactedEntity(packet);
+		if (entity != null) {
+			JsonObject e = ProbeLog.event("interactEntity");
+			e.addProperty("entity", entity);
+			Sampler.describeHeld(e);
+			ProbeLog.write(e);
+			return;
+		}
 		switch (packet) {
 			case ServerboundPlayerActionPacket p -> {
 				JsonObject e = ProbeLog.event("action");
@@ -170,23 +178,16 @@ public final class PacketTap {
 			}
 			case ServerboundUseItemPacket p -> {
 				JsonObject e = ProbeLog.event("useItem");
-				e.addProperty("hand", p.getHand().name());
-				e.addProperty("seq", p.getSequence());
+				e.addProperty("hand", Compat.hand(p).name());
+				e.addProperty("seq", Compat.sequence(p));
 				Sampler.describeHeld(e);
 				ProbeLog.write(e);
 			}
 			case ServerboundUseItemOnPacket p -> {
 				JsonObject e = ProbeLog.event("useItemOn");
-				e.addProperty("hand", p.getHand().name());
-				e.addProperty("seq", p.getSequence());
-				e.add("pos", Describe.pos(p.getHitResult().getBlockPos()));
-				Sampler.describeHeld(e);
-				ProbeLog.write(e);
-			}
-			// Permite distinguir un mob que ataca de uno que responde a un golpe.
-			case ServerboundInteractPacket p -> {
-				JsonObject e = ProbeLog.event("interactEntity");
-				e.addProperty("entity", ((InteractAccess) p).miningProbe$entityId());
+				e.addProperty("hand", Compat.hand(p).name());
+				e.addProperty("seq", Compat.sequence(p));
+				e.add("pos", Describe.pos(Compat.hit(p).getBlockPos()));
 				Sampler.describeHeld(e);
 				ProbeLog.write(e);
 			}
@@ -196,7 +197,7 @@ public final class PacketTap {
 				e.addProperty("state", p.stateId());
 				e.addProperty("slot", p.slotNum());
 				e.addProperty("button", p.buttonNum());
-				e.addProperty("mode", p.clickType().name());
+				e.addProperty("mode", Compat.clickMode(p));
 				ProbeLog.write(e);
 			}
 			case ServerboundContainerClosePacket p -> {
@@ -214,7 +215,7 @@ public final class PacketTap {
 	}
 
 	private static void blockUpdate(BlockPos pos, BlockState state) {
-		if (!Sampler.isNear(pos.getCenter(), BLOCK_RADIUS)) return;
+		if (!Sampler.isNear(Vec3.atCenterOf(pos), BLOCK_RADIUS)) return;
 		JsonObject e = ProbeLog.event("blockUpdate");
 		e.add("pos", Describe.pos(pos));
 		e.addProperty("state", Describe.state(state));

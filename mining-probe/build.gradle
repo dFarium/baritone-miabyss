@@ -1,9 +1,27 @@
 plugins {
-	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+	id 'net.fabricmc.fabric-loom' version "${loom_version}" apply false
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}" apply false
 }
 
+// Desde 26.1 el juego se publica sin ofuscar: no hay mappings ni remapeo.
+def versions = [
+	'1.21.11': [obfuscated: true, java: 21, loader: '0.18.4', jvm: []],
+	// jvm: opciones del manifiesto de Mojang. `runClient` las pasa, pero ClientProductionRunTask no, y sin
+	// StackShadowPages el juego se cierra al arrancar más de la mitad de las veces (0xC0000005).
+	'26.3'   : [obfuscated: false, java: 25, loader: '0.20.1', jvm: ['-XX:StackShadowPages=32',
+		'--enable-native-access=ALL-UNNAMED', '--add-exports', 'java.base/jdk.internal.misc=ALL-UNNAMED']],
+]
+def target = versions[mc]
+if (target == null) throw new GradleException("Versión no soportada: ${mc}. Opciones: ${versions.keySet()}")
+
+apply plugin: target.obfuscated ? 'net.fabricmc.fabric-loom-remap' : 'net.fabricmc.fabric-loom'
+
 group = 'dev.miningprobe'
-base { archivesName = "mining-probe-mc${minecraft_version}" }
+base { archivesName = "mining-probe-mc${mc}" }
+layout.buildDirectory = file("build/${mc}")
+
+// Lo que cambia entre versiones vive en src/mc-<versión>; el resto es común.
+sourceSets.main.java.srcDir "src/mc-${mc}/java"
 
 // Autotest: mina solo en 127.0.0.1 para comprobar el registro. Nunca forma parte del jar publicado.
 sourceSets {
@@ -14,36 +32,45 @@ sourceSets {
 }
 
 dependencies {
-	minecraft "com.mojang:minecraft:${minecraft_version}"
-	mappings loom.officialMojangMappings()
-	modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+	minecraft "com.mojang:minecraft:${mc}"
+	if (target.obfuscated) {
+		mappings loom.officialMojangMappings()
+		modImplementation "net.fabricmc:fabric-loader:${target.loader}"
+	} else {
+		implementation "net.fabricmc:fabric-loader:${target.loader}"
+	}
 }
 
 processResources {
-	def version = project.version
-	inputs.property 'version', version
-	filesMatching('fabric.mod.json') { expand 'version': version }
+	def values = [version: project.version, minecraft: mc, java: target.java,
+		extraMixins: target.obfuscated ? '"InteractAccess", ' : '']
+	inputs.properties values
+	filesMatching(['fabric.mod.json', '*.mixins.json']) { expand values }
 }
 
-tasks.withType(JavaCompile).configureEach { options.release = 21 }
+tasks.withType(JavaCompile).configureEach { options.release = target.java }
 
 def selftestJar = tasks.register('selftestJar', Jar) {
 	from sourceSets.selftest.output
-	archiveClassifier = 'selftest-dev'
-	destinationDirectory = layout.buildDirectory.dir('devlibs')
-}
-
-def remapSelftestJar = tasks.register('remapSelftestJar', net.fabricmc.loom.task.RemapJarTask) {
-	inputFile = selftestJar.flatMap { it.archiveFile }
-	classpath.from sourceSets.selftest.compileClasspath
-	archiveClassifier = 'selftest'
+	archiveClassifier = target.obfuscated ? 'selftest-dev' : 'selftest'
 	destinationDirectory = layout.buildDirectory.dir('selftest')
-	addNestedDependencies = false
+}
+def selftestMod = selftestJar
+if (target.obfuscated) {
+	selftestMod = tasks.register('remapSelftestJar', net.fabricmc.loom.task.RemapJarTask) {
+		inputFile = selftestJar.flatMap { it.archiveFile }
+		classpath.from sourceSets.selftest.compileClasspath
+		archiveClassifier = 'selftest'
+		destinationDirectory = layout.buildDirectory.dir('selftest')
+		addNestedDependencies = false
+	}
 }
 
 // Cliente real con el jar final, igual que en el launcher.
 tasks.register('selftestClient', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
-	mods.from remapSelftestJar
-	runDir = layout.projectDirectory.dir('run')
+	// -PsinMods arranca el juego solo con el loader, para aislar fallos que no son del mod.
+	if (project.hasProperty('sinMods')) mods.setFrom() else mods.from selftestMod
+	runDir = layout.projectDirectory.dir("run/${mc}")
+	jvmArgs.addAll target.jvm
 	programArgs.addAll '--quickPlayMultiplayer', "127.0.0.1:${findProperty('selftestPort') ?: 25665}", '--width', '640', '--height', '360'
 }

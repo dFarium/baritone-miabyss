@@ -44,7 +44,7 @@ public final class Sampler {
 			if (announced != player) {
 				announced = player;
 				EntityScout.reset();
-				player.displayClientMessage(Component.literal("[mining-probe] registrando en esta PC"), false);
+				Compat.showLocalMessage(player, Component.literal("[mining-probe] registrando en esta PC"));
 			}
 			EntityScout.tick(mc.level, player);
 			if (ProbeLog.clientTick - lastBreakTick <= ACTIVE_TICKS || mc.options.keyAttack.isDown()) tick(mc, player);
@@ -71,7 +71,7 @@ public final class Sampler {
 		e.addProperty("onGround", player.onGround());
 		e.add("rot", Describe.array(Describe.round(player.getYRot()), Describe.round(player.getXRot())));
 		e.addProperty("attack", mc.options.keyAttack.isDown());
-		e.addProperty("screen", mc.screen != null);
+		e.addProperty("screen", Compat.screenOpen(mc));
 		e.addProperty("fps", mc.getFps());
 		haste(e, player);
 		if (mc.gameMode != null) {
