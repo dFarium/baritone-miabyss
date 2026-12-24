@@ -139,10 +139,17 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [ ] 9 mochilas por worker. Minerales primero, luego la cuota de stone.
 
 ### Depósitos (§11)
+- [x] Investigada la maldición y las formas de subir: [docs/09](docs/09-maldicion-y-subida.md). La escalera de mano queda descartada.
+- [x] 👤 Depósito definitivo: uno fijo al fondo, fuera del área, con rampa.
+- [ ] Medir cuánto cuesta un viaje al fondo y decidir si compensan depósitos temporales.
 - [ ] Contenedores por categoría, estación de espera y zonas seguras.
 - [ ] Depositar, reabastecerse y volver.
+- [ ] Cadencia máxima configurable en el worker, para poder bajarla en marcha.
+- [ ] Cuota de stone de 34.560 entre todos; al llegar, soltar solo la piedra sobrante sin volver a recogerla (aprobado por el usuario).
+- [ ] Destruir la piedra sobrante con lava en un hueco del suelo, con un cubo por worker.
 - [ ] Política de saturación: **nunca descartar minerales**; si no cabe nada más, parar y avisar.
 - [ ] Pruebas, en el orden propuesto por el usuario (2026-12-24):
+  0. Código del paso 1 escrito, compilado y con pruebas automáticas. **Faltan las 7 corridas** de docs/08, cuando el PC esté libre.
   1. **Cofre sin fondo** (se vacía solo y cuenta lo recibido): ir, depositar, volver y seguir donde estaba, sin perder nada en el suelo durante el viaje.
   2. **Varios cofres reales por categoría:** al llenarse uno, pasar al siguiente. Incluye el cofre que se llena a mitad de una transferencia.
   3. **Todos llenos:** parar y avisar sin tirar nada, y reanudar cuando haya sitio.
@@ -172,16 +179,21 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 
 ## Parte 7: orquestador (.NET 10, PostgreSQL)
 
-- [ ] Contratos versionados de los 17 mensajes (§19), con identificador, reintentos, deduplicación y orden.
-- [ ] Autenticación de workers. **Los workers no se conectan directamente a PostgreSQL.**
-- [ ] Registro, sesiones y heartbeats (§6).
-- [ ] Leases y generaciones de asignación: una asignación vieja no puede cambiar el estado de una nueva.
+Diseño: [docs/10](docs/10-orquestador.md). Se adelanta a la parte 6 mientras no se puede abrir Minecraft (usuario, 2026-12-24).
+
+- [x] Contratos versionados, con identificador, reintentos, deduplicación y orden. Faltan los de amenazas, pociones, muerte y saturación, que llegan con la parte 6.
+- [x] Autenticación de workers. **Los workers no se conectan directamente a PostgreSQL.**
+- [x] Registro, sesiones y heartbeats (§6).
+- [x] Leases y generaciones de asignación: una asignación vieja no puede cambiar el estado de una nueva.
 - [ ] Al perder la conexión o vencer el lease, el worker se detiene, con margen y reloj monótono.
 - [ ] Antes de reasignar un sector, confirmar que el worker anterior paró y revisar el terreno real.
 - [ ] Reparto: sectores de 16 × 16 (un chunk), pedidos por el usuario; 64 por pasada. Cada worker hace sectores vecinos. **Nadie baja hasta que el piso completo esté terminado y verificado** (regla del usuario, 2026-12-24).
 - [ ] Coordinar depósitos compartidos y minerales en los límites entre workers.
-- [ ] Órdenes idempotentes de pausa, reanudación y detención.
-- [ ] Esquema de la base de datos (§18). Métricas agregadas, sin una escritura por bloque.
+- [x] Órdenes idempotentes de pausa, reanudación y detención.
+- [ ] Repartir solo sectores alcanzables: quien ya bajó no puede subir 5 bloques para ir a otro.
+- [ ] Lugar de espera seguro: quien espera encima de un sector ajeno caería al excavarlo.
+- [ ] Cliente del orquestador en el mod ([docs/12](docs/12-mod-y-orquestador.md)): conectar, latir, detenerse solo a los 7 s y trabajar por sector asignado.
+- [x] Esquema de la base de datos (§18). Métricas agregadas, sin una escritura por bloque.
 - [ ] Docker Compose para orquestador, PostgreSQL y dashboard. Sin Redis, RabbitMQ ni Kafka.
 
 **Terminada cuando** varios workers se reparten un volumen y el sistema se recupera de una desconexión.
@@ -190,6 +202,7 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 
 - [ ] Proyectos: crear, coordenadas, tamaño de pasada y sector; pausar, reanudar y detener.
 - [ ] Progreso global, por capas y por sectores: volumen despejado, no bloques minados.
+- [ ] Cambiar en marcha cuántos workers trabajan y su cadencia, por si el staff pide bajarla (pedido del usuario, 2026-12-24).
 - [ ] Workers: estado, posición, sector, salud, hambre, durabilidad, Haste, inventario y conexión.
 - [ ] Logística: depósitos, estación de espera, zonas seguras y saturación.
 - [ ] Métricas: ritmo, bloques por poción, tiempos, latencia y tiempo restante.
@@ -209,10 +222,10 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 
 Nada automatizado se conecta al servidor de Mine in Abyss hasta completar los tres primeros puntos. `bench-client` sigue limitado a 127.0.0.1.
 
-- [ ] 👤 Límites concretos del staff: cuentas, horarios y zona.
+- [x] 👤 Límites del staff: amplios; avisarán si hay que bajar la cadencia (2026-12-24).
 - [ ] 👤 Confirmar que el permiso sigue vigente tras el reinicio de enero de 2027.
 - [ ] 👤 Coordenadas del área en el mapa nuevo.
-- [ ] 👤 Cuota de stone que se quiere guardar.
+- [x] 👤 Cuota de stone: unos 10 cofres dobles, 34.560 bloques. Todo lo demás se conserva.
 - [ ] 👤 Armar el depósito.
 - [ ] Reunir pociones, mochilas y picos: el servidor empieza de cero.
 - [ ] Comprobar la versión del servidor: 1.21.11 o 26.3.

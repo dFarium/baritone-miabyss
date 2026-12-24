@@ -10,8 +10,13 @@
 - `docs/06-adr-controlador.md`: decisión aprobada de controlador, carril, sectores y workers.
 - `docs/07-base-worker.md`: diseño de la base del worker (parte 6).
 - `docs/08-deposito.md`: diseño del depósito (parte 6).
+- `docs/09-maldicion-y-subida.md`: qué pasa al subir en cada capa y opciones para el depósito.
+- `docs/10-orquestador.md`: diseño del orquestador (parte 7), adelantado con permiso del usuario el 2026-12-24.
+- `docs/11-paredes.md`: diseño del mineral de las paredes y el parchado (parte 6).
+- `docs/12-mod-y-orquestador.md`: conexión del mod con el orquestador.
 - `docs/resultados/`: mediciones y sesiones analizadas.
 - `bench-client/`: mod que ejecuta los controladores del benchmark, incluido el propio. Solo actúa en 127.0.0.1.
+- `orchestrator/`: orquestador en .NET 10 con PostgreSQL. Pruebas desde esa carpeta: `dotnet test --solution Orchestrator.slnx`.
 - `bench-probe/`: plugin de Paper que registra roturas y MSPT desde el servidor (`/bench start <nombre>`, `/bench stop`).
 - `mining-probe/`: mod pasivo de registro para la instancia 1.21.11 del usuario. En el servidor real el usuario juega a mano; el mod nunca debe actuar, enviar paquetes ni mostrar lo que detecta.
 
@@ -19,7 +24,7 @@ Versión objetivo: **Minecraft 26.3** (Java 25). Decisión del usuario del 2026-
 
 Destino final: un servidor propio del usuario, clon de Mine in Abyss con la misma configuración pública, para jugar con amigos (aclarado el 2026-12-23). No es el servidor público.
 
-Actualización del 2026-12-23: el usuario informa que el staff de Mine in Abyss le aprobó usar la herramienta una sola vez, para completar el área que van a limpiar, con la condición de no sobrecargar el servidor. Las pruebas siguen siendo locales. Faltan los límites concretos del staff y confirmar que sigue vigente tras el reinicio de enero. Hasta tenerlos, nada automatizado se conecta a ese servidor, y `bench-client` conserva su bloqueo a 127.0.0.1.
+Actualización del 2026-12-23: el usuario informa que el staff de Mine in Abyss le aprobó usar la herramienta una sola vez, para completar el área que van a limpiar, con la condición de no sobrecargar el servidor. Las pruebas siguen siendo locales. Sobre los límites, el usuario aclaró el 2026-12-24 que son amplios y que le avisarán si debe bajar la cadencia. Falta confirmar que el permiso sigue vigente tras el reinicio de enero. Hasta tenerlo, nada automatizado se conecta a ese servidor, y `bench-client` conserva su bloqueo a 127.0.0.1.
 
 Antecedente contado por el usuario: ya usó 8 Baritone clásicos independientes, en horas con poca gente, más él minando con Haste, y no notó efecto en el servidor. Tampoco hubo problema con los objetos en el suelo: el servidor usa un plugin que los compacta. Interpreta que "no sobrecargar" se refiere sobre todo a no saturar de paquetes la conexión (interpretación suya, no confirmada por el staff). Requisito: ningún worker envía más paquetes que un jugador normal, y como máximo una rotura por tick.
 

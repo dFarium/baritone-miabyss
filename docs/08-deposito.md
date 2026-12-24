@@ -1,12 +1,14 @@
 # Parte 6: depósito
 
-Fecha: 2026-12-24. Diseño; sin probar. Cubre la especificación §10 (sin mochilas todavía) y §11.
+Fecha: 2026-12-24. Paso 1 escrito y compilado, **sin probar en el juego**. Cubre la especificación §10 (sin mochilas todavía) y §11.
 
 ## Dónde está
 
-- **En las pruebas, arriba**, al lado del área, con una escalera de mano hasta el piso (decisión del usuario, 2026-12-24).
-- **En la realidad, abajo**, en el fondo del volumen (dicho por el usuario ese día). El worker bajará lleno y subirá vacío.
-- En los dos casos hace falta un **hueco vertical fuera del área, con escalera en toda la altura**. Así Baritone sube y baja sin romper ni colocar nada, y no hay que alargarla en cada piso. En la realidad lo construye el usuario.
+- **En las pruebas, arriba**, al lado del área (decisión del usuario, 2026-12-24), con una rampa de peldaños hasta el piso.
+- **En la realidad, abajo**, en el fondo del volumen y **fuera de los límites del área** (usuario, 2026-12-24). Se llega por una rampa: ver [docs/09](09-maldicion-y-subida.md).
+- **Uno solo y fijo para empezar.** Los depósitos temporales quedan como mejora: acortan el viaje, pero alguien tiene que llevar después lo guardado hasta el fondo. Se deciden cuando se mida cuánto cuesta un viaje. Como el depósito es una lista de posiciones, añadirlos no obliga a rehacer nada.
+- **La escalera de mano queda descartada**: el servidor la prohíbe en las capas 1 a 3 y trepar gasta resistencia.
+- La posición del cofre y el punto donde pararse son datos: cambiar el depósito de sitio no cambia el programa.
 
 ## Cuándo va
 
@@ -16,6 +18,16 @@ Fecha: 2026-12-24. Diseño; sin probar. Cubre la especificación §10 (sin mochi
 ## Qué deja y qué conserva
 
 Conserva el pico, las pociones, la comida y **64 de piedra** para parchar (cantidad provisional). Deja todo lo demás.
+
+## Piedra sobrante
+
+Con la cuota llena, la piedra que se recoge al pasar hay que sacarla del inventario. Aprobado por el usuario (2026-12-24):
+
+1. **Primero, lo simple:** soltarla en una zona ya terminada, sin volver a recogerla. Desaparece sola a los 5 minutos.
+2. **Después, destruirla con lava.** Propuesta: cada worker lleva un cubo. En el suelo del piso abre un hueco de un bloque, pone la lava, tira la piedra y recoge la lava. El hueco la contiene y el bloque picado es del piso siguiente. En el último piso no se hace: ese bloque ya está fuera del área.
+   - Riesgos por probar: que el worker caiga dentro, que se queme algo valioso, que quede lava sin recoger y que el servidor no deje ponerla.
+   - Solo se tira cuando no quedan objetos valiosos cerca, y el piso no se cierra con lava puesta.
+3. **El cactus se descarta de momento:** necesita arena, no se puede poner sobre piedra y habría que moverlo en cada piso.
 
 ## Cómo deposita
 
@@ -37,8 +49,20 @@ Conserva el pico, las pociones, la comida y **64 de piedra** para parchar (canti
 | 4 | Varios workers en los mismos cofres | Nadie pierde nada si otro ocupa el hueco |
 | 5 | Mochilas | Lo mismo |
 
+## Corridas pendientes
+
+Desde `bench/`, de una en una y en este orden. Necesitan abrir Minecraft:
+
+1. `node src/team-cli.ts --ports=100 --workers=1 --prueba=rampa --rep=1`
+2. `node src/team-cli.ts --ports=100 --workers=1 --deposito --rep=1`
+3. `node src/team-cli.ts --ports=100 --workers=1 --deposito --prueba=lleno --rep=1`
+4. `node src/team-cli.ts --ports=100 --workers=1 --deposito --prueba=deposito-corte --rep=1`
+5. `node src/team-cli.ts --ports=100 --workers=1 --rep=1`
+6. `node src/team-cli.ts --ports=100 --workers=1 --prueba=visita-corte --rep=1`
+7. `node src/team-cli.ts --ports=100 --workers=2 --alto=7 --lento=W2:20 --rep=1`
+
 ## Por resolver
 
-- **Subir activa la maldición del Abismo.** En la primera capa, al subir 10 bloques netos da 5 s de hambre (hipótesis de docs/03, sin probar en el juego). Con el depósito en el fondo, cada vuelta a los pisos altos la activaría. Hay que mirar el efecto en la capa del área.
-- **Viajes largos en los primeros pisos:** hasta 147 bloques de escalera por trayecto. Hay que medir cuánto cuestan y si conviene un ascensor de agua para volver.
-- Los cofres en el fondo no pueden ocupar bloques que haya que excavar en el último piso, o ese piso se termina aparte.
+- **Traslados en equipo:** `safeX` mira la altura del jugador, así que en la superficie o en la rampa no sirve. Hay que resolverlo antes de usar el depósito con varios workers.
+
+- **Subir activa la maldición del Abismo**, con efectos mortales desde la capa 4. Opciones y recomendación en [docs/09](09-maldicion-y-subida.md).
