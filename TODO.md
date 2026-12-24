@@ -25,7 +25,7 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 
 **Lo siguiente, en orden:**
 
-1. Revisar las 2 repeticiones de la fase `H` (lanzadas el 2026-12-23 a las 22:15) y pasarlas a los resultados.
+1. Repetir la fase `H`: `npm run bench:par -- --instancias=4 --fase=H --rep=2` (unos 10 minutos). Se canceló el 2026-12-23 para cerrar el día.
 2. Un solo servidor para varios clientes, para llegar a 8 instancias.
 3. Fase B, empezando por la recogida de objetos: decide entre 3 × 5 y 5 × 5.
 4. Fases C y D.
