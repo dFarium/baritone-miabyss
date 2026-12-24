@@ -25,10 +25,9 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 
 **Lo siguiente, en orden:**
 
-1. **Recogida con Orey:** repetir `recogida` en `cartridge-orey`. Pasos: `countItems` solo cuenta cobblestone; debe contar también carbón, hierro crudo y grava, y compararlos con lo que soltó el servidor.
-2. **Fase C:** otras latencias.
-3. **8 clientes en un solo servidor**, como prueba propia del caso real.
-4. **ADR** de la parte 5.
+1. **Zona grande con Orey:** objetos con más de 3 minutos en el suelo.
+2. **8 clientes en un solo servidor**, como prueba propia del caso real.
+3. **ADR** de la parte 5.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -75,19 +74,19 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [x] Terreno con minerales, varias pasadas: 17,41 bloques/s y 0 restos.
 
 ### Fase C: red (§15)
-- [ ] 100 ms, 350 ms, 245 ± 20 ms y 245 ± 60 ms.
+- [x] 100 ms, 350 ms, 245 ± 20 ms y 245 ± 60 ms: mismo ritmo (18,91 bloques/s), 0 restos y 0 parpadeos. [Resultados](docs/resultados/2026-12-24-fase-c.md).
 
 ### Fase D: servidores (§14, §15) — [docs/04](docs/04-fases-b-y-d.md)
 - [x] Variantes escritas en `bench/src/variants.ts`, con hash fijado.
 - [x] Conectadas al benchmark (`--variante`); las cuatro arrancan.
 - [x] Vanilla y Cartridge rinden igual que Paper (18,91 bloques/s); con Orey, 17,33. 0 restos en las 12 corridas. [Resultados](docs/resultados/2026-12-24-fase-d.md).
 - [x] Orey: vetas en el 2,91 % de la piedra rota. Medido en las corridas, porque `/orey inspect` y `/orey simulate` exigen un jugador.
-- [ ] Recogida de mineral y grava con Orey (`recogida` en `cartridge-orey`).
+- [x] Recogida con Orey: 100 % de la piedra, el carbón, el hierro y la grava, a 15,35 bloques/s. [Resultados](docs/resultados/2026-12-24-recogida-orey.md).
 
 ### Preguntas que debe responder (docs/02 §1)
 - [x] P1: ¿cuánto logra Baritone? Unos 8,3 bloques/s con Haste II.
 - [x] P2: ¿cuánto quita la latencia? Casi nada entre 0 y 245 ms.
-- [x] P3: ¿qué causa el parpadeo? Con latencia estable, las vetas de Orey (97 % de los casos); sin Orey no aparece. Falta ver el efecto del jitter, en la fase C.
+- [x] P3: ¿qué causa el parpadeo? Con latencia estable, las vetas de Orey (97 % de los casos); sin Orey no aparece, tampoco con jitter de ±60 ms.
 - [x] P4: ¿qué ancho rinde más? De 3 a 7 casi igual (18,91 a 19,20); decide la recogida.
 - [x] P5: ¿cuánto rinde una poción de verdad? 3.433 bloques, sin contar el tiempo de beber.
 
@@ -124,7 +123,7 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 ### Reparación (§9)
 - [ ] Mineral en la pasada actual: extraer sin rellenar.
 - [ ] Mineral en pasadas futuras: dejarlo o reparar el suelo.
-- [ ] Mineral en las paredes: sacarlo, recogerlo y **parchar el hueco** (decisión del usuario del 2026-12-24). Solo dentro del límite autorizado. En la fase D quedaron unos 60 bloques por corrida, casi todos en las paredes.
+- [ ] Mineral en las paredes: sacarlo, recogerlo y **parchar el hueco** (decisión del usuario del 2026-12-24). Solo dentro del límite autorizado. Solo cuenta como pared el contorno del **área completa**, más el fondo final y el techo de la primera pasada; el límite con el sector de otro worker no se parcha. El worker debe conocer los dos límites. En la fase D quedaron unos 60 bloques por corrida, casi todos en las paredes.
 - [ ] Registrar y verificar las reparaciones pendientes. Reserva de bloques configurable.
 
 ### Inventario y mochilas (§10)
@@ -212,8 +211,8 @@ Son cálculos, no mediciones, salvo donde se indica. Las filas de tiempo suponen
 | Dato | Valor |
 |---|---|
 | Área | 128 × 128 × 147 = 2.408.448 bloques: 49 pasadas de 3, o 29 de 5 y una de 2 |
-| A 16,49 bloques/s (medido con 3 × 5, recogiendo todo) | 40,6 h de worker, unas 5,1 h con 8 |
-| Pociones a ese ritmo | Unas 812 |
+| A 15,35 bloques/s (medido con 3 × 5, vetas de Orey y recogiendo todo) | 43,6 h de worker, unas 5,4 h con 8 |
+| Pociones a ese ritmo | Unas 872 |
 | A 8,29 bloques/s (Baritone, medido) | 80,7 h de worker, unas 1.614 pociones |
 | Si se guarda todo | Unos 1.394 shulkers |
 

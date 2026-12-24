@@ -15,7 +15,11 @@ export interface ClientTick {
 
 export interface ServerEvent { readonly type: string; readonly pos: readonly [number, number, number]; readonly cancelled?: boolean; readonly state?: string }
 
-export interface PluginSummary { readonly ticks: number; readonly seconds: number; readonly breaks: number; readonly msptP95: number }
+export interface PluginSummary { readonly ticks: number; readonly seconds: number; readonly breaks: number; readonly msptP95: number;
+  /** Objeto -> cantidad que apareció durante la corrida, y que sigue en el suelo al parar. */
+  readonly drops: ItemCounts; readonly ground: ItemCounts }
+
+export type ItemCounts = Readonly<Record<string, number>>;
 
 /** Lo que se sabe del ritmo del servidor. Sin `bench-probe` sale de comandos y puede no poder medirse. */
 export interface ServerLoad { readonly ticks: number | null; readonly seconds: number; readonly msptP95: number | null; readonly breaks?: number }
@@ -41,6 +45,10 @@ export interface RunData {
   readonly missing: number;
   /** Objetos en el inventario al terminar; null si los bloques no sueltan nada. */
   readonly collected: number | null;
+  /** Por tipo, según `bench-probe` y el inventario; sin ellos solo se tiene `collected`. */
+  readonly items?: { readonly dropped: ItemCounts; readonly inventory: ItemCounts; readonly ground: ItemCounts };
+  /** Huecos del inventario sin ocupar al terminar; solo si los bloques sueltan objetos. */
+  readonly freeSlots?: number;
   /** Medido antes y después de la ventana. */
   readonly rtt: { readonly expected: number; readonly measured: readonly number[] };
 }
@@ -63,8 +71,11 @@ export interface RunMetrics {
   readonly confirmacionMs: Spread | null;
   /** Solo si el controlador dio el volumen por terminado: bloques que dejó. */
   readonly restos: number | null;
-  /** Objetos recogidos por cada 100 bloques rotos; cada bloque suelta uno. */
+  /** Objetos recogidos por cada 100 soltados; sin `bench-probe`, por cada 100 bloques despejados. */
   readonly recogidoPct: number | null;
+  readonly objetos: Record<string, { readonly soltados: number; readonly recogidos: number; readonly suelo: number }> | null;
+  /** Soltados que no están ni en el inventario ni en el suelo, por tipo; negativo si sobran. */
+  readonly perdidos: Record<string, number> | null;
   readonly paquetesPorSegundo: number;
   readonly msptP95: number | null;
   readonly tps: number | null;
@@ -148,6 +159,11 @@ export function evaluate(run: RunData): RunMetrics {
   // Con reposición, contar de más es un resultado; contar de menos sigue siendo un error.
   const mismatch = run.server !== null && (run.refills ? broken.size < run.missing : broken.size !== run.missing);
 
+  const objects = run.items ? Object.fromEntries(Object.keys({ ...run.items.dropped, ...run.items.ground }).sort().map((type) =>
+    [type, { soltados: run.items!.dropped[type] ?? 0, recogidos: run.items!.inventory[type] ?? 0, suelo: run.items!.ground[type] ?? 0 }])) : null;
+  const total = (key: "soltados" | "recogidos") => Object.values(objects ?? {}).reduce((sum, o) => sum + o[key], 0);
+  const [got, expected] = objects ? [total("recogidos"), total("soltados")] : [run.collected, cleared];
+
   const tps = run.plugin.ticks === null ? null : run.plugin.ticks / run.plugin.seconds;
   const { msptP95 } = run.plugin;
   const reasons = [
@@ -161,6 +177,7 @@ export function evaluate(run: RunData): RunMetrics {
     share("traslada") > MAX_MOVING && `${(100 * share("traslada")).toFixed(0)} % de la ventana en traslados`,
     mismatch && `el plugin cuenta ${broken.size} bloques y el mundo ${run.missing}`,
     run.ticks.some((t) => t.haste !== (run.haste ? 2 : 0)) && "Haste distinto del pedido en algún tick",
+    run.freeSlots === 0 && "el inventario se llenó",
     cleared === 0 && "no se rompió ningún bloque",
   ].filter((reason) => reason !== false);
 
@@ -178,7 +195,10 @@ export function evaluate(run: RunData): RunMetrics {
     parpadeos: kinds,
     confirmacionMs: spread(ackLatency(run.probe.filter((e) => e.tNanos >= run.startNanos))),
     restos: run.complete ? volume(run.box) - run.missing : null,
-    recogidoPct: run.collected === null || cleared === 0 ? null : round(100 * run.collected / cleared, 1),
+    recogidoPct: got === null || expected === 0 ? null : round(100 * got / expected, 1),
+    objetos: objects,
+    perdidos: objects && Object.fromEntries(Object.entries(objects)
+      .map(([type, o]) => [type, o.soltados - o.recogidos - o.suelo] as const).filter(([, lost]) => lost !== 0)),
     paquetesPorSegundo: round(run.ticks.reduce((sum, t) => sum + t.sent, 0) / seconds, 1),
     msptP95: msptP95 === null ? null : round(msptP95),
     tps: tps === null ? null : round(tps),

@@ -9,13 +9,13 @@ import { ensureArtifact } from "./artifacts.ts";
 import { BARITONE, BENCH_DIR, flag, HOST, MINECRAFT_VERSION, PORTS, TOXIPROXY } from "./config.ts";
 import { buildAll, CLIENT_DIR, CLIENT_RUN, gradle, installPlugin, configureClient, PROBE_DIR, type GradleRun } from "./gradle.ts";
 import { PICKAXE } from "./kit.ts";
-import { aggregate, evaluate, parseGameTime, parseTickP95, type ClientTick, type PluginSummary, type RunMetrics, type ServerEvent, type ServerLoad } from "./metrics.ts";
+import { aggregate, evaluate, parseGameTime, parseTickP95, type ClientTick, type PluginSummary, type RunData, type RunMetrics, type ServerEvent, type ServerLoad } from "./metrics.ts";
 import { PROFILES, startNetwork } from "./network.ts";
 import type { Rcon } from "./rcon.ts";
 import { measureRtt } from "./rtt.ts";
 import { PHASES, type Scenario } from "./scenarios.ts";
 import { startServer } from "./server.ts";
-import { countSolid, prepareTerrain, prepareWorld, seededRandom, solidBox, TERRAINS, volume } from "./terrain.ts";
+import { countSolid, parseTest, prepareTerrain, prepareWorld, seededRandom, solidBox, TERRAINS, volume } from "./terrain.ts";
 import { parseVariant, variantDir } from "./variants.ts";
 
 type Message = { readonly type: string; readonly [key: string]: unknown };
@@ -142,12 +142,21 @@ const { rcon } = server;
 let client: GradleRun | null = null;
 
 /** `clear` con 0 solo cuenta. El pico no lleva Toque de seda: la piedra suelta cobblestone. */
-async function countItems(rcon: Rcon): Promise<number> {
-  const reply = await rcon.command("clear @a minecraft:cobblestone 0");
+async function countItems(rcon: Rcon, item = "minecraft:cobblestone"): Promise<number> {
+  const reply = await rcon.command(`clear @a ${item} 0`);
   if (/^No items were found/.test(reply)) return 0;
   const found = /^Found (\d+) matching/.exec(reply);
   if (!found) throw new Error(`No se pudo contar el inventario: ${reply}`);
   return Number(found[1]);
+}
+
+/** Hueco por hueco: el inventario entero por `data get` puede no caber en una respuesta RCON. */
+async function countFreeSlots(rcon: Rcon): Promise<number> {
+  let free = 0;
+  for (let slot = 0; slot < 36; slot++) {
+    if (parseTest(await rcon.command(`execute if items entity @a[limit=1] container.${slot} *`)) === null) free++;
+  }
+  return free;
 }
 
 async function runOnce(scenario: Scenario, name: string): Promise<RunMetrics> {
@@ -155,7 +164,9 @@ async function runOnce(scenario: Scenario, name: string): Promise<RunMetrics> {
   const dir = join(session, name);
   await mkdir(dir, { recursive: true });
   await network.apply(PROFILES[scenario.profile]);
-  const rttBefore = await measureRtt(PORTS.client, 10);
+  // Con jitter, la mediana de 10 muestras baila demasiado para el margen del 5 %.
+  const rttSamples = PROFILES[scenario.profile].jitter > 0 ? 40 : 10;
+  const rttBefore = await measureRtt(PORTS.client, rttSamples);
 
   // El jugador espera lejos mientras se rehace el terreno: no queda enterrado ni recibe miles de cambios cercanos.
   await rcon.command(`tp @a ${box.min.x + 24} ${box.max.y + 1} -40 0 0`);
@@ -204,19 +215,26 @@ async function runOnce(scenario: Scenario, name: string): Promise<RunMetrics> {
   } else {
     load = plugin = JSON.parse(await rcon.command("bench stop")) as PluginSummary;
   }
-  const collected = scenario.drops ? await countItems(rcon) : null;
+  const collected = scenario.drops && !plugin ? await countItems(rcon) : null;
+  let items: RunData["items"];
+  if (scenario.drops && plugin) {
+    const inventory: Record<string, number> = {};
+    for (const type of Object.keys(plugin.drops)) inventory[type] = await countItems(rcon, type);
+    items = { dropped: plugin.drops, inventory, ground: plugin.ground };
+  }
+  const freeSlots = scenario.drops ? await countFreeSlots(rcon) : undefined;
   const missing = volume(box) - await countSolid(rcon, box);
   const around = solidBox(box);
   const outsideWorld = variant.probe ? undefined : volume(around) - await countSolid(rcon, around) - missing;
   const startNanos = Number(done.startNanos), endNanos = Number(done.endNanos);
   const { text, events } = await probe.until(endNanos + 1e9);
-  const rttAfter = await measureRtt(PORTS.client, 10);
+  const rttAfter = await measureRtt(PORTS.client, rttSamples);
 
   const lines = async <T>(path: string) => (await readFile(path, "utf8")).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as T);
   const serverPath = join(serverDir, "plugins", "BenchProbe", `${name}.jsonl`);
   const metrics = evaluate({
     box, haste: scenario.haste, startNanos, endNanos, probe: events, plugin: load, missing, collected,
-    refills: variant.repone, ...(outsideWorld === undefined ? {} : { outsideWorld }),
+    refills: variant.repone, ...(items ? { items } : {}), ...(freeSlots === undefined ? {} : { freeSlots }), ...(outsideWorld === undefined ? {} : { outsideWorld }),
     complete: done.complete === true,
     ticks: await lines<ClientTick>(ticksPath), server: variant.probe ? await lines<ServerEvent>(serverPath) : null,
     rtt: { expected: PROFILES[scenario.profile].rtt, measured: [rttBefore.median, rttAfter.median] },
@@ -280,7 +298,7 @@ try {
       else discarded.push({ corrida: name, motivo: m.motivos.join("; ") });
       if (valid) results.set(scenario.id, [...(results.get(scenario.id) ?? []), scenario.controller === "rafaga" ? m.bloquesPorSegundoActivo : m.bloquesPorSegundo]);
       detail = `${m.bloquesPorSegundo} b/s${scenario.controller === "rafaga" ? ` (${m.bloquesPorSegundoActivo} sin traslados)` : ""}`
-        + ` | ${JSON.stringify(m.ticks)} | revertidas ${(m.revertidas * 100).toFixed(1)} %${m.restos === null ? "" : ` | restos ${m.restos}`}${m.recogidoPct === null ? "" : ` | recogido ${m.recogidoPct} %`}${variant.repone ? ` | vetas ${m.vetas.avisos} (${m.vetas.pctStone ?? "?"} % de la stone) | repuestos ${m.repuestos}` : ""}${valid ? "" : ` | DESCARTADA: ${m.motivos.join("; ")}`}`;
+        + ` | ${JSON.stringify(m.ticks)} | revertidas ${(m.revertidas * 100).toFixed(1)} %${m.restos === null ? "" : ` | restos ${m.restos}`}${m.recogidoPct === null ? "" : ` | recogido ${m.recogidoPct} %`}${m.objetos ? ` | objetos ${Object.entries(m.objetos).map(([type, o]) => `${type.replace("minecraft:", "")} ${o.soltados}/${o.recogidos}/${o.suelo}`).join(", ")} (soltados/recogidos/suelo)` : ""}${Object.keys(m.perdidos ?? {}).length ? ` | PERDIDOS ${JSON.stringify(m.perdidos)}` : ""}${variant.repone ? ` | vetas ${m.vetas.avisos} (${m.vetas.pctStone ?? "?"} % de la stone) | repuestos ${m.repuestos}` : ""}${valid ? "" : ` | DESCARTADA: ${m.motivos.join("; ")}`}`;
     } catch (error) {
       detail = `FALLÓ: ${(error as Error).message}`;
       discarded.push({ corrida: name, motivo: (error as Error).message });

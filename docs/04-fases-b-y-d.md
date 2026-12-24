@@ -29,4 +29,4 @@ Para la recogida, el inventario empieza vacío y la ventana termina antes de lle
 - Las vetas se cuentan en las propias corridas: cerca del 3 % de las roturas, como en la sesión real. `/orey inspect` y `/orey simulate` exigen un jugador y no sirven por RCON.
 - Con Orey, las posiciones con mineral se rompen dos veces. La comparación entre plugin y mundo ya cuenta posiciones únicas.
 
-Pendiente: medir la recogida de objetos con Orey.
+La recogida con Orey está medida: [resultados](resultados/2026-12-24-recogida-orey.md).

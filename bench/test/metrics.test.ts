@@ -105,6 +105,30 @@ test("lee las respuestas de time query y tick query", () => {
   assert.equal(parseTickP95("Unknown or incomplete command"), null);
 });
 
+test("recogida por tipo: porcentaje sobre lo soltado y diferencias a la vista", () => {
+  const items = {
+    dropped: { "minecraft:cobblestone": 8, "minecraft:coal": 6, "minecraft:gravel": 6 },
+    inventory: { "minecraft:cobblestone": 8, "minecraft:coal": 5, "minecraft:gravel": 2 },
+    ground: { "minecraft:gravel": 4 },
+  };
+  const m = evaluate({ ...base(), items, freeSlots: 30 });
+  assert.equal(m.valida, true);
+  assert.equal(m.recogidoPct, 75);
+  assert.deepEqual(m.objetos?.["minecraft:gravel"], { soltados: 6, recogidos: 2, suelo: 4 });
+  assert.deepEqual(m.perdidos, { "minecraft:coal": 1 });
+});
+
+test("sin bench-probe la recogida sigue siendo cobblestone por bloque", () => {
+  const m = evaluate({ ...base(), server: null, collected: 6 });
+  assert.equal(m.recogidoPct, 75);
+  assert.equal(m.objetos, null);
+  assert.equal(m.perdidos, null);
+});
+
+test("un inventario sin huecos descarta la corrida", () => {
+  assert.match(evaluate({ ...base(), freeSlots: 0 }).motivos.join(), /inventario/);
+});
+
 test("pide más repeticiones si el rango supera el 10 %", () => {
   assert.equal(aggregate("x", [10, 10.5, 10.9]).ampliar, false);
   assert.equal(aggregate("x", [10, 10.5, 11.2]).ampliar, true);

@@ -56,6 +56,10 @@ export const PHASES: Record<string, readonly Scenario[]> = {
     // Una poción entera: `profundo` da para unos 230 s.
     { ...deep(3, 5), id: "propio3x5-pocion-haste2-245ms", seconds: 180 },
   ],
+  // Red: el carril elegido con otras latencias y con jitter. La referencia a 245 ms es la fase D.
+  C: (["100", "350", "245j20", "245j60"] as const).map((profile) => ({ ...deep(3, 5), id: `propio3x5-profundo-haste2-${profile}ms`, profile })),
   // Servidores: el mismo escenario para todos; la variante se elige con `--variante`.
   D: [deep(3, 5)],
+  // Recogida en cada servidor: la prueba de la fase B con el carril elegido.
+  R: [pickup(3)],
 };
