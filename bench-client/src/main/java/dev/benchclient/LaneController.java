@@ -92,26 +92,35 @@ final class LaneController implements Controller {
 	private final boolean byTeam;
 	private final int passes;
 	private final int perPass;
-	/** Aviso de pasada terminada, con su índice. */
+	/** Avisos de sectores de una pasada terminados y de su piso ya verificado, con su índice. */
 	private final IntConsumer onPass;
+	private final IntConsumer onFloor;
+	/** Ticks que se queda quieto tras cada sector, para probar que los demás esperan. */
+	private final int pauseTicks;
+	private int pause;
 	/** Última pasada que el runner permite empezar. */
 	private int allowed;
-	private boolean reviewAllowed;
-	/** Tick en que empezó el repaso final de la franja, o −1. */
+	/** Pisos que el runner permite repasar y pisos que ya se dieron por limpios. */
+	private int reviewable;
+	private int closed;
+	/** Tick en que empezó el repaso del piso, o −1. */
 	private int review = -1;
 	private final ArrayDeque<Vec3> tour = new ArrayDeque<>();
 	private int waiting;
 
 	LaneController(Area area, int width, int height) {
-		this(area, LanePlan.of(area, width, height), area, 1, index -> {}, index -> {});
+		this(area, LanePlan.of(area, width, height), area, 1, 0, index -> {}, index -> {}, index -> {});
 	}
 
 	/** Por sectores: `area` es la franja propia, fuera de la cual nunca se rompe. */
-	LaneController(Area area, List<LanePlan.Slice> slices, Area team, int passes, IntConsumer onSector, IntConsumer onPass) {
+	LaneController(Area area, List<LanePlan.Slice> slices, Area team, int passes, int pauseTicks,
+			IntConsumer onSector, IntConsumer onPass, IntConsumer onFloor) {
 		this.byTeam = team != area;
 		this.passes = passes;
 		this.perPass = slices.size() / passes;
 		this.onPass = onPass;
+		this.onFloor = onFloor;
+		this.pauseTicks = pauseTicks;
 		this.area = area;
 		this.slices = slices;
 		this.team = team;
@@ -124,9 +133,9 @@ final class LaneController implements Controller {
 		allowed = Math.max(allowed, pass);
 	}
 
-	/** Todo el equipo terminó sus pasadas: se puede repasar la franja entera. */
-	void allowReview() {
-		reviewAllowed = true;
+	/** Todo el equipo terminó los sectores de la pasada `pass`: se puede repasar la franja entera de ese piso. */
+	void allowReview(int pass) {
+		reviewable = Math.max(reviewable, pass + 1);
 	}
 
 	@Override
@@ -147,7 +156,7 @@ final class LaneController implements Controller {
 
 	private String state(LocalPlayer player) {
 		return String.format(Locale.ROOT, "posición %.2f %.2f %.2f, pasada %d de %d, sector %d, tramo %d, actividad %s (antes %s), tick %d",
-			player.getX(), player.getY(), player.getZ(), Math.min(slice / perPass, passes - 1) + 1, passes,
+			player.getX(), player.getY(), player.getZ(), (closing() ? closed : Math.min(slice / perPass, passes - 1)) + 1, passes,
 			slice % perPass + 1, segment, activity, lastActivity, tick);
 	}
 
@@ -177,11 +186,17 @@ final class LaneController implements Controller {
 			else walk(mc, returned.getX() + 0.5, returned.getZ() + 0.5);
 			return;
 		}
+		if (pause > 0) {
+			pause--;
+			activity = "pausa";
+			return;
+		}
+		if (closing()) {
+			close(mc);
+			return;
+		}
 		if (slice >= slices.size()) {
-			if (byTeam) {
-				review(mc);
-				return;
-			}
+			if (byTeam) return;
 			// Solo termina cuando ya no puede llegar ningún rechazo.
 			activity = "comprueba";
 			if (!sweep(mc)) finished = recent.isEmpty();
@@ -195,6 +210,17 @@ final class LaneController implements Controller {
 		if (sectorEnd >= 0) finishSector(mc, slices.get(slice).sector());
 		else if (segment < 0) descend(mc, slices.get(slice));
 		else advance(mc, slices.get(slice).segments().get(segment));
+	}
+
+	/** Terminó los sectores de una pasada y su piso aún no está dado por limpio. */
+	private boolean closing() {
+		return byTeam && closed < slice / perPass;
+	}
+
+	/** La franja entera en la altura del piso que se está cerrando. */
+	private Area floorBox() {
+		LanePlan.Slice first = slices.get(closed * perPass);
+		return new Area(area.minX(), first.floorY(), area.minZ(), area.maxX(), first.sector().maxY(), area.maxZ());
 	}
 
 	private void await(String order) {
@@ -247,18 +273,22 @@ final class LaneController implements Controller {
 		return x;
 	}
 
-	/** El sector en curso; en el repaso final, la franja entera. */
+	/** El sector en curso; en el repaso de un piso, la franja entera. */
 	private Area sector() {
-		if (slice >= slices.size() && byTeam) return area;
+		if (closing()) return floorBox();
 		return slices.get(Math.min(slice, slices.size() - 1)).sector();
 	}
 
-	/** Objetos y bloques de la franja completa, cuando ya nadie del equipo puede soltar nada más por su cuenta. */
-	private void review(Minecraft mc) {
-		if (!reviewAllowed) {
-			await("final");
+	/**
+	 * Objetos y bloques de la franja completa antes de dar el piso por limpio: nadie baja hasta que todo el equipo lo
+	 * haya hecho. Si no queda limpio dentro del tope, la corrida falla.
+	 */
+	private void close(Minecraft mc) {
+		if (reviewable <= closed) {
+			await("repaso");
 			return;
 		}
+		waiting = 0;
 		if (review < 0) {
 			review = tick;
 			items.newPass();
@@ -273,22 +303,29 @@ final class LaneController implements Controller {
 				tour.add(new Vec3(x, 0, low ? far : near));
 			}
 		}
-		boolean expired = tick - review > SECTOR_END_TICKS;
-		activity = "comprueba";
-		if (!expired && !tour.isEmpty()) {
+		activity = "repaso";
+		if (tick - review > SECTOR_END_TICKS) {
+			throw new IllegalStateException("El repaso del piso " + (closed + 1) + " agotó su tope: quedan " + solid(mc, floorBox()).size()
+				+ " bloques y " + items.all().stream().filter(item -> reachable(mc, item)).count() + " objetos");
+		}
+		if (!tour.isEmpty()) {
 			Vec3 point = tour.peek();
 			if (Math.hypot(point.x - mc.player.getX(), point.z - mc.player.getZ()) < 1) tour.poll();
 			else moveTo(mc, point.x, point.z);
 			return;
 		}
-		if (!expired && sweep(mc)) return;
-		List<BlockPos> left = solid(mc, area);
-		if (!expired && !left.isEmpty()) {
+		if (sweep(mc)) return;
+		List<BlockPos> left = solid(mc, floorBox());
+		if (!left.isEmpty()) {
 			clear(mc, left);
 			return;
 		}
-		if (expired) BenchClient.LOGGER.warn("Repaso final sin terminar tras {} ticks: quedan {} bloques", SECTOR_END_TICKS, left.size());
-		finished = expired || recent.isEmpty();
+		// Aún puede llegar un rechazo del servidor.
+		if (!recent.isEmpty()) return;
+		review = -1;
+		onFloor.accept(closed);
+		closed++;
+		finished = closed == passes;
 	}
 
 	/** Rompe el primero que se alcance o camina hacia el más cercano. */
@@ -428,7 +465,7 @@ final class LaneController implements Controller {
 	}
 
 	private int floor() {
-		return slices.get(Math.min(slice, slices.size() - 1)).floorY();
+		return slices.get(closing() ? closed * perPass : Math.min(slice, slices.size() - 1)).floorY();
 	}
 
 	/** El objeto más cercano de los que cumplen `scope`, posado en el suelo de la pasada, dentro del área y sin abandonar. */
@@ -480,6 +517,7 @@ final class LaneController implements Controller {
 		// El sector acaba aquí aunque el último tramo no sea el actual.
 		segment = slices.get(slice).segments().size() - 1;
 		next();
+		pause = pauseTicks;
 	}
 
 	/** Lo que no es aire en la caja, de lo más cercano a lo más lejano. */

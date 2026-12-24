@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ClientTick, ServerEvent } from "../src/metrics.ts";
-import { evaluateTeam, gameCommand, mayStart, sectorsOf, strips, teamBox, type TeamData, type WorkerData } from "../src/team.ts";
+import { evaluateTeam, floors, gameCommand, mayStart, parseSlow, sectorsOf, strips, teamBox, type TeamData, type WorkerData } from "../src/team.ts";
 import { volume } from "../src/terrain.ts";
 
 test("las franjas son contiguas y cada una tiene dos sectores de 16 x 16", () => {
@@ -12,20 +12,38 @@ test("las franjas son contiguas y cada una tiene dos sectores de 16 x 16", () =>
   assert.deepEqual(sectorsOf(b!).map((s) => [s.min.z, s.max.z, volume(s)]), [[0, 15, 1280], [16, 31, 1280]]);
 });
 
-test("con varias pasadas el área crece hacia abajo", () => {
-  const [a] = strips(1, 3);
-  assert.deepEqual([a!.min.y, a!.max.y, volume(a!)], [48, 62, 7680]);
-  assert.equal(strips(1)[0]!.min.y, 58);
+test("el área crece hacia abajo y se parte en pisos de 5 con el resto al final", () => {
+  const heights = (height: number) => floors(strips(1, height)[0]!).map((f) => [f.min.y, f.max.y]);
+  assert.deepEqual(heights(5), [[58, 62]]);
+  assert.deepEqual(heights(12), [[58, 62], [53, 57], [51, 52]]);
+  assert.deepEqual(heights(7), [[58, 62], [56, 57]]);
+  assert.equal(heights(147).length, 30);
+  assert.equal(volume(strips(1, 12)[0]!), 6144);
 });
 
-test("nadie empieza una pasada si un vecino inmediato va dos por detrás", () => {
-  assert.equal(mayStart(2, [1, 0, 0], 0), true);
-  assert.equal(mayStart(3, [2, 0, 2], 0), false);
-  assert.equal(mayStart(3, [2, 1, 0], 0), true);
-  // El de en medio espera a los dos lados; los que no son vecinos no cuentan.
-  assert.equal(mayStart(3, [1, 2, 0], 1), false);
-  assert.equal(mayStart(3, [1, 2, 1, 0], 1), true);
-  assert.equal(mayStart(4, [3], 0), true);
+test("nadie baja hasta que todos dan el piso anterior por limpio", () => {
+  assert.equal(mayStart(2, [1, 0, 1]), false);
+  assert.equal(mayStart(2, [1, 1, 1]), true);
+  // También cuenta quien no es vecino.
+  assert.equal(mayStart(3, [2, 2, 2, 1]), false);
+  assert.equal(mayStart(3, [2, 2, 2, 2]), true);
+});
+
+test("--lento elige un worker y sus segundos", () => {
+  assert.deepEqual(parseSlow("W3:30", 8), { worker: 2, seconds: 30 });
+  assert.throws(() => parseSlow("W3:30", 2));
+  assert.throws(() => parseSlow("3:30", 8));
+});
+
+test("romper por debajo antes de cerrar el piso invalida la corrida", () => {
+  const under: ServerEvent = { type: "break", pos: [448, 57, 0], cancelled: false, player: "W1" };
+  const box = (w: WorkerData) => ({ ...w, strip: { min: { ...w.strip.min, y: 56 }, max: w.strip.max } });
+  const two = { ...data, workers: data.workers.map(box), server: [under, ...data.server], floors: [{ cerrado: 5, roturas: 1 }, { cerrado: 10, roturas: 6 }] };
+  const early = evaluateTeam(two);
+  assert.deepEqual(early.pisos.map((f) => [f.y, f.adelantadas]), [[[58, 62], 1], [[56, 57], 0]]);
+  assert.ok(early.motivos.includes("1 roturas bajo el piso 1 antes de cerrarlo"));
+  const late = evaluateTeam({ ...two, server: [...data.server, under] , floors: [{ cerrado: 5, roturas: 5 }, two.floors[1]!] });
+  assert.equal(late.pisos[0]!.adelantadas, 0);
 });
 
 test("separa la espera del ritmo de trabajo", () => {
@@ -45,11 +63,12 @@ const [first, second] = strips(2);
 
 const worker = (name: string, strip = first!): WorkerData => ({
   name, strip, ticks, startNanos: 0, endNanos: 1e10, complete: true, abandoned: 1,
-  left: volume(strip) - 2, collected: { "minecraft:cobblestone": 2 }, freeSlots: 30, passes: [{ inicio: 0, fin: 10 }],
+  left: volume(strip) - 2, collected: { "minecraft:cobblestone": 2 }, freeSlots: 30, passes: [{ inicio: 0, fin: 9, piso: 10 }],
 });
 const broke = (player: string, x: number): ServerEvent => ({ type: "break", pos: [x, 60, 0], cancelled: false, player });
 
 const data: TeamData = {
+  floors: [{ cerrado: 10, roturas: 5 }],
   workers: [worker("W1"), worker("W2", second!)],
   server: [broke("W1", 448), broke("W1", 449), broke("W1", 449), broke("W2", 464), broke("W2", 465)],
   plugin: { ticks: 200, seconds: 10, breaks: 5, msptP95: 12, msptMax: 40, drops: { "minecraft:cobblestone": 6 },

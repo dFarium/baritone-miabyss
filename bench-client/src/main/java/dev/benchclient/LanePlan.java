@@ -39,7 +39,7 @@ final class LanePlan {
 	private LanePlan() {}
 
 	/**
-	 * Sectores contiguos en +Z hechos en `passes` pasadas de arriba abajo. Las pares van hacia +Z; las impares
+	 * Sectores contiguos en +Z hechos en `passes` pasadas de arriba abajo, la última con lo que sobre. Las pares van hacia +Z; las impares
 	 * recorren los sectores al revés y hacia −Z, así cada una empieza donde terminó la anterior.
 	 */
 	static List<Slice> passes(List<Area> sectors, int width, int height, int passes) {
@@ -48,8 +48,9 @@ final class LanePlan {
 			List<Area> layer = new ArrayList<>();
 			for (Area sector : sectors) {
 				int top = sector.maxY() - p * height;
-				if (top - height + 1 < sector.minY()) throw new IllegalArgumentException("El sector no da para " + passes + " pasadas");
-				layer.add(new Area(sector.minX(), top - height + 1, sector.minZ(), sector.maxX(), top, sector.maxZ()));
+				if (top < sector.minY()) throw new IllegalArgumentException("El sector no da para " + passes + " pasadas");
+				int bottom = Math.max(sector.minY(), top - height + 1);
+				layer.add(new Area(sector.minX(), bottom, sector.minZ(), sector.maxX(), top, sector.maxZ()));
 			}
 			if (p % 2 == 1) Collections.reverse(layer);
 			slices.addAll(sectors(layer, width, p % 2 == 0 ? 1 : -1));

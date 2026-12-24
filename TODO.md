@@ -16,7 +16,7 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 | 2 | Servidor local y simulador de latencia | 2 | Hecha |
 | 3 | Mod de diagnóstico pasivo | 2 | Hecha |
 | **4** | **Benchmark** | 3 | **En curso** |
-| 5 | Decisión de controlador (ADR) | 3 | Pendiente; los datos ya apuntan al propio |
+| 5 | Decisión de controlador ([ADR](docs/06-adr-controlador.md)) | 3 | Hecha |
 | 6 | Worker individual | 4 | Pendiente |
 | 7 | Orquestador | 5 | Pendiente |
 | 8 | Dashboard | 6 | Pendiente |
@@ -25,8 +25,8 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 
 **Lo siguiente, en orden:**
 
-1. **ADR** de la parte 5.
-2. Última pasada de 2 de alto y regla de espera con un worker lento, antes de la parte 7.
+1. ~~Piso completo antes de bajar, con un worker lento, y última pasada de 2 de alto~~ (hecho).
+2. **Parte 6:** base del worker (estados, pausar y reanudar) y después el depósito.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -65,7 +65,8 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [x] docs/02 actualizado: decía que las corridas iban de una en una.
 - [x] 8 workers en un solo servidor (`npm run bench:team`), sin Gradle por juego: 118 bloques/s sumados, 0 restos y 20.644 de 20.644 objetos. [Resultados](docs/resultados/2026-12-24-equipo.md).
 - [x] 8 workers con 3 pasadas: 115 bloques/s, 0 restos, 0 caídas y 61.839 de 61.839 objetos.
-- [ ] Regla de espera entre pasadas con un worker lento: no llegó a actuar porque van parejos.
+- [x] Piso completo antes de bajar, con repaso de cada piso, un worker lento y el último piso de 2 de alto. 49.152 bloques, 0 roturas adelantadas.
+- [ ] Si un piso no queda limpio, volver a limpiarlo en vez de detener la corrida (parte 6).
 - [x] Freno de memoria: cierra las instancias si quedan menos de 1,5 GB libres.
 
 ### Fase B: patrones (§5) — [docs/04](docs/04-fases-b-y-d.md)
@@ -95,9 +96,9 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [x] Probada y aparcada (2026-12-24). A 3× solo cuadra la piedra; con vetas se rechaza el 40 % de los minerales ya a 2×. Se sigue a velocidad normal.
 
 ## Parte 5: decisión
-- [ ] ADR con los datos: controlador propio dentro del carril, Baritone para ir de un sitio a otro.
-- [ ] Fijar ancho de carril y tamaño de sector.
-- [ ] Recalcular horas, pociones y picos con las cifras medidas.
+- [x] ADR aprobado por el usuario el 2026-12-24: [docs/06](docs/06-adr-controlador.md).
+- [x] Ancho de carril (3 × 5) y sector (16 × 16), en el ADR.
+- [x] Horas, pociones y picos recalculados, en el ADR.
 
 **Terminada cuando** el ADR está escrito y el usuario lo aprueba.
 
@@ -175,7 +176,7 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [ ] Leases y generaciones de asignación: una asignación vieja no puede cambiar el estado de una nueva.
 - [ ] Al perder la conexión o vencer el lease, el worker se detiene, con margen y reloj monótono.
 - [ ] Antes de reasignar un sector, confirmar que el worker anterior paró y revisar el terreno real.
-- [ ] Reparto: sectores de 16 × 16 (un chunk), pedidos por el usuario; 64 por pasada. Cada worker hace sectores vecinos, con una pasada de diferencia como máximo entre zonas contiguas.
+- [ ] Reparto: sectores de 16 × 16 (un chunk), pedidos por el usuario; 64 por pasada. Cada worker hace sectores vecinos. **Nadie baja hasta que el piso completo esté terminado y verificado** (regla del usuario, 2026-12-24).
 - [ ] Coordinar depósitos compartidos y minerales en los límites entre workers.
 - [ ] Órdenes idempotentes de pausa, reanudación y detención.
 - [ ] Esquema de la base de datos (§18). Métricas agregadas, sin una escritura por bloque.
@@ -195,6 +196,7 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 ## Parte 9: validación — §22, fase 7
 
 - [ ] 8 workers a la vez en un servidor local.
+- [ ] Piso real de 128 × 128, solo cuando la solución completa pase las pruebas de punta a punta en áreas acotadas (decisión del usuario, 2026-12-24).
 - [ ] Desconexiones y caída del orquestador.
 - [ ] Saturación, pérdida de herramientas, amenazas y muerte.
 - [ ] Ejecuciones de varias horas.
@@ -234,7 +236,7 @@ Son cálculos, no mediciones, salvo donde se indica. Las filas de tiempo suponen
 | Unos 2.000.000 de bloques | 2.408.448 | Medidas reales del área |
 | Solo entornos locales o autorizados | Igual, más un permiso puntual del staff | Informado por el usuario; condiciones en la parte 10 |
 | Pasadas de 3 de alto | 5 de alto; en medición frente a 3 | Pedido del usuario: menos movimientos por bloque |
-| Baritone mina | Baritone solo navega; mina el controlador propio | Resultado de la fase A; falta el ADR |
+| Baritone mina | Baritone solo navega; mina el controlador propio | [ADR](docs/06-adr-controlador.md) aprobado |
 | Stone como descarte posible | Guardar una cuota y no perder materiales | Pedido del usuario |
 
 ## Mantenimiento

@@ -7,6 +7,7 @@
 - `bench/`: entorno del benchmark en TypeScript sobre Node 24, sin dependencias de ejecución. Partes 2 y 3 terminadas; parte 4 en curso. `npm run bench:par` reparte las corridas entre 4 instancias.
 - `docs/03-diseno-controlador.md` y `docs/04-fases-b-y-d.md`: borradores del controlador propio y de las fases siguientes.
 - `docs/05-contexto-operativo.md`: lo que el usuario ya respondió sobre el área, el permiso y sus preferencias. **Leerlo antes de preguntarle algo.**
+- `docs/06-adr-controlador.md`: decisión aprobada de controlador, carril, sectores y workers.
 - `docs/resultados/`: mediciones y sesiones analizadas.
 - `bench-client/`: mod que ejecuta los controladores del benchmark, incluido el propio. Solo actúa en 127.0.0.1.
 - `bench-probe/`: plugin de Paper que registra roturas y MSPT desde el servidor (`/bench start <nombre>`, `/bench stop`).
@@ -22,6 +23,7 @@ Antecedente contado por el usuario: ya usó 8 Baritone clásicos independientes,
 
 Reglas:
 - Trabajar por partes, en el orden del plan. No adelantar funcionalidades de partes posteriores.
+- Probar cada función por separado y en un área acotada, la más pequeña que cubra el problema. Las pruebas de punta a punta y el piso real de 128 × 128 van al final de todo, con la solución completa (pedido del usuario, 2026-12-24).
 - Si una decisión se aparta de la especificación, avisar y documentar el motivo.
 - Distinguir siempre hechos confirmados, cálculos, hipótesis y resultados experimentales.
 - Solo servidores locales o expresamente autorizados. Mine in Abyss prohíbe Baritone en su servidor público, salvo el permiso puntual descrito arriba y dentro de sus límites.

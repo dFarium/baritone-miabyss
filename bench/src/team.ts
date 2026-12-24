@@ -1,13 +1,13 @@
 import { loadReasons, lostTicks, rttReason, wrongHaste, type ClientTick, type ItemCounts, type PluginSummary, type RunData, type ServerEvent } from "./metrics.ts";
-import { TEAM_TERRAIN, teamTerrain, volume, type Box } from "./terrain.ts";
+import { PASS_HEIGHT, TEAM_TERRAIN, teamTerrain, volume, type Box } from "./terrain.ts";
 
 /** Ancho de la franja de cada worker y fondo de sus sectores. */
 const STRIP = 16;
 export const MAX_WORKERS = (TEAM_TERRAIN.box.max.x - TEAM_TERRAIN.box.min.x + 1) / STRIP;
 
 /** Las primeras `count` franjas del área del equipo. */
-export function strips(count: number, passes = 1): Box[] {
-  const { min, max } = teamTerrain(passes).box;
+export function strips(count: number, height = PASS_HEIGHT): Box[] {
+  const { min, max } = teamTerrain(height).box;
   return Array.from({ length: count }, (_, i) => ({
     min: { ...min, x: min.x + STRIP * i }, max: { ...max, x: min.x + STRIP * (i + 1) - 1 },
   }));
@@ -18,11 +18,24 @@ export const sectorsOf = ({ min, max }: Box): Box[] => Array.from({ length: (max
 }));
 
 /**
- * ¿Puede `worker` empezar la pasada `pass` (desde 1)? Sus vecinos inmediatos deben haber terminado la `pass - 2`:
- * nadie va más de una pasada por detrás. `done` son las pasadas terminadas por cada uno.
+ * ¿Se puede empezar la pasada `pass` (desde 1)? El piso anterior completo debe estar terminado y verificado:
+ * `verified` son los pisos que cada worker ha dado por limpios.
  */
-export const mayStart = (pass: number, done: readonly number[], worker: number): boolean =>
-  [done[worker - 1], done[worker + 1]].every((neighbour) => neighbour === undefined || neighbour >= pass - 2);
+export const mayStart = (pass: number, verified: readonly number[]): boolean => verified.every((n) => n >= pass - 1);
+
+/** La caja partida en pisos de arriba abajo: de `PASS_HEIGHT` y el último con lo que sobre. */
+export const floors = ({ min, max }: Box): Box[] => Array.from({ length: Math.ceil((max.y - min.y + 1) / PASS_HEIGHT) }, (_, i) => {
+  const top = max.y - PASS_HEIGHT * i;
+  return { min: { ...min, y: Math.max(min.y, top - PASS_HEIGHT + 1) }, max: { ...max, y: top } };
+});
+
+/** `--lento=W3:30`: qué worker (desde 0) se para y cuántos segundos tras cada sector. */
+export function parseSlow(value: string, count: number): { readonly worker: number; readonly seconds: number } {
+  const match = /^W(\d+):(\d+)$/.exec(value);
+  const worker = Number(match?.[1]) - 1;
+  if (!match || worker < 0 || worker >= count) throw new Error(`--lento debe ser Wn:segundos, con n entre 1 y ${count}`);
+  return { worker, seconds: Number(match[2]) };
+}
 
 export const teamBox = (boxes: readonly Box[]): Box => ({ min: boxes[0]!.min, max: boxes.at(-1)!.max });
 
@@ -51,14 +64,18 @@ export interface WorkerData {
   /** Retirado por RCON al acabar cada sector más lo que tiene al final. */
   readonly collected: ItemCounts;
   readonly freeSlots: number;
-  /** Cuándo empezó y terminó cada pasada, en segundos desde el arranque de la corrida. */
+  /** Cuándo empezó cada pasada, terminó sus sectores y dio el piso por limpio, en segundos desde el arranque. */
   readonly passes: readonly PassTimes[];
 }
 
-export interface PassTimes { readonly inicio: number; readonly fin: number | null }
+export interface PassTimes { readonly inicio: number; readonly fin: number | null; readonly piso: number | null }
+
+/** El cierre de un piso: cuándo lo comprobó el runner y cuántas roturas llevaba entonces el servidor. */
+export interface FloorClose { readonly cerrado: number; readonly roturas: number }
 
 export interface TeamData {
   readonly workers: readonly WorkerData[];
+  readonly floors: readonly FloorClose[];
   readonly server: readonly ServerEvent[];
   readonly plugin: PluginSummary;
   readonly rtt: RunData["rtt"];
@@ -77,11 +94,20 @@ export interface WorkerMetrics {
   readonly abandonos: number;
   readonly restos: number;
   readonly segundosEspera: number;
+  readonly segundosRepaso: number;
+  readonly segundosPausa: number;
   readonly bloquesPorSegundoSinEspera: number;
   readonly pasadas: readonly PassTimes[];
 }
 
+export interface FloorMetrics extends FloorClose {
+  readonly y: [number, number];
+  /** Roturas por debajo de este piso hechas antes de cerrarlo. */
+  readonly adelantadas: number;
+}
+
 export interface TeamMetrics {
+  readonly pisos: FloorMetrics[];
   readonly valida: boolean;
   readonly motivos: string[];
   readonly workers: WorkerMetrics[];
@@ -102,9 +128,9 @@ const inside = ({ min, max }: Box, [x, y, z]: readonly [number, number, number])
 
 const round = (value: number, digits = 2): number => Number(value.toFixed(digits));
 
-/** Segundos en que la actividad registrada fue "espera". */
-const waiting = (ticks: readonly ClientTick[]): number =>
-  ticks.reduce((sum, t, i) => i > 0 && t.activity === "espera" ? sum + (t.tNanos - ticks[i - 1]!.tNanos) / 1e9 : sum, 0);
+/** Segundos en que la actividad registrada fue `activity`. */
+const spent = (ticks: readonly ClientTick[], activity: string): number =>
+  ticks.reduce((sum, t, i) => i > 0 && t.activity === activity ? sum + (t.tNanos - ticks[i - 1]!.tNanos) / 1e9 : sum, 0);
 
 export function evaluateTeam(run: TeamData): TeamMetrics {
   const breaks = run.server.filter((e) => e.type === "break" && !e.cancelled);
@@ -119,7 +145,8 @@ export function evaluateTeam(run: TeamData): TeamMetrics {
     const cleared = volume(w.strip) - w.left;
     const lost = lostTicks(w.ticks.length, seconds);
     const haste = wrongHaste(w.ticks, true);
-    const waited = waiting(w.ticks);
+    const waited = spent(w.ticks, "espera");
+    const paused = spent(w.ticks, "pausa");
     reasons.push(
       lost && `${w.name}: ${lost}`,
       haste && `${w.name}: ${haste}`,
@@ -140,10 +167,23 @@ export function evaluateTeam(run: TeamData): TeamMetrics {
       abandonos: w.abandoned,
       restos: w.left,
       segundosEspera: round(waited),
-      bloquesPorSegundoSinEspera: round(cleared / (seconds - waited)),
+      segundosRepaso: round(spent(w.ticks, "repaso")),
+      segundosPausa: round(paused),
+      bloquesPorSegundoSinEspera: round(cleared / (seconds - waited - paused)),
       pasadas: w.passes,
     };
   });
+
+  // El estado del servidor cuenta las roturas en el mismo orden en que las anota.
+  const levels = floors(area);
+  const closes = run.floors.map((close, i): FloorMetrics => {
+    const { min, max } = levels[i]!;
+    return { y: [min.y, max.y], ...close, adelantadas: breaks.slice(0, close.roturas).filter((e) => e.pos[1] < min.y).length };
+  });
+  reasons.push(
+    closes.length < levels.length && `solo se cerraron ${closes.length} pisos de ${levels.length}`,
+    ...closes.map((f, i) => f.adelantadas > 0 && `${f.adelantadas} roturas bajo el piso ${i + 1} antes de cerrarlo`),
+  );
 
   const { plugin } = run;
   const despawned = plugin.despawned;
@@ -159,6 +199,7 @@ export function evaluateTeam(run: TeamData): TeamMetrics {
   const tps = plugin.ticks / plugin.seconds;
   const motivos = [...loadReasons(tps, plugin.msptP95), rttReason(run.rtt), ...reasons].filter((reason) => reason !== false);
   return {
+    pisos: closes,
     valida: motivos.length === 0,
     motivos,
     workers,

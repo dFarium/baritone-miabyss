@@ -61,7 +61,8 @@ final class Run {
 		List<Area> sectors = message.getAsJsonArray("sectors").asList().stream().map(box -> area(box.getAsJsonArray())).toList();
 		int passes = message.get("passes").getAsInt();
 		return new LaneController(area, LanePlan.passes(sectors, message.get("width").getAsInt(), message.get("height").getAsInt(), passes),
-			area(message.getAsJsonArray("team")), passes, index -> notice("sector", index), index -> notice("pasada", index));
+			area(message.getAsJsonArray("team")), passes, (int) (message.get("pause").getAsDouble() * 20),
+			index -> notice("sector", index), index -> notice("pasada", index), index -> notice("piso", index));
 	}
 
 	private void notice(String type, int index) {
@@ -74,8 +75,9 @@ final class Run {
 	/** Órdenes del runner a los workers de un equipo. */
 	void order(JsonObject message) {
 		if (!(controller instanceof LaneController lanes)) return;
-		if (message.get("type").getAsString().equals("final")) lanes.allowReview();
-		else lanes.allow(message.get("pass").getAsInt());
+		int pass = message.get("pass").getAsInt();
+		if (message.get("type").getAsString().equals("repaso")) lanes.allowReview(pass);
+		else lanes.allow(pass);
 	}
 
 	private static Area area(JsonArray b) {
