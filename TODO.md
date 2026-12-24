@@ -26,7 +26,8 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 **Lo siguiente, en orden:**
 
 1. ~~Piso completo antes de bajar, con un worker lento, y última pasada de 2 de alto~~ (hecho).
-2. **Parte 6:** base del worker (estados, pausar y reanudar) y después el depósito.
+2. ~~Base del worker: tareas, pausar y reanudar~~ (hecha).
+3. **Depósito**, empezando por el cofre sin fondo.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -106,11 +107,12 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 
 ### Base
 - [ ] Separar la lógica de dominio de las APIs de Minecraft: `worker-core`, `minecraft-adapter` y `baritone-adapter` (§21).
-- [ ] Máquina de estados con las 8 prioridades (§17): emergencias, salud, minerales caídos, reparación, minerales, inventario, pociones, excavación.
-- [ ] Interrupciones seguras y estado guardado para reanudar.
-- [ ] Un solo componente mueve al jugador a la vez (§7).
+- [x] Base de tareas con las 8 prioridades (§17): una sola actúa por tick. [Resultados](docs/resultados/2026-12-24-base-worker.md). Cada tarea se añade con su función.
+- [x] Interrupciones seguras y estado guardado para reanudar: pausa, visita y cierre del juego, también en pleno traslado.
+- [x] Un solo componente mueve al jugador a la vez (§7). Baritone hace los traslados, sin romper ni colocar.
+- [ ] Que Baritone evite la franja de un vecino que ya bajó de piso.
 - [ ] Lista de servidores permitidos.
-- [ ] Límite de paquetes y como máximo una rotura por tick.
+- [ ] Como máximo una rotura por tick, y paquetes medidos en cada corrida. Sin freno automático (decisión del usuario, 2026-12-24).
 
 ### Excavación (§5)
 - [ ] Volumen por coordenadas, sin romper nada fuera de los límites.

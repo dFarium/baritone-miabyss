@@ -11,9 +11,15 @@ export interface ClientTick {
   readonly activity: string;
   /** Paquetes enviados al servidor en este tick. */
   readonly sent: number;
+  readonly pos?: readonly [number, number, number];
+  /** Estado del `Worker` y orden del runner recibida en este tick; solo con el controlador propio. */
+  readonly state?: string;
+  readonly order?: string;
 }
 
-export interface ServerEvent { readonly type: string; readonly pos: readonly [number, number, number]; readonly cancelled?: boolean; readonly state?: string; readonly player?: string }
+export interface ServerEvent { readonly type: string; readonly pos: readonly [number, number, number]; readonly cancelled?: boolean; readonly state?: string; readonly player?: string;
+  /** Reloj monótono del equipo, el mismo que usan los ticks del cliente. */
+  readonly tNanos?: number }
 
 export interface PluginSummary { readonly ticks: number; readonly seconds: number; readonly breaks: number; readonly msptP95: number; readonly msptMax?: number;
   /** Objeto -> cantidad que apareció durante la corrida, y que sigue en el suelo al parar. */

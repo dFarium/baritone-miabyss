@@ -26,6 +26,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockDamageEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.ItemDespawnEvent;
 import org.bukkit.event.entity.ItemSpawnEvent;
@@ -133,6 +134,12 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 		json.addProperty("cancelled", event.isCancelled());
 		json.addProperty("player", event.getPlayer().getName());
 		if (!event.isCancelled()) counts(event.getPlayer())[0]++;
+	}
+
+	/** Ningún controlador debe colocar nada: basta con anotarlo. */
+	@EventHandler(priority = EventPriority.MONITOR)
+	public void onPlace(BlockPlaceEvent event) {
+		if (run != null) blockEvent("place", event.getBlock()).addProperty("player", event.getPlayer().getName());
 	}
 
 	/** `instant` dice si el servidor también consideró instantánea la rotura. */

@@ -10,7 +10,12 @@ dependencies {
 	minecraft 'com.mojang:minecraft:26.3'
 	implementation 'net.fabricmc:fabric-loader:0.20.1'
 	compileOnly baritone
+	// Solo para las pruebas del núcleo, que no usa Minecraft.
+	testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
+
+test { useJUnitPlatform() }
 
 processResources {
 	inputs.property 'version', project.version

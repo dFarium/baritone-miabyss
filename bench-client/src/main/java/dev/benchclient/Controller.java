@@ -23,4 +23,9 @@ interface Controller {
 	}
 
 	void stop(Minecraft mc);
+
+	/** Estado del worker, o null si el controlador no lo usa. */
+	default String state() {
+		return null;
+	}
 }

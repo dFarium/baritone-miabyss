@@ -66,6 +66,8 @@ export interface WorkerData {
   readonly freeSlots: number;
   /** Cuándo empezó cada pasada, terminó sus sectores y dio el piso por limpio, en segundos desde el arranque. */
   readonly passes: readonly PassTimes[];
+  /** Tiempo con el juego cerrado a propósito: ahí no faltan ticks. */
+  readonly offSeconds?: number;
 }
 
 export interface PassTimes { readonly inicio: number; readonly fin: number | null; readonly piso: number | null }
@@ -98,6 +100,149 @@ export interface WorkerMetrics {
   readonly segundosPausa: number;
   readonly bloquesPorSegundoSinEspera: number;
   readonly pasadas: readonly PassTimes[];
+}
+
+export const TESTS = ["ninguna", "pausa", "visita", "corte", "visita-pausa", "visita-corte"] as const;
+export type Test = typeof TESTS[number];
+
+/** Un traslado: los ticks seguidos en estado `NAVIGATING`. */
+export interface Travel {
+  readonly segundos: number;
+  readonly bloques: number;
+  readonly paquetesPorSegundo: number;
+}
+
+/** Cómo fue la interrupción de una prueba, en segundos desde el arranque y bloques. */
+export interface Interruption {
+  readonly tipo: Test;
+  readonly pedida: number | null;
+  readonly tardoEnSoltarse: number | null;
+  readonly duracion: number | null;
+  readonly distanciaAlRetomar: number | null;
+  readonly traslados: readonly Travel[];
+}
+
+export interface InterruptionData {
+  readonly tipo: Test;
+  readonly ticks: readonly ClientTick[];
+  readonly startNanos: number;
+  readonly server: readonly ServerEvent[];
+  /** `pausa`: instante del cliente en que confirmó y roturas que contó el servidor desde entonces. */
+  readonly pause?: { readonly confirmedNanos: number; readonly breaks: number };
+  /** `visita`: destino en (x, z). */
+  readonly target?: readonly [number, number];
+  /** `corte`: cuántos ticks dejó escritos el juego que se mató. */
+  readonly cutAt?: number;
+  /** `visita-corte`: punto de trabajo (x, z) del estado guardado, leído tras matar el juego. */
+  readonly saved?: readonly [number, number];
+}
+
+/** Cuánto puede moverse estando en pausa y a qué distancia del punto de trabajo puede retomar. */
+const MAX_DRIFT = 0.3;
+const MAX_RESUME = 1;
+/** Con el corte a medio traslado, el punto guardado tiene que quedar al menos así de lejos del lugar del corte. */
+const MIN_AWAY = 5;
+/** Lo picado justo antes de salir llega al servidor un viaje de red después. */
+const IN_FLIGHT_NANOS = 6e8;
+
+const flat = (a: ClientTick, x: number, z: number): number => Math.hypot(a.pos![0] - x, a.pos![2] - z);
+
+/** Los traslados de la corrida, con lo que el servidor vio romper o colocar mientras duraban. */
+function travels(ticks: readonly ClientTick[], server: readonly ServerEvent[], cutAt?: number): { traslados: Travel[]; motivos: string[] } {
+  const traslados: Travel[] = [];
+  let broken = 0;
+  for (let i = 1; i < ticks.length; i++) {
+    // Un corte separa dos traslados aunque los dos juegos estuvieran caminando.
+    if (ticks[i]!.state !== "NAVIGATING" || ticks[i - 1]!.state === "NAVIGATING" && i !== cutAt) continue;
+    const before = i === cutAt ? i : i - 1;
+    let end = i;
+    let blocks = 0;
+    let sent = 0;
+    for (; ticks[end]?.state === "NAVIGATING" && (end === i || end !== cutAt); end++) {
+      if (end > before) blocks += flat(ticks[end]!, ticks[end - 1]!.pos![0], ticks[end - 1]!.pos![2]);
+      sent += ticks[end]!.sent;
+    }
+    const from = ticks[before]!.tNanos;
+    const to = ticks[end - 1]!.tNanos;
+    const seconds = (to - from) / 1e9;
+    traslados.push({ segundos: round(seconds), bloques: round(blocks), paquetesPorSegundo: round(sent / seconds, 1) });
+    broken += server.filter((e) => e.type === "break" && e.tNanos! > from + IN_FLIGHT_NANOS && e.tNanos! <= to).length;
+    i = end - 1;
+  }
+  const placed = server.filter((e) => e.type === "place").length;
+  return {
+    traslados,
+    motivos: [broken > 0 && `${broken} roturas durante un traslado`, placed > 0 && `${placed} bloques colocados`].filter((r) => r !== false),
+  };
+}
+
+export function evaluateInterruption(data: InterruptionData): { readonly prueba: Interruption; readonly motivos: string[] } {
+  const { tipo, ticks, startNanos } = data;
+  const moved = travels(ticks, data.server, data.cutAt);
+  const none = { tipo, pedida: null, tardoEnSoltarse: null, duracion: null, distanciaAlRetomar: null, traslados: moved.traslados };
+  if (tipo === "ninguna") return { prueba: none, motivos: moved.motivos };
+  const reasons = [...moved.motivos];
+  const from = (index: number, match: (t: ClientTick) => boolean) => index < 0 ? -1 : ticks.findIndex((t, i) => i >= index && match(t));
+  const visit = tipo.startsWith("visita");
+  const asked = tipo === "corte" ? data.cutAt! - 1 : ticks.findIndex((t) => t.order === (visit ? "visita" : "pausar"));
+  // Tras un corte no hay nada que soltar: el último tick escrito hace de punto de trabajo.
+  const released = tipo === "corte" ? data.cutAt! : from(asked, (t) => visit ? t.activity === "visita" : t.state === "PAUSED");
+  // Con la visita cortada, lo que hay que retomar es lo del juego nuevo.
+  const resumed = from(tipo === "visita-corte" ? data.cutAt! : released, (t) => t.state === "MINING");
+  const seconds = (a: number, b: number) => round((ticks[b]!.tNanos - ticks[a]!.tNanos) / 1e9);
+  const work = released > 0 ? ticks[released - 1]! : null;
+  const point = data.saved ?? (work ? [work.pos![0], work.pos![2]] as const : null);
+  const distance = point && resumed >= 0 ? round(flat(ticks[resumed]!, ...point)) : null;
+  if (distance === null) reasons.push("la interrupción no llegó a soltar y retomar la excavación");
+  else if (distance >= MAX_RESUME) reasons.push(`retomó a ${distance} bloques del punto de trabajo`);
+
+  if (data.pause) {
+    const still = ticks.filter((t) => t.state === "PAUSED" && t.tNanos >= data.pause!.confirmedNanos);
+    const drift = Math.max(0, ...still.map((t) => flat(t, still[0]!.pos![0], still[0]!.pos![2])));
+    if (still.length === 0) reasons.push("no hay ticks en pausa tras la confirmación");
+    if (drift > MAX_DRIFT) reasons.push(`se movió ${round(drift)} bloques en pausa`);
+    if (data.pause.breaks > 0) reasons.push(`rompió ${data.pause.breaks} bloques en pausa`);
+  }
+  if (tipo === "visita-corte") {
+    // La visita se pierde: no se exige llegar, sino que el corte fuera en la ida y volver andando desde allí.
+    const cut = ticks[data.cutAt! - 1]!;
+    if (cut.state !== "NAVIGATING") reasons.push("el corte no cayó en un traslado");
+    if (work && flat(work, ...data.saved!) >= MAX_RESUME) reasons.push("el punto guardado no era el de trabajo");
+    if (flat(cut, ...data.saved!) < MIN_AWAY) reasons.push("el punto guardado era el lugar del corte");
+    if (!ticks.slice(data.cutAt!, resumed).some((t) => t.activity === "regresa")) reasons.push("no volvió andando al punto de trabajo");
+  } else if (data.target && !ticks.slice(Math.max(0, released), resumed).some((t) => flat(t, ...data.target!) < MAX_RESUME / 2)) {
+    reasons.push("no llegó al destino de la visita");
+  }
+  if (tipo === "visita-pausa" && ticks[ticks.findIndex((t) => t.order === "pausar") - 1]?.state !== "NAVIGATING") {
+    reasons.push("la pausa no cayó en un traslado");
+  }
+  return {
+    prueba: {
+      ...none,
+      pedida: asked < 0 ? null : round((ticks[asked]!.tNanos - startNanos) / 1e9),
+      tardoEnSoltarse: tipo === "corte" || released < 0 ? null : seconds(asked, released),
+      // `duracion` va de soltar la excavación a retomarla, con la pausa o el corte incluidos.
+      duracion: resumed < 0 ? null : seconds(released - (tipo === "corte" ? 1 : 0), resumed),
+      distanciaAlRetomar: distance,
+    },
+    motivos: reasons,
+  };
+}
+
+/** Posición en la respuesta de `data get entity <jugador> Pos`. */
+export function parsePosition(reply: string): [number, number, number] {
+  const found = /\[(-?[\d.]+)d, (-?[\d.]+)d, (-?[\d.]+)d\]/.exec(reply);
+  if (!found) throw new Error(`Respuesta inesperada de la posición: ${reply}`);
+  return [Number(found[1]), Number(found[2]), Number(found[3])];
+}
+
+/** Lo que exigen las pruebas de un solo worker además de lo habitual: nada sin picar, fuera del área ni sin recoger. */
+export function completeness({ restos, fueraDelArea, objetos }: TeamMetrics): string[] {
+  return [
+    restos > 0 && `quedan ${restos} bloques sin picar`,
+    fueraDelArea > 0 && `${fueraDelArea} roturas fuera del área`,
+    ...Object.entries(objetos).map(([type, o]) => o.recogidos !== o.soltados && `${type}: recogidos ${o.recogidos} de ${o.soltados}`),
+  ].filter((reason) => reason !== false);
 }
 
 export interface FloorMetrics extends FloorClose {
@@ -143,7 +288,7 @@ export function evaluateTeam(run: TeamData): TeamMetrics {
     const broken = new Set(own.filter((e) => inside(w.strip, e.pos)).map((e) => e.pos.join())).size;
     const outside = own.filter((e) => !inside(w.strip, e.pos)).length;
     const cleared = volume(w.strip) - w.left;
-    const lost = lostTicks(w.ticks.length, seconds);
+    const lost = lostTicks(w.ticks.length, seconds - (w.offSeconds ?? 0));
     const haste = wrongHaste(w.ticks, true);
     const waited = spent(w.ticks, "espera");
     const paused = spent(w.ticks, "pausa");

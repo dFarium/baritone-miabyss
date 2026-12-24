@@ -149,9 +149,53 @@ final class LaneController implements Controller {
 		try {
 			step(mc);
 		} catch (RuntimeException error) {
-			// El runner solo recibe este texto: debe bastar para saber dónde y haciendo qué falló.
-			throw new IllegalStateException(error.getMessage() + " | " + state(mc.player), error);
+			throw located(mc, error);
 		}
+	}
+
+	/** Lo que sigue corriendo aunque otra tarea tenga el control: reloj, memoria de objetos y vigilancia del suelo. */
+	void observe(Minecraft mc) {
+		try {
+			tick++;
+			grounded = mc.player.onGround() ? grounded + 1 : 0;
+			remember(mc);
+			if (byTeam) requireLevel(mc.player);
+		} catch (RuntimeException error) {
+			throw located(mc, error);
+		}
+	}
+
+	/** El runner solo recibe este texto: debe bastar para saber dónde y haciendo qué falló. */
+	private IllegalStateException located(Minecraft mc, RuntimeException error) {
+		return new IllegalStateException(error.getMessage() + " | " + state(mc.player), error);
+	}
+
+	/** Se puede soltar: en el suelo, sin bloque a medias, sin rechazo por repetir y sin bajar por el pozo. */
+	boolean canYield(Minecraft mc) {
+		return grounded >= GROUNDED_TICKS && !miner.busy() && returned(mc) == null && !activity.equals("baja");
+	}
+
+	/**
+	 * Al recuperar el control, lo roto antes de soltarlo se vuelve a vigilar el tiempo completo: un rechazo llegado
+	 * entretanto no puede caducar sin mirarse.
+	 */
+	void rewatch() {
+		List<Broken> watched = List.copyOf(recent);
+		recent.clear();
+		watched.forEach(broken -> recent.add(new Broken(broken.pos, tick)));
+	}
+
+	/** Lo que hay que guardar para seguir tras un cierre; el punto de trabajo lo pone quien guarda. */
+	SavedState save(double x, double z) {
+		return new SavedState(slice, segment, closed, allowed, reviewable, x, z);
+	}
+
+	void restore(SavedState saved) {
+		slice = saved.slice();
+		segment = saved.segment();
+		closed = saved.closed();
+		allowed = saved.allowed();
+		reviewable = saved.reviewable();
 	}
 
 	private String state(LocalPlayer player) {
@@ -162,13 +206,9 @@ final class LaneController implements Controller {
 
 	private void step(Minecraft mc) {
 		LocalPlayer player = mc.player;
-		tick++;
 		lastActivity = activity;
-		grounded = player.onGround() ? grounded + 1 : 0;
 		activity = "sin objetivo";
 		Walker.stop(mc);
-		remember(mc);
-		if (byTeam) requireLevel(player);
 		if (grounded < GROUNDED_TICKS) return;
 		double back = safeX(mc, player.getX(), player.getZ());
 		if (back != player.getX()) Walker.towards(mc, back, player.getZ());
@@ -262,7 +302,7 @@ final class LaneController implements Controller {
 	}
 
 	/** El objetivo en X de cualquier movimiento, recortado a la franja propia donde el vecino ya bajó. */
-	private double safeX(Minecraft mc, double x, double z) {
+	double safeX(Minecraft mc, double x, double z) {
 		if (!byTeam) return x;
 		// Se anticipa la inercia: soltar las teclas no frena en seco.
 		double next = mc.player.getX() + mc.player.getDeltaMovement().x * 3;
@@ -709,6 +749,11 @@ final class LaneController implements Controller {
 	private void walk(Minecraft mc, double x, double z) {
 		if (activity.equals("sin objetivo")) activity = "avanza";
 		Walker.towards(mc, safeX(mc, x, z), z);
+	}
+
+	/** Terminó de repasar o está esperando una orden del runner. */
+	boolean waitingOrder() {
+		return activity.equals("espera");
 	}
 
 	@Override

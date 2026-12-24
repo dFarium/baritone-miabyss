@@ -8,6 +8,8 @@
 - `docs/03-diseno-controlador.md` y `docs/04-fases-b-y-d.md`: borradores del controlador propio y de las fases siguientes.
 - `docs/05-contexto-operativo.md`: lo que el usuario ya respondió sobre el área, el permiso y sus preferencias. **Leerlo antes de preguntarle algo.**
 - `docs/06-adr-controlador.md`: decisión aprobada de controlador, carril, sectores y workers.
+- `docs/07-base-worker.md`: diseño de la base del worker (parte 6).
+- `docs/08-deposito.md`: diseño del depósito (parte 6).
 - `docs/resultados/`: mediciones y sesiones analizadas.
 - `bench-client/`: mod que ejecuta los controladores del benchmark, incluido el propio. Solo actúa en 127.0.0.1.
 - `bench-probe/`: plugin de Paper que registra roturas y MSPT desde el servidor (`/bench start <nombre>`, `/bench stop`).

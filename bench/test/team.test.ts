@@ -1,8 +1,76 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ClientTick, ServerEvent } from "../src/metrics.ts";
-import { evaluateTeam, floors, gameCommand, mayStart, parseSlow, sectorsOf, strips, teamBox, type TeamData, type WorkerData } from "../src/team.ts";
+import { completeness, evaluateInterruption, evaluateTeam, floors, gameCommand, mayStart, parsePosition, parseSlow, sectorsOf, strips, teamBox, type TeamData, type WorkerData } from "../src/team.ts";
 import { volume } from "../src/terrain.ts";
+
+/** Un tick por cada [estado, x], con la orden y la actividad que se indiquen. */
+const path = (...steps: [string, number, Partial<ClientTick>?][]): ClientTick[] => steps.map(([state, x, extra], i) => ({
+  tNanos: (i + 1) * 5e7, onGround: true, haste: 2, destroying: false, activity: "pica", sent: 1, state, pos: [x, 58, 0], ...extra,
+}));
+const base = { startNanos: 0, server: [] as ServerEvent[] };
+
+test("una pausa válida suelta, no se mueve y retoma donde estaba", () => {
+  const ticks = path(["MINING", 1], ["MINING", 1.2, { order: "pausar" }], ["PAUSED", 1.4], ["PAUSED", 1.5], ["PAUSED", 1.5], ["MINING", 1.6]);
+  const ok = evaluateInterruption({ ...base, tipo: "pausa", ticks, pause: { confirmedNanos: 2e8, breaks: 0 } });
+  assert.deepEqual(ok.motivos, []);
+  assert.deepEqual(ok.prueba, { tipo: "pausa", pedida: 0.1, tardoEnSoltarse: 0.05, duracion: 0.15, distanciaAlRetomar: 0.4, traslados: [] });
+  const moved = evaluateInterruption({ ...base, tipo: "pausa", ticks: ticks.map((t, i) => i === 4 ? { ...t, pos: [2, 58, 0] } : t), pause: { confirmedNanos: 2e8, breaks: 3 } });
+  assert.deepEqual(moved.motivos, ["se movió 0.5 bloques en pausa", "rompió 3 bloques en pausa"]);
+});
+
+test("la visita exige llegar y volver al punto de trabajo; el corte, seguir desde el último tick", () => {
+  const visit = path(["MINING", 10], ["NAVIGATING", 9, { order: "visita", activity: "visita" }], ["WAITING", 1, { activity: "visita" }], ["NAVIGATING", 8], ["MINING", 8.5]);
+  const gone = evaluateInterruption({ ...base, tipo: "visita", ticks: visit, target: [1, 0] });
+  assert.deepEqual(gone.motivos, ["retomó a 1.5 bloques del punto de trabajo"]);
+  assert.deepEqual(gone.prueba.traslados, [{ segundos: 0.05, bloques: 1, paquetesPorSegundo: 20 }, { segundos: 0.05, bloques: 7, paquetesPorSegundo: 20 }]);
+  assert.deepEqual(evaluateInterruption({ ...base, tipo: "visita", ticks: visit.slice(0, 2), target: [1, 0] }).motivos,
+    ["la interrupción no llegó a soltar y retomar la excavación", "no llegó al destino de la visita"]);
+  const cut = evaluateInterruption({ ...base, tipo: "corte", ticks: path(["MINING", 3], ["MINING", 4], ["NAVIGATING", 4.2], ["MINING", 4.3]), cutAt: 2 });
+  assert.deepEqual(cut.motivos, []);
+  assert.equal(cut.prueba.distanciaAlRetomar, 0.3);
+  assert.equal(cut.prueba.duracion, 0.1);
+});
+
+test("cortado a media ida, debe volver andando al punto guardado, lejos del corte", () => {
+  // El juego muere en x = 15, a 5 del punto de trabajo; el nuevo arranca ya caminando.
+  const ticks = path(["MINING", 20], ["NAVIGATING", 19, { order: "visita", activity: "visita" }], ["NAVIGATING", 14, { activity: "visita" }],
+    ["NAVIGATING", 16, { activity: "regresa" }], ["MINING", 19.8]);
+  const run = evaluateInterruption({ ...base, tipo: "visita-corte", ticks, cutAt: 3, saved: [20, 0], target: [1, 0] });
+  assert.deepEqual(run.motivos, []);
+  assert.equal(run.prueba.distanciaAlRetomar, 0.2);
+  assert.deepEqual(run.prueba.traslados.map((t) => t.bloques), [6, 0]);
+  assert.deepEqual(evaluateInterruption({ ...base, tipo: "visita-corte", ticks, cutAt: 3, saved: [14, 0] }).motivos,
+    ["retomó a 5.8 bloques del punto de trabajo", "el punto guardado no era el de trabajo", "el punto guardado era el lugar del corte"]);
+});
+
+test("la pausa de una visita tiene que caer en plena ida", () => {
+  const ticks = path(["MINING", 10], ["NAVIGATING", 9, { order: "visita", activity: "visita" }], ["NAVIGATING", 8, { activity: "visita" }],
+    ["PAUSED", 8, { order: "pausar" }], ["PAUSED", 8], ["NAVIGATING", 1, { activity: "visita" }], ["MINING", 9.8]);
+  const data = { ...base, tipo: "visita-pausa" as const, target: [1, 0] as const, pause: { confirmedNanos: 2e8, breaks: 0 } };
+  assert.deepEqual(evaluateInterruption({ ...data, ticks }).motivos, []);
+  assert.deepEqual(evaluateInterruption({ ...data, ticks: ticks.map((t, i) => i === 2 ? { ...t, state: "WAITING" } : t) }).motivos, ["la pausa no cayó en un traslado"]);
+});
+
+test("la posición del servidor se lee de `data get`", () => {
+  assert.deepEqual(parsePosition("W1 has the following entity data: [457.25d, 58.0d, -0.5d]"), [457.25, 58, -0.5]);
+  assert.throws(() => parsePosition("No entity was found"));
+});
+
+test("un traslado no puede romper ni colocar, salvo lo que ya iba en camino al salir", () => {
+  const ticks = path(["MINING", 1], ...Array.from({ length: 20 }, (): [string, number] => ["NAVIGATING", 2]));
+  const at = (type: string, tNanos: number): ServerEvent => ({ type, pos: [0, 0, 0], tNanos });
+  const run = (server: ServerEvent[]) => evaluateInterruption({ ...base, tipo: "ninguna", ticks, server }).motivos;
+  assert.deepEqual(run([at("break", 3e8)]), []);
+  assert.deepEqual(run([at("break", 9e8), at("place", 2e9)]), ["1 roturas durante un traslado", "1 bloques colocados"]);
+});
+
+test("una prueba con restos u objetos sin recoger no vale", () => {
+  const m = evaluateTeam(data);
+  assert.deepEqual(completeness({ ...m, restos: 0, fueraDelArea: 0, objetos: {} }), []);
+  assert.deepEqual(completeness({ ...m, restos: 2, fueraDelArea: 0, objetos: { "minecraft:coal": { soltados: 3, recogidos: 2, suelo: 1, desaparecidos: 0, perdidos: 0 } } }),
+    ["quedan 2 bloques sin picar", "minecraft:coal: recogidos 2 de 3"]);
+});
 
 test("las franjas son contiguas y cada una tiene dos sectores de 16 x 16", () => {
   const [a, b] = strips(2);
