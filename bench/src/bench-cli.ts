@@ -6,16 +6,17 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseProbe, type ProbeEvent } from "./analyze.ts";
 import { ensureArtifact } from "./artifacts.ts";
-import { BARITONE, BENCH_DIR, flag, HOST, MINECRAFT_VERSION, PAPER, PORTS, SERVER_DIR, TOXIPROXY } from "./config.ts";
+import { BARITONE, BENCH_DIR, flag, HOST, MINECRAFT_VERSION, PORTS, TOXIPROXY } from "./config.ts";
 import { buildAll, CLIENT_DIR, CLIENT_RUN, gradle, installPlugin, configureClient, PROBE_DIR, type GradleRun } from "./gradle.ts";
 import { PICKAXE } from "./kit.ts";
-import { aggregate, evaluate, type ClientTick, type PluginSummary, type RunMetrics, type ServerEvent } from "./metrics.ts";
+import { aggregate, evaluate, parseGameTime, parseTickP95, type ClientTick, type PluginSummary, type RunMetrics, type ServerEvent, type ServerLoad } from "./metrics.ts";
 import { PROFILES, startNetwork } from "./network.ts";
 import type { Rcon } from "./rcon.ts";
 import { measureRtt } from "./rtt.ts";
 import { PHASES, type Scenario } from "./scenarios.ts";
 import { startServer } from "./server.ts";
-import { countSolid, prepareTerrain, prepareWorld, seededRandom, TERRAINS, volume } from "./terrain.ts";
+import { countSolid, prepareTerrain, prepareWorld, seededRandom, solidBox, TERRAINS, volume } from "./terrain.ts";
+import { parseVariant, variantDir } from "./variants.ts";
 
 type Message = { readonly type: string; readonly [key: string]: unknown };
 
@@ -103,7 +104,11 @@ const only = flag("solo")?.split(",");
 const seconds = flag("segundos");
 const repeats = Number(flag("rep") ?? 3);
 const seed = Number(flag("semilla") ?? Date.now() % 1_000_000);
-const scenarios = phase.filter((s) => !only || only.some((text) => s.id.includes(text))).map((s) => seconds ? { ...s, seconds: Number(seconds) } : s);
+const variant = parseVariant(flag("variante") ?? "paper");
+const suffix = variant.id === "paper" ? "" : `-${variant.id}`;
+const serverDir = variantDir(variant);
+const scenarios = phase.map((s) => ({ ...s, id: s.id + suffix }))
+  .filter((s) => !only || only.some((text) => s.id.includes(text))).map((s) => seconds ? { ...s, seconds: Number(seconds) } : s);
 if (scenarios.length === 0) throw new Error(`Ningún escenario contiene "${only}"`);
 
 const random = seededRandom(seed);
@@ -111,7 +116,7 @@ const shuffled = <T>(items: readonly T[]): T[] =>
   items.map((item) => [random(), item] as const).sort((a, b) => a[0] - b[0]).map(([, item]) => item);
 
 const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-");
-const session = flag("sesion") ?? join(BENCH_DIR, "runs", `${stamp}-${phaseName}`);
+const session = flag("sesion") ?? join(BENCH_DIR, "runs", `${stamp}-${phaseName}${suffix}`);
 /** `--parte=i/n`: lo lanza `parallel-cli`, que ya compiló, y solo hace su parte de las corridas. */
 const [part, parts] = (flag("parte") ?? "0/1").split("/").map(Number) as [number, number];
 const isPart = parts > 1 || process.send !== undefined;
@@ -119,11 +124,11 @@ await mkdir(session, { recursive: true });
 
 const baritone = await ensureArtifact(BARITONE);
 if (!isPart) await buildAll(baritone);
-await installPlugin(true);
+if (variant.probe) await installPlugin(serverDir, true);
 
 /** Los jars propios cambian durante el desarrollo: su hash dice con qué código se midió. */
 const ownHashes = Object.fromEntries(await Promise.all([
-  join(SERVER_DIR, "plugins", "bench-probe.jar"),
+  ...(variant.probe ? [join(serverDir, "plugins", "bench-probe.jar")] : []),
   join(CLIENT_DIR, "build", "libs", "bench-client-0.1.0.jar"),
   join(PROBE_DIR, "build", "26.3", "libs", "mining-probe-mc26.3-0.1.2.jar"),
 ].map(async (path) => [basename(path), createHash("sha256").update(await readFile(path)).digest("hex")] as const)));
@@ -132,7 +137,7 @@ const probe = new ProbeTail();
 await probe.clear();
 const channel = new ClientChannel();
 const controlPort = await channel.listen();
-const [server, network] = await Promise.all([startServer(), startNetwork()]);
+const [server, network] = await Promise.all([startServer(variant), startNetwork()]);
 const { rcon } = server;
 let client: GradleRun | null = null;
 
@@ -168,9 +173,13 @@ async function runOnce(scenario: Scenario, name: string): Promise<RunMetrics> {
   ]) await rcon.command(command);
   await probe.read();
 
-  await rcon.command("bench stop");
-  const started = await rcon.command(`bench start ${name}`);
-  if (!started.startsWith("ok")) throw new Error(`bench start: ${started}`);
+  if (variant.probe) {
+    await rcon.command("bench stop");
+    const started = await rcon.command(`bench start ${name}`);
+    if (!started.startsWith("ok")) throw new Error(`bench start: ${started}`);
+  }
+  // Sin bench-probe, el TPS sale del reloj del juego entre dos consultas.
+  const clockStart = variant.probe ? null : await gameClock();
   const ticksPath = join(dir, "client-ticks.jsonl");
   const finished = channel.expect("done", (scenario.seconds + 30) * 1_000, name);
   // El teletransporte no pasa por la latencia: sin esta espera adelanta a las últimas roturas y el servidor las rechaza.
@@ -181,32 +190,57 @@ async function runOnce(scenario: Scenario, name: string): Promise<RunMetrics> {
     box: [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z],
   });
   const done = await finished;
+  // `tick query` solo resume los últimos 100 ticks (5 s): se consulta al acabar la ventana, y ese p95
+  // no cubre el resto de la corrida, a diferencia del de bench-probe.
+  const msptP95 = variant.probe ? null : parseTickP95(await rcon.command("tick query"));
   // Las últimas roturas siguen en camino.
   await sleep(1_500);
-  const plugin = JSON.parse(await rcon.command("bench stop")) as PluginSummary;
+  let load: ServerLoad;
+  let plugin: PluginSummary | null = null;
+  if (clockStart) {
+    const end = await gameClock();
+    const ticks = clockStart.ticks === null || end.ticks === null ? null : end.ticks - clockStart.ticks;
+    load = { ticks, seconds: (end.at - clockStart.at) / 1e3, msptP95 };
+  } else {
+    load = plugin = JSON.parse(await rcon.command("bench stop")) as PluginSummary;
+  }
   const collected = scenario.drops ? await countItems(rcon) : null;
   const missing = volume(box) - await countSolid(rcon, box);
+  const around = solidBox(box);
+  const outsideWorld = variant.probe ? undefined : volume(around) - await countSolid(rcon, around) - missing;
   const startNanos = Number(done.startNanos), endNanos = Number(done.endNanos);
   const { text, events } = await probe.until(endNanos + 1e9);
   const rttAfter = await measureRtt(PORTS.client, 10);
 
   const lines = async <T>(path: string) => (await readFile(path, "utf8")).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as T);
-  const serverPath = join(SERVER_DIR, "plugins", "BenchProbe", `${name}.jsonl`);
+  const serverPath = join(serverDir, "plugins", "BenchProbe", `${name}.jsonl`);
   const metrics = evaluate({
-    box, haste: scenario.haste, startNanos, endNanos, probe: events, plugin, missing, collected,
+    box, haste: scenario.haste, startNanos, endNanos, probe: events, plugin: load, missing, collected,
+    refills: variant.repone, ...(outsideWorld === undefined ? {} : { outsideWorld }),
     complete: done.complete === true,
-    ticks: await lines<ClientTick>(ticksPath), server: await lines<ServerEvent>(serverPath),
+    ticks: await lines<ClientTick>(ticksPath), server: variant.probe ? await lines<ServerEvent>(serverPath) : null,
     rtt: { expected: PROFILES[scenario.profile].rtt, measured: [rttBefore.median, rttAfter.median] },
   });
-  await copyFile(serverPath, join(dir, "server-events.jsonl"));
+  if (variant.probe) await copyFile(serverPath, join(dir, "server-events.jsonl"));
   await writeFile(join(dir, "client-events.jsonl"), text);
   await writeFile(join(dir, "summary.json"), JSON.stringify(metrics, null, 2));
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
     escenario: scenario, semilla: seed, instancias: parts, inicio: new Date().toISOString(), minecraft: MINECRAFT_VERSION, startNanos, endNanos,
-    rttMs: [rttBefore, rttAfter], plugin, faltan: missing,
-    artefactos: { ...Object.fromEntries([PAPER, TOXIPROXY, BARITONE].map((a) => [a.file, a.sha256])), ...ownHashes },
+    rttMs: [rttBefore, rttAfter], variante: variant.id, plugin, carga: load, faltan: missing,
+    artefactos: {
+      ...Object.fromEntries([variant.jar, ...variant.plugins.map((p) => p.artifact), TOXIPROXY, BARITONE]
+        .map((a) => [a.file, "sha1" in a ? `sha1:${a.sha1}` : a.sha256])),
+      ...ownHashes,
+    },
   }, null, 2));
   return metrics;
+}
+
+async function gameClock(): Promise<{ ticks: number | null; at: number }> {
+  const before = performance.now();
+  const ticks = parseGameTime(await rcon.command("time query gametime"));
+  // El punto medio descuenta lo que tarda la consulta.
+  return { ticks, at: (before + performance.now()) / 2 };
 }
 
 /** `rafaga` se resume sin los traslados, que no son minado; `bruto` guarda también su ritmo total. */
@@ -246,7 +280,7 @@ try {
       else discarded.push({ corrida: name, motivo: m.motivos.join("; ") });
       if (valid) results.set(scenario.id, [...(results.get(scenario.id) ?? []), scenario.controller === "rafaga" ? m.bloquesPorSegundoActivo : m.bloquesPorSegundo]);
       detail = `${m.bloquesPorSegundo} b/s${scenario.controller === "rafaga" ? ` (${m.bloquesPorSegundoActivo} sin traslados)` : ""}`
-        + ` | ${JSON.stringify(m.ticks)} | revertidas ${(m.revertidas * 100).toFixed(1)} %${m.restos === null ? "" : ` | restos ${m.restos}`}${m.recogidoPct === null ? "" : ` | recogido ${m.recogidoPct} %`}${valid ? "" : ` | DESCARTADA: ${m.motivos.join("; ")}`}`;
+        + ` | ${JSON.stringify(m.ticks)} | revertidas ${(m.revertidas * 100).toFixed(1)} %${m.restos === null ? "" : ` | restos ${m.restos}`}${m.recogidoPct === null ? "" : ` | recogido ${m.recogidoPct} %`}${variant.repone ? ` | vetas ${m.vetas.avisos} (${m.vetas.pctStone ?? "?"} % de la stone) | repuestos ${m.repuestos}` : ""}${valid ? "" : ` | DESCARTADA: ${m.motivos.join("; ")}`}`;
     } catch (error) {
       detail = `FALLÓ: ${(error as Error).message}`;
       discarded.push({ corrida: name, motivo: (error as Error).message });

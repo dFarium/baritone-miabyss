@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aggregate, categorize, evaluate, type ClientTick, type RunData } from "../src/metrics.ts";
+import { aggregate, categorize, evaluate, parseGameTime, parseTickP95, type ClientTick, type RunData } from "../src/metrics.ts";
 
 const TICK = 50e6;
 const tick = (i: number, extra: Partial<ClientTick> = {}): ClientTick =>
@@ -39,7 +39,7 @@ test("cada rotura cae en el tick que la contiene", () => {
 
 test("una rotura fuera del volumen no cuenta como despejada", () => {
   const run = base();
-  const m = evaluate({ ...run, server: [...run.server, { type: "break", pos: [0, 5, 0], cancelled: false }] });
+  const m = evaluate({ ...run, server: [...run.server!, { type: "break", pos: [0, 5, 0], cancelled: false }] });
   assert.equal(m.despejados, 8);
   assert.equal(m.fueraDelVolumen, 1);
   assert.equal(m.valida, true);
@@ -60,6 +60,49 @@ test("descarta las corridas que incumplen las condiciones", () => {
     assert.equal(m.valida, false);
     assert.match(m.motivos.join(), reason);
   }
+});
+
+test("sin bench-probe los despejados salen del mundo", () => {
+  const m = evaluate({ ...base(), server: null, missing: 10, outsideWorld: 3, plugin: { ticks: 60, seconds: 3, msptP95: 2 } });
+  assert.deepEqual(m.motivos, []);
+  assert.equal(m.despejados, 10);
+  assert.equal(m.bloquesPorSegundo, 10);
+  assert.equal(m.fueraDelVolumen, 3);
+  assert.equal(m.repuestos, null);
+  assert.equal(m.vetas.pctStone, null);
+});
+
+test("un dato del servidor sin medir queda null e invalida la corrida", () => {
+  const m = evaluate({ ...base(), server: null, plugin: { ticks: null, seconds: 3, msptP95: null } });
+  assert.equal(m.tps, null);
+  assert.equal(m.msptP95, null);
+  assert.equal(m.fueraDelVolumen, null);
+  assert.match(m.motivos.join(), /TPS.*MSPT/);
+});
+
+test("contar más bloques que el mundo solo se admite si el servidor repone", () => {
+  assert.equal(evaluate({ ...base(), missing: 6 }).valida, false);
+  const m = evaluate({ ...base(), missing: 6, refills: true });
+  assert.deepEqual(m.motivos, []);
+  assert.equal(m.repuestos, 2);
+  assert.equal(m.despejados, 6);
+  assert.equal(m.bloquesPorSegundo, 6);
+  assert.match(evaluate({ ...base(), missing: 9, refills: true }).motivos.join(), /mundo 9/);
+});
+
+test("vetas: avisos dentro de la ventana sobre las roturas de stone", () => {
+  const run = base();
+  const server = run.server!.map((e, i) => ({ ...e, state: i < 5 ? "minecraft:stone" : "minecraft:coal_ore" }));
+  const find = (tNanos: number) => ({ type: "oreFind", tick: 0, tNanos });
+  const m = evaluate({ ...run, server, probe: [...run.probe, find(TICK), find(21 * TICK)] });
+  assert.deepEqual(m.vetas, { avisos: 1, pctStone: 20 });
+});
+
+test("lee las respuestas de time query y tick query", () => {
+  assert.equal(parseGameTime("The game time is 12345 tick(s)"), 12345);
+  assert.equal(parseGameTime("Unknown or incomplete command"), null);
+  assert.equal(parseTickP95("Target tick rate: 20.0 per second.Average time per tick: 1.2ms (Target: 50.0ms)Percentiles: P50: 1.1ms P95: 2.3ms P99: 4.0ms, sample: 100"), 2.3);
+  assert.equal(parseTickP95("Unknown or incomplete command"), null);
 });
 
 test("pide más repeticiones si el rango supera el 10 %", () => {

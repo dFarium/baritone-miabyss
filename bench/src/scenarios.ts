@@ -56,4 +56,6 @@ export const PHASES: Record<string, readonly Scenario[]> = {
     // Una poción entera: `profundo` da para unos 230 s.
     { ...deep(3, 5), id: "propio3x5-pocion-haste2-245ms", seconds: 180 },
   ],
+  // Servidores: el mismo escenario para todos; la variante se elige con `--variante`.
+  D: [deep(3, 5)],
 };

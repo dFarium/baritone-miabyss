@@ -23,6 +23,8 @@ Respuestas del usuario del 2026-12-23. **Leer antes de hacerle preguntas: nada d
 ## Preferencias para esta vez
 - Guardar una buena cantidad de piedra, con prioridad para minerales y objetos propios de la capa.
 - Él arma el depósito. Meta: una fila de inventario con mochilas (9) por worker.
+- **Las vetas de Orey se quedan activadas** (decisión del 2026-12-24): los materiales que dan son valiosos. Existe `/orey toggle`, que las apaga para un jugador hasta que se desconecta; los workers no lo usan.
+- **El mineral que salga en las paredes también se saca, y después se parcha el hueco** (decisión del 2026-12-24), como él hacía a mano.
 - Los workers se retiran solos ante mobs. Morir no es grave: esa capa conserva el inventario.
 - Todas las instancias corren en su PC, más potente que el de la vez anterior (32 GB de RAM, 16 hilos, RX 7800 XT).
 - No le preocupa la carga del servidor: seguir con el enfoque original.

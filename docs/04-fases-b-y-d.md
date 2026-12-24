@@ -1,6 +1,6 @@
 # Preparación de las fases B y D
 
-Fecha: 2026-12-23. Estado: **borrador**. Concreta lo que [02-diseno-benchmark.md](02-diseno-benchmark.md) dejó abierto.
+Fecha: 2026-12-23. Estado: fases B y D medidas ([B](resultados/2026-12-24-fase-b.md), [D](resultados/2026-12-24-fase-d.md)). Concreta lo que [02-diseno-benchmark.md](02-diseno-benchmark.md) dejó abierto.
 
 ## Fase B: patrones (245 ms, Haste II)
 
@@ -26,7 +26,7 @@ Para la recogida, el inventario empieza vacío y la ventana termina antes de lle
 | Cartridge + Orey | Más Idofront 2.0.2-dev.24, Geary 0.35.0-dev.44 y Orey 1.0.0 |
 
 - Las vetas públicas están definidas por capa, y sin DeeperWorld y MineInAbyss no actúan. [orey.yml](../bench/config/orey.yml) asigna las de la primera capa al mundo de pruebas.
-- Antes de medir se comprueba con `/orey inspect` y `/orey simulate` que salen vetas: cerca del 3 % de las roturas, como en la sesión real.
+- Las vetas se cuentan en las propias corridas: cerca del 3 % de las roturas, como en la sesión real. `/orey inspect` y `/orey simulate` exigen un jugador y no sirven por RCON.
 - Con Orey, las posiciones con mineral se rompen dos veces. La comparación entre plugin y mundo ya cuenta posiciones únicas.
 
-Pendiente: descargar con hash fijado, comprobar que las piezas cargan juntas y añadir la variante de servidor al runner.
+Pendiente: medir la recogida de objetos con Orey.

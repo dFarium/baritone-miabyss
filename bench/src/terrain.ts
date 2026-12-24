@@ -91,13 +91,18 @@ export function generateOres(box: Box, seed = ORE_SEED): OreBlock[] {
   return [...placed.values()];
 }
 
-/** Reinicia el terreno. El orden importa: primero la piedra, luego el aire y al final los minerales. */
-export async function prepareTerrain(rcon: Rcon, terrain: Terrain): Promise<void> {
-  const { min, max } = terrain.box;
-  const solid: Box = {
+/** La piedra que rodea al volumen y lo contiene: fuera de él tampoco debe faltar nada. */
+export function solidBox({ min, max }: Box): Box {
+  return {
     min: { x: min.x - MARGIN, y: min.y - MARGIN, z: min.z - MARGIN },
     max: { x: max.x + MARGIN, y: max.y, z: max.z + MARGIN },
   };
+}
+
+/** Reinicia el terreno. El orden importa: primero la piedra, luego el aire y al final los minerales. */
+export async function prepareTerrain(rcon: Rcon, terrain: Terrain): Promise<void> {
+  const { max } = terrain.box;
+  const solid = solidBox(terrain.box);
   const air: Box = { min: { ...solid.min, y: max.y + 1 }, max: { ...solid.max, y: max.y + MARGIN } };
   for (const part of split(solid)) await fill(rcon, part, "minecraft:stone");
   for (const part of split(air)) await fill(rcon, part, "minecraft:air");

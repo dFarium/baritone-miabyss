@@ -13,9 +13,12 @@ export interface ClientTick {
   readonly sent: number;
 }
 
-export interface ServerEvent { readonly type: string; readonly pos: readonly [number, number, number]; readonly cancelled?: boolean }
+export interface ServerEvent { readonly type: string; readonly pos: readonly [number, number, number]; readonly cancelled?: boolean; readonly state?: string }
 
 export interface PluginSummary { readonly ticks: number; readonly seconds: number; readonly breaks: number; readonly msptP95: number }
+
+/** Lo que se sabe del ritmo del servidor. Sin `bench-probe` sale de comandos y puede no poder medirse. */
+export interface ServerLoad { readonly ticks: number | null; readonly seconds: number; readonly msptP95: number | null; readonly breaks?: number }
 
 export interface RunData {
   readonly box: Box;
@@ -25,8 +28,13 @@ export interface RunData {
   readonly ticks: readonly ClientTick[];
   /** Registro de `mining-probe`; puede incluir eventos de fuera de la ventana. */
   readonly probe: readonly ProbeEvent[];
-  readonly server: readonly ServerEvent[];
-  readonly plugin: PluginSummary;
+  /** Eventos de `bench-probe`; null en un servidor sin él, donde solo cuenta el mundo. */
+  readonly server: readonly ServerEvent[] | null;
+  readonly plugin: ServerLoad;
+  /** Sin `bench-probe`: bloques que faltan alrededor del volumen según el mundo. */
+  readonly outsideWorld?: number;
+  /** El servidor repone mineral en posiciones ya rotas (`Variant.repone`). */
+  readonly refills?: boolean;
   /** El controlador dio el volumen por terminado antes de agotar la ventana. */
   readonly complete: boolean;
   /** Bloques que faltan en el volumen según el mundo. */
@@ -44,7 +52,7 @@ export interface RunMetrics {
   /** Sin contar los ticks en que se esperaba un teletransporte (solo `rafaga`). */
   readonly bloquesPorSegundoActivo: number;
   readonly despejados: number;
-  readonly fueraDelVolumen: number;
+  readonly fueraDelVolumen: number | null;
   readonly segundos: number;
   /** Porcentaje de ticks por categoría. */
   readonly ticks: Record<string, number>;
@@ -58,8 +66,12 @@ export interface RunMetrics {
   /** Objetos recogidos por cada 100 bloques rotos; cada bloque suelta uno. */
   readonly recogidoPct: number | null;
   readonly paquetesPorSegundo: number;
-  readonly msptP95: number;
-  readonly tps: number;
+  readonly msptP95: number | null;
+  readonly tps: number | null;
+  /** Bloques repuestos sin picar; null si el servidor no repone nada. */
+  readonly repuestos: number | null;
+  /** Avisos de veta en la ventana y su porcentaje sobre las roturas de stone que contó el servidor. */
+  readonly vetas: { readonly avisos: number; readonly pctStone: number | null };
   readonly rttMs: number[];
 }
 
@@ -70,6 +82,18 @@ const inside = ({ min, max }: Box, [x, y, z]: readonly [number, number, number])
   x >= min.x && x <= max.x && y >= min.y && y <= max.y && z >= min.z && z <= max.z;
 
 const round = (value: number, digits = 2): number => Number(value.toFixed(digits));
+
+/** Respuesta a `time query gametime`; null si no tiene el formato esperado. */
+export function parseGameTime(reply: string): number | null {
+  const found = /^The game time is (\d+) tick/i.exec(reply.trim());
+  return found ? Number(found[1]) : null;
+}
+
+/** MSPT p95 según `tick query`; null si la respuesta no lo trae. */
+export function parseTickP95(reply: string): number | null {
+  const found = /\bP95: (\d+(?:\.\d+)?)ms/i.exec(reply);
+  return found ? Number(found[1]) : null;
+}
 
 /** Índice del tick que contiene ese instante: el primero que termina en él o después. */
 function tickAt(ticks: readonly ClientTick[], tNanos: number): number {
@@ -101,7 +125,7 @@ export function evaluate(run: RunData): RunMetrics {
 
   const broken = new Set<string>();
   let outside = 0;
-  for (const event of run.server) {
+  for (const event of run.server ?? []) {
     if (event.type !== "break" || event.cancelled) continue;
     if (inside(run.box, event.pos)) broken.add(event.pos.join()); else outside++;
   }
@@ -116,26 +140,37 @@ export function evaluate(run: RunData): RunMetrics {
     return [kind, { total: list.length, visibleMs: spread(list.flatMap((f) => f.visibleMs ?? [])) }];
   }));
 
-  const tps = run.plugin.ticks / run.plugin.seconds;
+  // Sin plugin, o si repone bloques, solo el mundo dice cuánto quedó despejado.
+  const cleared = run.server === null || run.refills ? run.missing : broken.size;
+  const outsideCount = run.server === null ? run.outsideWorld ?? null : outside;
+  const stone = run.server?.filter((e) => e.type === "break" && !e.cancelled && e.state === "minecraft:stone").length ?? 0;
+  const found = run.probe.filter((e) => e.type === "oreFind" && e.tNanos >= run.startNanos && e.tNanos <= run.endNanos).length;
+  // Con reposición, contar de más es un resultado; contar de menos sigue siendo un error.
+  const mismatch = run.server !== null && (run.refills ? broken.size < run.missing : broken.size !== run.missing);
+
+  const tps = run.plugin.ticks === null ? null : run.plugin.ticks / run.plugin.seconds;
+  const { msptP95 } = run.plugin;
   const reasons = [
-    tps < 19.8 && `el servidor bajó a ${tps.toFixed(2)} TPS`,
-    run.plugin.msptP95 > 50 && `MSPT p95 de ${run.plugin.msptP95.toFixed(1)}`,
+    tps === null && "no se pudo medir el TPS",
+    tps !== null && tps < 19.8 && `el servidor bajó a ${tps.toFixed(2)} TPS`,
+    msptP95 === null && "no se pudo medir el MSPT",
+    msptP95 !== null && msptP95 > 50 && `MSPT p95 de ${msptP95.toFixed(1)}`,
     run.ticks.length < seconds * 20 * 0.99 && `el cliente perdió ticks: ${run.ticks.length} de ${Math.round(seconds * 20)}`,
     run.rtt.measured.some((ms) => Math.abs(ms - run.rtt.expected) > Math.max(5, run.rtt.expected * 0.05))
       && `RTT de ${run.rtt.measured.map((ms) => ms.toFixed(1)).join(" y ")} ms en vez de ${run.rtt.expected}`,
     share("traslada") > MAX_MOVING && `${(100 * share("traslada")).toFixed(0)} % de la ventana en traslados`,
-    broken.size !== run.missing && `el plugin cuenta ${broken.size} bloques y el mundo ${run.missing}`,
+    mismatch && `el plugin cuenta ${broken.size} bloques y el mundo ${run.missing}`,
     run.ticks.some((t) => t.haste !== (run.haste ? 2 : 0)) && "Haste distinto del pedido en algún tick",
-    broken.size === 0 && "no se rompió ningún bloque",
+    cleared === 0 && "no se rompió ningún bloque",
   ].filter((reason) => reason !== false);
 
   return {
     valida: reasons.length === 0,
     motivos: reasons,
-    bloquesPorSegundo: round(broken.size / seconds),
-    bloquesPorSegundoActivo: round(broken.size / (seconds * (1 - share("traslada")))),
-    despejados: broken.size,
-    fueraDelVolumen: outside,
+    bloquesPorSegundo: round(cleared / seconds),
+    bloquesPorSegundoActivo: round(cleared / (seconds * (1 - share("traslada")))),
+    despejados: cleared,
+    fueraDelVolumen: outsideCount,
     segundos: round(seconds),
     ticks: Object.fromEntries([...new Set(categories)].map((name) => [name, round(100 * share(name), 1)] as const).sort((a, b) => b[1] - a[1])),
     reintentos: round([...attempts.values()].filter((n) => n > 1).length / positions, 4),
@@ -143,10 +178,12 @@ export function evaluate(run: RunData): RunMetrics {
     parpadeos: kinds,
     confirmacionMs: spread(ackLatency(run.probe.filter((e) => e.tNanos >= run.startNanos))),
     restos: run.complete ? volume(run.box) - run.missing : null,
-    recogidoPct: run.collected === null || broken.size === 0 ? null : round(100 * run.collected / broken.size, 1),
+    recogidoPct: run.collected === null || cleared === 0 ? null : round(100 * run.collected / cleared, 1),
     paquetesPorSegundo: round(run.ticks.reduce((sum, t) => sum + t.sent, 0) / seconds, 1),
-    msptP95: round(run.plugin.msptP95),
-    tps: round(tps),
+    msptP95: msptP95 === null ? null : round(msptP95),
+    tps: tps === null ? null : round(tps),
+    repuestos: run.refills && run.server !== null ? Math.max(0, broken.size - run.missing) : null,
+    vetas: { avisos: found, pctStone: stone === 0 ? null : round(100 * found / stone, 2) },
     rttMs: run.rtt.measured.map((ms) => round(ms, 1)),
   };
 }

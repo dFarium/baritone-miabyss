@@ -7,6 +7,7 @@ import { ensureArtifact } from "./artifacts.ts";
 import { BARITONE, BENCH_DIR, flag } from "./config.ts";
 import { buildAll } from "./gradle.ts";
 import { aggregate, type Aggregate } from "./metrics.ts";
+import { ensureServerJar, parseVariant } from "./variants.ts";
 
 /**
  * Reparte las corridas de una fase entre varias parejas de servidor y cliente a la vez.
@@ -16,11 +17,16 @@ const count = Number(flag("instancias") ?? 4);
 if (!Number.isInteger(count) || count < 1 || count > 8) throw new Error("--instancias debe estar entre 1 y 8");
 const seed = flag("semilla") ?? String(Date.now() % 1_000_000);
 const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-");
-const session = join(BENCH_DIR, "runs", `${stamp}-${flag("fase") ?? "A"}-x${count}`);
+const variant = parseVariant(flag("variante") ?? "paper");
+const suffix = variant.id === "paper" ? "" : `-${variant.id}`;
+const session = join(BENCH_DIR, "runs", `${stamp}-${flag("fase") ?? "A"}${suffix}-x${count}`);
 await mkdir(session, { recursive: true });
 
 // Se compila una sola vez: los juegos abiertos bloquean los jars.
 await buildAll(await ensureArtifact(BARITONE));
+// Las descargas, también una sola vez: varios procesos a la vez escribirían el mismo `.tmp`.
+await ensureServerJar(variant);
+for (const { artifact } of variant.plugins) await ensureArtifact(artifact);
 
 const shared = process.argv.slice(2).filter((a) => !/^--(instancias|semilla|ports|sesion|parte)=/.test(a));
 let waiting = count;

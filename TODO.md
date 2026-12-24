@@ -25,7 +25,7 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 
 **Lo siguiente, en orden:**
 
-1. **Fase D:** conectar `bench/src/variants.ts` al benchmark. Pasos: `startServer(variante)` con `variantDir`, `ensureServerJar` e `installVariant`; opción `--variante`; instalar `bench-probe` en la carpeta de la variante; vanilla no admite el plugin, ahí cuenta el mundo.
+1. **Recogida con Orey:** repetir `recogida` en `cartridge-orey`. Pasos: `countItems` solo cuenta cobblestone; debe contar también carbón, hierro crudo y grava, y compararlos con lo que soltó el servidor.
 2. **Fase C:** otras latencias.
 3. **8 clientes en un solo servidor**, como prueba propia del caso real.
 4. **ADR** de la parte 5.
@@ -79,14 +79,15 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 
 ### Fase D: servidores (§14, §15) — [docs/04](docs/04-fases-b-y-d.md)
 - [x] Variantes escritas en `bench/src/variants.ts`, con hash fijado.
-- [ ] Conectarlas al benchmark (`--variante`) y arrancar cada una.
-- [ ] Vanilla, Cartridge y Cartridge con Orey.
-- [ ] Orey: comprobar con `/orey inspect` y `/orey simulate` que salen vetas en cerca del 3 % de las roturas.
+- [x] Conectadas al benchmark (`--variante`); las cuatro arrancan.
+- [x] Vanilla y Cartridge rinden igual que Paper (18,91 bloques/s); con Orey, 17,33. 0 restos en las 12 corridas. [Resultados](docs/resultados/2026-12-24-fase-d.md).
+- [x] Orey: vetas en el 2,91 % de la piedra rota. Medido en las corridas, porque `/orey inspect` y `/orey simulate` exigen un jugador.
+- [ ] Recogida de mineral y grava con Orey (`recogida` en `cartridge-orey`).
 
 ### Preguntas que debe responder (docs/02 §1)
 - [x] P1: ¿cuánto logra Baritone? Unos 8,3 bloques/s con Haste II.
 - [x] P2: ¿cuánto quita la latencia? Casi nada entre 0 y 245 ms.
-- [~] P3: ¿qué causa el parpadeo? Falta medirlo con Orey, en la fase D.
+- [x] P3: ¿qué causa el parpadeo? Con latencia estable, las vetas de Orey (97 % de los casos); sin Orey no aparece. Falta ver el efecto del jitter, en la fase C.
 - [x] P4: ¿qué ancho rinde más? De 3 a 7 casi igual (18,91 a 19,20); decide la recogida.
 - [x] P5: ¿cuánto rinde una poción de verdad? 3.433 bloques, sin contar el tiempo de beber.
 
@@ -123,7 +124,7 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 ### Reparación (§9)
 - [ ] Mineral en la pasada actual: extraer sin rellenar.
 - [ ] Mineral en pasadas futuras: dejarlo o reparar el suelo.
-- [ ] Mineral fuera del volumen: solo dentro del límite autorizado, y rellenar.
+- [ ] Mineral en las paredes: sacarlo, recogerlo y **parchar el hueco** (decisión del usuario del 2026-12-24). Solo dentro del límite autorizado. En la fase D quedaron unos 60 bloques por corrida, casi todos en las paredes.
 - [ ] Registrar y verificar las reparaciones pendientes. Reserva de bloques configurable.
 
 ### Inventario y mochilas (§10)

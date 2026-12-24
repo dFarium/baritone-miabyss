@@ -23,6 +23,8 @@ export interface Variant {
   readonly configs: readonly ConfigFile[];
   /** Si admite `bench-probe`. */
   readonly probe: boolean;
+  /** Si el servidor repone mineral en posiciones ya rotas: el plugin puede contar más bloques que los que faltan. */
+  readonly repone: boolean;
 }
 
 const release = (repo: string, tag: string, file: string, sha256: string): Artifact =>
@@ -58,12 +60,12 @@ const OREY_PLUGINS: readonly PluginSpec[] = [
 ];
 
 export const VARIANTS: Readonly<Record<VariantId, Variant>> = {
-  paper: { id: "paper", jar: PAPER, plugins: [], configs: [], probe: true },
-  vanilla: { id: "vanilla", jar: VANILLA, minecraft: "26.3", plugins: [], configs: [], probe: false },
-  cartridge: { id: "cartridge", jar: CARTRIDGE, minecraft: "26.3", plugins: [], configs: [], probe: true },
+  paper: { id: "paper", jar: PAPER, plugins: [], configs: [], probe: true, repone: false },
+  vanilla: { id: "vanilla", jar: VANILLA, minecraft: "26.3", plugins: [], configs: [], probe: false, repone: false },
+  cartridge: { id: "cartridge", jar: CARTRIDGE, minecraft: "26.3", plugins: [], configs: [], probe: true, repone: false },
   "cartridge-orey": {
     id: "cartridge-orey", jar: CARTRIDGE, minecraft: "26.3", plugins: OREY_PLUGINS,
-    configs: [{ from: "config/orey.yml", to: "plugins/Orey/config.yml" }], probe: true,
+    configs: [{ from: "config/orey.yml", to: "plugins/Orey/config.yml" }], probe: true, repone: true,
   },
 };
 

@@ -3,10 +3,10 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { ensureArtifact } from "./artifacts.ts";
-import { HOST, JAVA_MAJOR, PAPER, PORTS, SERVER_DIR } from "./config.ts";
+import { HOST, JAVA_MAJOR, PORTS } from "./config.ts";
 import { assertPortsFree, launch, waitForExit, waitUntilReady } from "./process.ts";
 import { Rcon } from "./rcon.ts";
+import { ensureServerJar, installVariant, variantDir, VARIANTS, type Variant } from "./variants.ts";
 
 const run = promisify(execFile);
 
@@ -61,26 +61,28 @@ export function serverProperties(rconPassword: string): string {
 
 export interface BenchServer { readonly rcon: Rcon; stop(): Promise<void> }
 
-export async function startServer(): Promise<BenchServer> {
+export async function startServer(variant: Variant = VARIANTS.paper): Promise<BenchServer> {
   await assertPortsFree([PORTS.server, PORTS.rcon]);
-  const [java, jar] = await Promise.all([findJava(), ensureArtifact(PAPER)]);
-  await mkdir(SERVER_DIR, { recursive: true });
+  const [java, jar] = await Promise.all([findJava(), ensureServerJar(variant)]);
+  const dir = variantDir(variant);
+  await mkdir(dir, { recursive: true });
+  await installVariant(variant, dir);
   const password = randomBytes(16).toString("hex");
-  await writeFile(join(SERVER_DIR, "server.properties"), serverProperties(password));
+  await writeFile(join(dir, "server.properties"), serverProperties(password));
   // El usuario aceptó el EULA de Minecraft el 2026-12-23.
-  await writeFile(join(SERVER_DIR, "eula.txt"), "eula=true\n");
+  await writeFile(join(dir, "eula.txt"), "eula=true\n");
 
   // El mundo es mínimo: 1 GB basta y permite abrir varias instancias a la vez.
-  const logPath = join(SERVER_DIR, "console.log");
-  const server = launch(java, ["-Xms256M", "-Xmx1G", "-XX:+UseSerialGC", "-jar", jar, "--nogui"], SERVER_DIR, logPath);
+  const logPath = join(dir, "console.log");
+  const server = launch(java, ["-Xms256M", "-Xmx1G", "-XX:+UseSerialGC", "-jar", jar, "--nogui"], dir, logPath);
   try {
     const rcon = await waitUntilReady(
-      "Paper", server, () => Rcon.connect(HOST, PORTS.rcon, password), 300_000, logPath);
+      variant.id, server, () => Rcon.connect(HOST, PORTS.rcon, password), 300_000, logPath);
     return {
       rcon,
       async stop() {
         await rcon.command("stop").catch(() => undefined);
-        if (!await waitForExit(server, 30_000)) console.warn("Paper no cerró a tiempo y se terminó a la fuerza");
+        if (!await waitForExit(server, 30_000)) console.warn(`${variant.id} no cerró a tiempo y se terminó a la fuerza`);
         rcon.close();
       },
     };

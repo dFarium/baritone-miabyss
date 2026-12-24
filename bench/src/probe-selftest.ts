@@ -13,7 +13,7 @@ const LOGS = join(PROBE_DIR, "run", MINECRAFT_VERSION, "mining-probe");
 
 /** Un cliente real mina en un servidor local; se comprueba que el registro cuenta lo que pasó. */
 await rm(LOGS, { recursive: true, force: true });
-await installPlugin();
+await installPlugin(SERVER_DIR);
 const phase = (name: string) => console.log(`[${MINECRAFT_VERSION} ${(performance.now() / 1000).toFixed(0)} s] ${name}`);
 phase("plugin instalado");
 const server = await startServer();

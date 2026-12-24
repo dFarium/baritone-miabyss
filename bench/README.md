@@ -16,3 +16,13 @@ Requisitos: Windows, Node 24 o superior y JDK 25. La primera vez descarga Paper 
 - El servidor no autentica jugadores, por eso solo escucha en localhost.
 - Mundo, registros y descargas quedan en `.runtime/`, que se puede borrar.
 - Los terrenos (`src/terrain.ts`) están en y=60..62 y z=0: `piedra` en x=0, `sector` en x=96, `mineral` en x=160.
+
+## Variantes de servidor (fase D)
+
+`--variante=<id>` en `bench`, `bench:par` y `up` elige el servidor: `paper` (por defecto), `vanilla`, `cartridge` o `cartridge-orey`. Las tres últimas solo admiten 26.3 y se descargan con hash fijado. Cada una usa su carpeta y su mundo (`.runtime/server…-<id>`), y el id de la corrida lleva el sufijo.
+
+- `vanilla` no carga `bench-probe`: los bloques salen del recuento del mundo, el TPS del reloj del juego y el MSPT p95 de `tick query`, que solo cubre los últimos 100 ticks.
+- `cartridge-orey` genera vetas con `config/orey.yml`. Admite que el plugin cuente más roturas que bloques faltan (`repuestos`) y anota los avisos de veta (`vetas`).
+- Orey marca los bloques que pone y `/fill` no borra la marca: una posición con mineral sin picar no vuelve a sortear al rehacer el terreno. Borra la carpeta de la variante para partir de cero.
+
+Ejemplo: `npm run bench -- --fase=D --variante=cartridge-orey`

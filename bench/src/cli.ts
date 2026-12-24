@@ -1,14 +1,15 @@
-import { HOST, MINECRAFT_VERSION, PORTS } from "./config.ts";
+import { flag, HOST, MINECRAFT_VERSION, PORTS } from "./config.ts";
 import { giveKit } from "./kit.ts";
 import { PROFILES, startNetwork, type NetworkSimulator, type ProfileName } from "./network.ts";
 import { measureRtt } from "./rtt.ts";
 import { startServer, type BenchServer } from "./server.ts";
 import { fill, matchesReference, prepareTerrain, prepareWorld, saveReference, TERRAINS } from "./terrain.ts";
+import { parseVariant, VARIANTS, type Variant } from "./variants.ts";
 
 interface Environment { readonly server: BenchServer; readonly network: NetworkSimulator; stop(): Promise<void> }
 
-async function start(): Promise<Environment> {
-  const started = await Promise.allSettled([startServer(), startNetwork()]);
+async function start(variant: Variant = VARIANTS.paper): Promise<Environment> {
+  const started = await Promise.allSettled([startServer(variant), startNetwork()]);
   const [server, network] = started;
   if (server.status === "fulfilled" && network.status === "fulfilled") {
     return {
@@ -20,11 +21,11 @@ async function start(): Promise<Environment> {
   throw server.status === "rejected" ? server.reason : (network as PromiseRejectedResult).reason;
 }
 
-async function up(profileName: string): Promise<void> {
+async function up(profileName: string, variant: Variant): Promise<void> {
   if (!(profileName in PROFILES)) {
     throw new Error(`Perfil desconocido "${profileName}". Opciones: ${Object.keys(PROFILES).join(", ")}`);
   }
-  const env = await start();
+  const env = await start(variant);
   try {
     await prepareWorld(env.server.rcon);
     for (const terrain of Object.values(TERRAINS)) await prepareTerrain(env.server.rcon, terrain);
@@ -84,10 +85,10 @@ process.once("SIGINT", abort);
 
 const [command, argument] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 try {
-  if (command === "up") await up(argument ?? "245");
+  if (command === "up") await up(argument ?? "245", parseVariant(flag("variante") ?? "paper"));
   else if (command === "verify") process.exitCode = await verify() ? 0 : 1;
   else if (command === "kit") await giveKit();
-  else { console.error("Uso: npm run up [-- perfil] | npm run kit | npm run verify"); process.exitCode = 2; }
+  else { console.error("Uso: npm run up [-- perfil --variante=<id>] | npm run kit | npm run verify"); process.exitCode = 2; }
 } catch (error) {
   console.error(error);
   process.exitCode = 1;

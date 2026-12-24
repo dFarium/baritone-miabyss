@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { BENCH_DIR, OFFSET, SERVER_DIR } from "./config.ts";
+import { BENCH_DIR, OFFSET } from "./config.ts";
 import { findJava } from "./server.ts";
 
 const REPO = join(BENCH_DIR, "..");
@@ -37,10 +37,10 @@ export async function buildAll(baritone: string): Promise<void> {
 }
 
 /** Deja `bench-probe` en el servidor, compilándolo antes salvo que ya lo esté. Debe llamarse antes de arrancarlo. */
-export async function installPlugin(compiled = false): Promise<void> {
+export async function installPlugin(serverDir: string, compiled = false): Promise<void> {
   if (!compiled) await build(PLUGIN_DIR);
-  await mkdir(join(SERVER_DIR, "plugins"), { recursive: true });
-  await copyFile(join(PLUGIN_DIR, "build", "libs", "bench-probe.jar"), join(SERVER_DIR, "plugins", "bench-probe.jar"));
+  await mkdir(join(serverDir, "plugins"), { recursive: true });
+  await copyFile(join(PLUGIN_DIR, "build", "libs", "bench-probe.jar"), join(serverDir, "plugins", "bench-probe.jar"));
 }
 
 /** Sin sonido y con la distancia de dibujado mínima, para gastar poca memoria. */
