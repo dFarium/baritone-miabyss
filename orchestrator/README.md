@@ -6,7 +6,7 @@ Requiere .NET 10 y PostgreSQL. Escucha solo en 127.0.0.1.
 
 ## Arrancar
 
-Con una base de datos vacía ya creada (el esquema se aplica solo al arrancar):
+Con una base de datos vacía ya creada (las migraciones se aplican solas al arrancar; no hace falta `dotnet-ef`):
 
 ```powershell
 $env:ORCHESTRATOR_DB = "Host=127.0.0.1;Port=5432;Database=orchestrator;Username=...;Password=..."
@@ -15,6 +15,10 @@ dotnet run --project src/Orchestrator
 ```
 
 **Dashboard:** compílalo una vez (`npm ci; npm run build` en `../dashboard`), arranca el orquestador y abre http://127.0.0.1:5280. Busca `dashboard/dist` subiendo desde su carpeta; otra ruta, con `ORCHESTRATOR_DASHBOARD`. Sin compilar, la API funciona igual y `/` explica cómo hacerlo.
+
+Una base creada por una versión anterior a Entity Framework no se puede reutilizar: hay que empezar con una vacía.
+
+**Acceso a datos:** Entity Framework Core. El modelo está en `src/Orchestrator/Db/` y las migraciones en `Db/Migrations/`; EF no registra consultas, parámetros ni la cadena de conexión. Para cambiar el esquema (solo quien desarrolla): `dotnet tool install dotnet-ef --tool-path <carpeta> --version 10.0.15` y `dotnet-ef migrations add <nombre> --project src/Orchestrator -o Db/Migrations`.
 
 ## Simulador
 
