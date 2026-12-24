@@ -1,6 +1,6 @@
 # Parte 6: depósito
 
-Fecha: 2026-12-24. Paso 1 escrito y compilado, **sin probar en el juego**. Cubre la especificación §10 (sin mochilas todavía) y §11.
+Fecha: 2026-12-24. Paso 1 **probado en el juego**: [resultados](resultados/2026-12-24-deposito.md). Cubre la especificación §10 (sin mochilas todavía) y §11.
 
 ## Dónde está
 
@@ -49,9 +49,9 @@ Con la cuota llena, la piedra que se recoge al pasar hay que sacarla del inventa
 | 4 | Varios workers en los mismos cofres | Nadie pierde nada si otro ocupa el hueco |
 | 5 | Mochilas | Lo mismo |
 
-## Corridas pendientes
+## Corridas del paso 1
 
-Desde `bench/`, de una en una y en este orden. Necesitan abrir Minecraft:
+Hechas el 2026-12-24, las 7 válidas. Desde `bench/`, de una en una:
 
 1. `node src/team-cli.ts --ports=100 --workers=1 --prueba=rampa --rep=1`
 2. `node src/team-cli.ts --ports=100 --workers=1 --deposito --rep=1`
