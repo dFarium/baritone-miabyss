@@ -21,6 +21,9 @@ public final class Transfer {
 		/** Pasa al cofre el montón de la casilla. */
 		void click(int slot);
 
+		/** Queda sitio en el cofre para al menos una parte de ese montón. */
+		boolean fits(int slot);
+
 		void close();
 	}
 
@@ -44,6 +47,7 @@ public final class Transfer {
 	/** Montones pendientes al empezar la última ronda. */
 	private int planned;
 	private int delivered;
+	private boolean full;
 
 	public Transfer(Chest chest) {
 		this.chest = chest;
@@ -54,7 +58,12 @@ public final class Transfer {
 		return delivered;
 	}
 
-	/** Devuelve true cuando no queda nada por entregar, con el cofre ya cerrado. */
+	/** Terminó porque lo que queda no cabe en este cofre. */
+	public boolean full() {
+		return full;
+	}
+
+	/** Devuelve true cuando no queda nada por entregar o nada de lo que queda cabe, con el cofre ya cerrado. */
 	public boolean tick() {
 		ticks++;
 		if (phase != Phase.OPEN && phase != Phase.WAIT && !chest.isOpen()) {
@@ -74,14 +83,17 @@ public final class Transfer {
 				if (ticks < CONTENT_TICKS) return false;
 				List<Integer> left = Deposit.toDeliver(chest.inventory());
 				delivered += Math.max(0, planned - left.size());
-				if (left.isEmpty()) {
+				List<Integer> fitting = left.stream().filter(chest::fits).toList();
+				if (fitting.isEmpty()) {
+					// Sin sitio no es un fallo; que el servidor no confirme algo que sí cabe, sí.
+					full = !left.isEmpty();
 					chest.close();
 					return true;
 				}
 				if (++rounds > ROUNDS) throw new IllegalStateException("Quedan " + left.size() + " montones sin entregar tras " + ROUNDS + " intentos");
 				planned = left.size();
 				pending.clear();
-				pending.addAll(left);
+				pending.addAll(fitting);
 				to(Phase.CLICK);
 			}
 			case CLICK -> {

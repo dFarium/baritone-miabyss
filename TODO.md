@@ -29,7 +29,9 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 2. ~~Base del worker: tareas, pausar y reanudar~~ (hecha).
 3. ~~Depósito con cofre sin fondo~~ (hecho).
 4. ~~Mod conectado al orquestador, en el juego~~ (hecho).
-5. Depósito con varios cofres y con varios workers.
+5. ~~Depósito con varios cofres y con varios workers~~ (hecho).
+6. Mineral de las paredes y parchado ([docs/11](docs/11-paredes.md)).
+7. Ruta real al depósito del fondo: falta decidirla con el usuario.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -152,9 +154,9 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [ ] Política de saturación: **nunca descartar minerales**; si no cabe nada más, parar y avisar.
 - [ ] Pruebas, en el orden propuesto por el usuario (2026-12-24):
   1. **Hecho, 7 corridas válidas** ([resultados](docs/resultados/2026-12-24-deposito.md)). Cofre sin fondo (se vacía solo y cuenta lo recibido): ir, depositar, volver y seguir donde estaba, sin perder nada en el suelo durante el viaje.
-  2. **Varios cofres reales por categoría:** al llenarse uno, pasar al siguiente. Incluye el cofre que se llena a mitad de una transferencia.
-  3. **Todos llenos:** parar y avisar sin tirar nada, y reanudar cuando haya sitio.
-  4. **Varios workers en los mismos cofres:** otro ocupa el hueco que se iba a usar.
+  2. **Hecho** ([resultados](docs/resultados/2026-12-24-deposito-equipo.md)). **Varios cofres reales por categoría:** al llenarse uno, pasar al siguiente. Incluye el cofre que se llena a mitad de una transferencia.
+  3. **Hecho.** **Todos llenos:** parar y avisar sin tirar nada, y reanudar cuando haya sitio.
+  4. **Hecho.** **Varios workers en los mismos cofres:** otro ocupa el hueco que se iba a usar.
   5. Lo mismo con mochilas.
 
 ### Pociones (§12)

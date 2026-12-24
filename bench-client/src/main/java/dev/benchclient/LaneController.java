@@ -342,6 +342,8 @@ final class LaneController implements Controller {
 
 	/** Solo puede estar bajo el suelo de la pasada anterior quien baja por su pozo; bajo el de la actual, nadie. */
 	private void requireLevel(LocalPlayer player) {
+		// Fuera de la planta no hay pasada: el depósito puede estar más abajo.
+		if (!inTeam(player.getX(), player.getZ())) return;
 		int level = floor();
 		if (slice > 0 && slice < slices.size() && segment < 0) {
 			LanePlan.Slice target = slices.get(slice);
@@ -369,6 +371,11 @@ final class LaneController implements Controller {
 			}
 		}
 		return false;
+	}
+
+	/** El punto cae en la planta del área del equipo. */
+	boolean inTeam(double x, double z) {
+		return x >= team.minX() && x < team.maxX() + 1 && z >= team.minZ() && z < team.maxZ() + 1;
 	}
 
 	/** El objetivo en X de cualquier movimiento, recortado a la franja propia donde el vecino ya bajó. */

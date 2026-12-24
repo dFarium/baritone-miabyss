@@ -1,12 +1,12 @@
 # Parte 6: mineral en las paredes y parchado
 
-Fecha: 2026-12-24. Diseño; sin programar. Se programa cuando el depósito haya pasado sus corridas en el juego. Cubre la especificación §9 y la decisión del usuario del 2026-12-24: el mineral de las paredes se saca y el hueco se parcha.
+Fecha: 2026-12-24. Diseño; en programación desde el 2026-12-24, con el depósito ya probado. Cubre la especificación §9 y la decisión del usuario del 2026-12-24: el mineral de las paredes se saca y el hueco se parcha.
 
 ## Qué cuenta como pared
 
-- El contorno del área **completa**, el suelo del último piso y el techo del primero.
+- El contorno del área **completa** y el suelo del último piso. **El techo del primer piso no:** encima del área ya está abierto, como en la cuenca de las pruebas.
 - El límite con el sector de otro worker no es pared: ahí no se parcha nada.
-- Los accesos, como la puerta de la rampa y el depósito, se excluyen por coordenadas.
+- Los accesos, como la puerta de la rampa y el depósito, se excluyen por coordenadas: son un dato del proyecto.
 
 ## Cuándo
 
@@ -31,20 +31,21 @@ Al terminar cada sector que toque el contorno, **antes de ir al depósito**: el 
 | Falta piedra | Se espera a tenerla del propio sector; si no hay, se avisa |
 | Lo recogido no cabe | Primero se parcha, después se va al depósito |
 | El servidor rechaza el bloque colocado | Se reintenta; a la tercera vez se avisa |
-| El juego se cierra con un hueco abierto | La posición queda guardada y se cierra al volver |
+| El juego se cierra con un hueco abierto | No se guarda nada: quien retome el sector vuelve a mirar la pared y tapa todo hueco en su superficie |
 | Ya había un hueco o una cueva en la pared | Se tapa solo la superficie |
 
 ## Qué cambia en lo ya hecho
 
 - Hoy, una rotura fuera del área o un bloque colocado invalida una corrida. Con paredes activadas solo se admiten **los que correspondan a un mineral de la pared y a su parche**; el resto sigue invalidando.
 - La reserva de 64 de piedra pasa a depender de los huecos abiertos.
-- El orquestador guarda los parches pendientes por sector.
+- **Un hueco en la superficie de la pared es, por sí mismo, trabajo pendiente.** El repaso del piso también la mira, así que no hace falta guardar parches en el orquestador.
+- Se activa por proyecto; sin activar, todo queda como hoy.
 
 ## Cómo se prueba
 
 Un sector de 16 × 16 × 5 con minerales puestos a propósito en la pared:
 
-1. Un mineral suelto en cada pared, en el techo y en el suelo final.
+1. Un mineral suelto en cada pared y en el suelo final.
 2. Una veta que entra 3 bloques y otra que entra más de lo alcanzable.
 3. Grava encima, agua detrás y lava detrás.
 4. Cierre del juego con un hueco abierto.

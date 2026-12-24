@@ -53,7 +53,8 @@ public sealed partial class Engine
             r.Blocks == 0 ? null : r.Blocks, r.SectorBlocks)).ToList();
 
         var events = db.Events.Where(e => e.Kind == "quota_reached" || e.Kind == "rework" || e.Kind == "repeated_rework"
-                                          || e.Kind == "lease_expired" || e.Kind == "worker_disconnected");
+                                          || e.Kind == "lease_expired" || e.Kind == "worker_disconnected"
+                                          || e.Kind == "WAITING_FOR_OPERATOR");
         if (project is null)
             events = events.Where(e => e.ProjectId == null);
         else

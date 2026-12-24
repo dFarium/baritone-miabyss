@@ -19,8 +19,21 @@ export const BASIN_DEPTH = 20;
 export const TOLERANCE_BEFORE_MS = 100;
 export const TOLERANCE_AFTER_MS = 500;
 
-export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo"] as const;
+export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo", "cofre-lleno", "cofres-llenos"] as const;
 export type OrchestratedTest = typeof ORCHESTRATED_TESTS[number];
+/** Las que cortan o reinician algo a mitad; las de cofres solo preparan el depósito. */
+export const interrupts = (test: OrchestratedTest): boolean => test === "corte" || test === "orquestador" || test === "relevo";
+const STONE = "minecraft:cobblestone";
+
+/** El depósito al terminar. */
+export interface StorageData {
+  /** Lo excavado que hay en cada cofre, en el orden de la configuración; sin el relleno. */
+  readonly chests: readonly { readonly category: "stone" | "valuables"; readonly items: ItemCounts }[];
+  /** Lo que el orquestador anotó como depositado. */
+  readonly registered: ItemCounts;
+  /** Con `cofres-llenos`, la espera tras la que se vació un cofre; null si no la hubo. */
+  readonly waited: { readonly worker: string; readonly seconds: number } | null;
+}
 
 /** `AxB` sectores a lo largo de X y de Z. */
 export function parseSectors(value: string): { readonly columns: number; readonly rows: number } {
@@ -74,6 +87,8 @@ export interface OrchestratedData {
   /** Bloques que quedan en la caja según el mundo. */
   readonly left: number;
   readonly workers: readonly { readonly name: string; readonly ticks: readonly ClientTick[] }[];
+  /** Null sin `--deposito`. */
+  readonly storage?: StorageData | null;
 }
 
 export interface OrchestratedMetrics {
@@ -100,11 +115,33 @@ const sectorName = (s: { layer: number; ix: number; iz: number }) => `piso ${s.l
 const key = (s: { layer: number; ix: number; iz: number }) => `${s.layer}/${s.ix}/${s.iz}`;
 const round = (value: number) => Number(value.toFixed(2));
 
+function storageProblems(test: OrchestratedTest, { chests, registered, waited }: StorageData): string[] {
+  const motivos: string[] = [];
+  const stored: Record<string, number> = {};
+  for (const { category, items } of chests) {
+    for (const [type, count] of Object.entries(items)) {
+      stored[type] = (stored[type] ?? 0) + count;
+      if (count > 0 && (type === STONE) !== (category === "stone")) motivos.push(`${type} en un cofre de ${category}`);
+    }
+  }
+  for (const type of new Set([...Object.keys(stored), ...Object.keys(registered)])) {
+    if ((stored[type] ?? 0) !== (registered[type] ?? 0)) {
+      motivos.push(`${type}: el orquestador anotó ${registered[type] ?? 0} y en los cofres hay ${stored[type] ?? 0}`);
+    }
+  }
+  const stone = chests.filter((c) => c.category === "stone").map((c) => c.items[STONE] ?? 0);
+  if (stone.every((count) => count === 0)) motivos.push("no llegó piedra a los cofres");
+  // Las dos casillas libres del primero admiten dos montones.
+  if (test === "cofre-lleno" && !((stone[1] ?? 0) > 0 && stone[0]! <= 128)) motivos.push(`no se pasó al segundo cofre de piedra (${stone.join(", ")})`);
+  if (test === "cofres-llenos" && !waited) motivos.push("ningún worker esperó con los cofres llenos");
+  return motivos;
+}
+
 export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetrics {
   const { box, assignments, sectors } = data;
   const motivos: string[] = [];
   if (data.projectStatus !== "completed") motivos.push(`el proyecto quedó "${data.projectStatus}"`);
-  if (data.test !== "ninguna" && !data.interrupted) motivos.push(`no se llegó a hacer la prueba "${data.test}"`);
+  if (interrupts(data.test) && !data.interrupted) motivos.push(`no se llegó a hacer la prueba "${data.test}"`);
   if (data.left > 0) motivos.push(`quedan ${data.left} bloques`);
 
   const unverified = sectors.filter((s) => s.status !== "verified");
@@ -177,6 +214,8 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     const collected = data.collected[type] ?? 0;
     if (dropped !== collected) motivos.push(`${type}: recogidos ${collected} de ${dropped} (suelo ${data.ground[type] ?? 0}, desaparecidos ${data.despawned[type] ?? 0})`);
   }
+
+  if (data.storage) motivos.push(...storageProblems(data.test, data.storage));
 
   const starts = assignments.map((a) => a.from);
   const times = breaks.map((e) => e.ms ?? 0);

@@ -73,7 +73,9 @@ final class Run {
 			JsonArray chest = message.getAsJsonObject("depot").getAsJsonArray("chest");
 			JsonArray stand = message.getAsJsonObject("depot").getAsJsonArray("stand");
 			depot = new DepositTask.Depot(new BlockPos(chest.get(0).getAsInt(), chest.get(1).getAsInt(), chest.get(2).getAsInt()),
-				stand.get(0).getAsDouble(), stand.get(1).getAsDouble(), stand.get(2).getAsDouble());
+				stand.get(0).getAsDouble(), stand.get(1).getAsDouble(), stand.get(2).getAsDouble(),
+				// Un solo cofre: recibe de todo.
+				dev.benchclient.core.ChestChoice.Category.STONE);
 		}
 		Path saved = message.has("saved") ? Path.of(message.get("saved").getAsString()) : null;
 		return new WorkerController(lanes, depot, saved, resume, this::reply);

@@ -320,6 +320,24 @@ public class DashboardTests(PostgresCluster cluster)
     }
 
     [Fact]
+    public async Task Alerts_ShowAWorkerWaitingForTheOperatorOncePerEpisode()
+    {
+        await using var rig = await Rig.Create(cluster, 1, Rig.Grid(1, 1));
+        var worker = rig.Workers[0];
+        Task<Reply> Report(string state) => rig.Send(worker, "WorkerStateChanged", new WorkerStateChangedBody(state));
+
+        await Report("WAITING_FOR_OPERATOR");
+        await Report("WAITING_FOR_OPERATOR");
+        var alert = Assert.Single((await rig.Engine.Dashboard(new HashSet<long>())).Alerts);
+        Assert.Equal(("WAITING_FOR_OPERATOR", worker), (alert.Kind, alert.WorkerId));
+        Assert.Equal("WAITING_FOR_OPERATOR", Assert.Single((await rig.Engine.GetProject(rig.Project)).Alerts).Kind);
+
+        await Report("DEPOSITING");
+        await Report("WAITING_FOR_OPERATOR");
+        Assert.Equal(2, (await rig.Engine.Dashboard(new HashSet<long>())).Alerts.Count);
+    }
+
+    [Fact]
     public async Task Alerts_IncludeEveryReworkAndExpiredLease()
     {
         await using var rig = await Rig.Create(cluster, 1, Rig.Grid(1, 1));

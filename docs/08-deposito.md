@@ -61,8 +61,28 @@ Hechas el 2026-12-24, las 7 válidas. Desde `bench/`, de una en una:
 6. `node src/team-cli.ts --ports=100 --workers=1 --prueba=visita-corte --rep=1`
 7. `node src/team-cli.ts --ports=100 --workers=2 --alto=7 --lento=W2:20 --rep=1`
 
-## Por resolver
+## Varios cofres y varios workers (pasos 2 a 4)
 
-- **Traslados en equipo:** `safeX` mira la altura del jugador, así que en la superficie o en la rampa no sirve. Hay que resolverlo antes de usar el depósito con varios workers.
+Implementado el 2026-12-24 para el controlador `orquestado` y **probado en el juego**: [resultados](resultados/2026-12-24-deposito-equipo.md). Falta el caso de quedarse lleno en un pozo sin salida.
+
+- **Cofres:** todos los de `stone` y `valuables` de la configuración, en orden, cada uno con su punto donde pararse. La piedra (solo `cobblestone`) va a `stone` y lo demás a `valuables`; si una categoría no tiene ningún cofre, va a la otra.
+- **Cofre lleno** (nada de lo que queda cabe, con el contenido que manda el servidor): no es un error; se pasa al siguiente. Si ya está lleno al abrirlo, no se hace ningún clic. Que no se confirme algo que sí cabe, o que la ventana no abra, sigue siendo un error. Los marcados llenos se prueban al final.
+- **Un `DepositMade` por cofre visitado.**
+- **Todos llenos:** el worker se queda donde está, en `WAITING_FOR_OPERATOR`, y cada 15 s vuelve a probar desde el primero. El orquestador anota un aviso al entrar en la espera. Conserva la asignación; mientras espera no recibe otra.
+- **Camino:** estando al nivel del punto de parada, antes de salir se comprueba (como mucho una vez por segundo) que se llega andando por casillas pisables. Si no, con más de 3 casillas libres el depósito queda pendiente y se sigue trabajando; con 3 o menos, espera quieto.
+- **Fuera de la planta del área** no se recorta el objetivo con `safeX` ni se vigila la caída bajo el piso.
+
+Límites conocidos: una pausa a mitad de un traspaso deja sin anotar lo ya guardado en ese cofre; los workers comparten los puntos de parada; si todos quedan sin camino y sin sitio, nadie abre paso.
+
+### Pruebas con `bench:orq`
+
+Nicho en la pared norte, fuera del área, al nivel del piso, con puerta de 3 × 3 al sector 0,0 y N cofres dobles por categoría. Sin vaciado por RCON. Desde `bench/`:
+
+1. `node src/orchestrated-cli.ts --ports=100 --workers=1 --sectores=1x1 --deposito=1`
+2. `node src/orchestrated-cli.ts --ports=100 --workers=1 --sectores=1x1 --deposito=2 --prueba=cofre-lleno`
+3. `node src/orchestrated-cli.ts --ports=100 --workers=1 --sectores=1x1 --deposito=1 --prueba=cofres-llenos`
+4. `node src/orchestrated-cli.ts --ports=100 --workers=2 --sectores=2x1 --deposito=2`
+
+Válida si, por tipo, soltado = inventarios + cofres; lo anotado en `deposits` = lo que hay en los cofres; cada cosa en su categoría; y ninguna rotura fuera del área.
 
 - **Subir activa la maldición del Abismo**, con efectos mortales desde la capa 4. Opciones y recomendación en [docs/09](09-maldicion-y-subida.md).

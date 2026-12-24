@@ -72,7 +72,7 @@ export interface Worker {
 }
 
 export interface Alert {
-  kind: 'quota_reached' | 'rework' | 'repeated_rework' | 'lease_expired' | 'worker_disconnected';
+  kind: 'quota_reached' | 'rework' | 'repeated_rework' | 'lease_expired' | 'worker_disconnected' | 'WAITING_FOR_OPERATOR';
   workerId?: number | null;
   layer?: number | null;
   sector?: SectorRef | null;

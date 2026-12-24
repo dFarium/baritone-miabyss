@@ -6,7 +6,7 @@ import type { Alert } from '../types';
 const props = defineProps<{ alerts: Alert[]; workerName: (id: number) => string }>();
 const all = ref(false);
 const shown = computed(() => (all.value ? props.alerts : props.alerts.slice(0, 4)));
-const icon = { quota_reached: '■', rework: '↻', repeated_rework: '‼', lease_expired: '⏱', worker_disconnected: '✕' };
+const icon = { quota_reached: '■', rework: '↻', repeated_rework: '‼', lease_expired: '⏱', worker_disconnected: '✕', WAITING_FOR_OPERATOR: '▲' };
 </script>
 
 <template>

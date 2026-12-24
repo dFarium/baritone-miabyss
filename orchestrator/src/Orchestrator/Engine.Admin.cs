@@ -186,7 +186,7 @@ public sealed partial class Engine
             var project = await FindProject(db, projectId) ?? throw new ApiException(404, "no existe el proyecto");
             var layers = await ReadLayers(db, projectId);
             var alerts = await ReadAlerts(db.Events
-                .Where(e => e.ProjectId == projectId && (e.Kind == "repeated_rework" || e.Kind == "quota_reached"))
+                .Where(e => e.ProjectId == projectId && (e.Kind == "repeated_rework" || e.Kind == "quota_reached" || e.Kind == "WAITING_FOR_OPERATOR"))
                 .OrderBy(e => e.Id));
             return new ProjectView(project.Id, project.Name, project.Status, await Config(db, project), layers, alerts);
         });

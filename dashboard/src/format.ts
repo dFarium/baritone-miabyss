@@ -76,5 +76,7 @@ export function alertText(alert: Alert, workerName: (id: number) => string): str
       return `Plazo vencido de ${who}: el ${where} vuelve a repartirse`;
     case 'worker_disconnected':
       return `${who} se desconectó`;
+    case 'WAITING_FOR_OPERATOR':
+      return `${who}: depósito lleno o esperando ayuda`;
   }
 }

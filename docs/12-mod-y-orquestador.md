@@ -1,6 +1,6 @@
 # Conexión del mod con el orquestador
 
-Fecha: 2026-12-24. Programado; probado sin el juego, **sin probar dentro de Minecraft**. Une la parte 6 (worker) con la 7 ([docs/10](10-orquestador.md)).
+Fecha: 2026-12-24. Programado y probado, también dentro de Minecraft. Une la parte 6 (worker) con la 7 ([docs/10](10-orquestador.md)).
 
 ## Un sector tiene que ser alcanzable
 
@@ -48,9 +48,11 @@ Al excavar un sector, el worker queda en un pozo de 5 de hondo. No puede subir s
 
 **Probado en el juego** (2026-12-24, [resultados](resultados/2026-12-24-orquestado.md)): entrada por arriba y por un vecino en X y en Z, repaso, 4 workers con paso de piso, juego cerrado a mitad y orquestador reiniciado.
 
-**Sin probar en el juego:** el tope de cadencia; el recuento de lo depositado; `blocksCleared` contra el mundo.
+**Sin probar en el juego:** el tope de cadencia; `blocksCleared` contra el mundo.
 
 **Con el juego:** un worker en 2 sectores, después 4 workers en 2 × 2 y dos pisos, y por último un worker que se cierra a mitad. La primera corrida debe confirmar la entrada por arriba y por un vecino en X y en Z, y el repaso; la segunda, el paso de piso; la tercera, que `Outbox` entrega al volver.
+
+**Depósito con varios cofres (probado el 2026-12-24, [resultados](resultados/2026-12-24-deposito-equipo.md)):** el controlador toma de `storage` todos los cofres de `stone` y `valuables`, envía un `DepositMade` por cofre, informa `WAITING_FOR_OPERATOR` con todos llenos (el orquestador lo convierte en aviso solo al cambiar) y, al entrar en un sector ya bajado, prefiere el lado al que se llega andando. Detalle y pruebas en [docs/08](08-deposito.md).
 
 ## Cómo se lanzan las corridas
 

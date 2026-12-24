@@ -5,6 +5,7 @@ import dev.benchclient.core.Worker;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 
@@ -37,7 +38,7 @@ final class WorkerController implements Controller {
 		this.send = send;
 		mine = new MineTask(mc, lanes);
 		worker.add(mine);
-		deposit = depot == null ? null : new DepositTask(mc, lanes, depot);
+		deposit = depot == null ? null : new DepositTask(mc, lanes, List.of(depot));
 		if (deposit != null) {
 			worker.add(deposit);
 			lanes.afterSector(() -> deposit.request("sector"));

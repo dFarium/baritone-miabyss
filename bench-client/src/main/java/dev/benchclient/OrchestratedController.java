@@ -3,6 +3,7 @@ package dev.benchclient;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.benchclient.core.AssignedWork;
+import dev.benchclient.core.ChestChoice;
 import dev.benchclient.core.Flood;
 import dev.benchclient.core.Link;
 import dev.benchclient.core.Outbox;
@@ -12,6 +13,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -36,8 +38,9 @@ final class OrchestratedController implements Controller {
 	private final AssignedWork work;
 	private final Worker worker = new Worker();
 	private final Pace pace = new Pace();
-	/** Null sin depósito de piedra en la configuración. */
+	/** Null sin cofres en la configuración. */
 	private DepositTask deposit;
+	private List<DepositTask.Depot> depots = List.of();
 	/** La asignación que se está haciendo, y su excavación; null sin trabajo. */
 	private AssignedWork.Assignment working;
 	private LaneController lanes;
@@ -121,8 +124,10 @@ final class OrchestratedController implements Controller {
 		boolean drop = above && !dig && standable(pit.entryX(), area.minY(), pit.entryZ());
 		Side side = null;
 		if (above ? !dig && !drop : !inside) {
+			// Primero los que se alcanzan andando; si no hay ninguno, el más cercano.
 			side = sides(area).stream().filter(s -> standable(s.x, area.minY(), s.z))
-				.min(Comparator.comparingDouble(s -> Math.hypot(s.x - player.getX(), s.z - player.getZ())))
+				.min(Comparator.<Side, Boolean>comparing(s -> !onFoot(s.x, area.minY(), s.z))
+					.thenComparingDouble(s -> Math.hypot(s.x - player.getX(), s.z - player.getZ())))
 				.orElseThrow(() -> new IllegalStateException("No hay desde dónde entrar al sector " + given.ix() + "," + given.iz()
 					+ " del piso " + (given.layer() + 1) + ", jugador en " + player.position()));
 		}
@@ -163,6 +168,28 @@ final class OrchestratedController implements Controller {
 			goalX, goalZ, (x, z) -> x == goalX && z == goalZ || standable(x + 0.5, level, z + 0.5));
 	}
 
+	/**
+	 * Se llega andando por casillas pisables, estando el jugador a esa altura; si está a otra no se puede saber y se
+	 * supone que sí. La caja cubre el área, los cofres y el jugador, para incluir el nicho del depósito.
+	 */
+	private boolean onFoot(double x, int level, double z) {
+		LocalPlayer player = mc.player;
+		if (Mth.floor(player.getY() + 0.01) != level) return true;
+		AssignedWork.Box project = work.projectBox();
+		int minX = Math.min(project.minX(), player.getBlockX());
+		int maxX = Math.max(project.maxX(), player.getBlockX());
+		int minZ = Math.min(project.minZ(), player.getBlockZ());
+		int maxZ = Math.max(project.maxZ(), player.getBlockZ());
+		for (DepositTask.Depot depot : depots) {
+			minX = Math.min(minX, Mth.floor(depot.x()));
+			maxX = Math.max(maxX, Mth.floor(depot.x()));
+			minZ = Math.min(minZ, Mth.floor(depot.z()));
+			maxZ = Math.max(maxZ, Mth.floor(depot.z()));
+		}
+		return Flood.reaches(minX - 2, minZ - 2, maxX + 2, maxZ + 2, player.getBlockX(), player.getBlockZ(),
+			Mth.floor(x), Mth.floor(z), (cx, cz) -> standable(cx + 0.5, level, cz + 0.5));
+	}
+
 	/** Los cuatro puntos pegados al sector desde los que se puede empezar a picarlo. */
 	private static List<Side> sides(Area area) {
 		double first = Math.floor(area.minX() + LANE_WIDTH / 2.0) + 0.5;
@@ -185,17 +212,26 @@ final class OrchestratedController implements Controller {
 	/** El depósito sale de la configuración, que llega con la bienvenida. */
 	private void addDeposit() {
 		if (deposit != null || work.config() == null) return;
+		List<DepositTask.Depot> found = new ArrayList<>();
 		for (JsonElement entry : work.config().getAsJsonArray("storage")) {
 			JsonObject storage = entry.getAsJsonObject();
-			if (!storage.get("category").getAsString().equals("stone")) continue;
+			ChestChoice.Category category = switch (storage.get("category").getAsString()) {
+				case "stone" -> ChestChoice.Category.STONE;
+				case "valuables" -> ChestChoice.Category.VALUABLES;
+				default -> null;
+			};
+			if (category == null) continue;
 			BlockPos chest = position(storage.getAsJsonObject("chest"));
 			BlockPos stand = position(storage.getAsJsonObject("stand"));
-			deposit = new DepositTask(mc, lanes, new DepositTask.Depot(chest, stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5));
-			deposit.onDelivered(work::deposited);
-			if (lanes != null) lanes.afterSector(() -> deposit.request("sector"));
-			worker.add(deposit);
-			return;
+			found.add(new DepositTask.Depot(chest, stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5, category));
 		}
+		if (found.isEmpty()) return;
+		depots = found;
+		deposit = new DepositTask(mc, lanes, depots);
+		deposit.onDelivered(work::deposited);
+		deposit.onFoot(depot -> onFoot(depot.x(), Mth.floor(depot.y()), depot.z()));
+		if (lanes != null) lanes.afterSector(() -> deposit.request("sector"));
+		worker.add(deposit);
 	}
 
 	private static BlockPos position(JsonObject p) {

@@ -19,6 +19,8 @@ class TransferTest {
 		final Map<Integer, Integer> rejections = new HashMap<>();
 		boolean open;
 		boolean answers = true;
+		/** Huecos del cofre; cada montón ocupa uno. */
+		int room = 54;
 		int opens;
 		int now;
 
@@ -42,7 +44,11 @@ class TransferTest {
 		public void click(int slot) {
 			clicks.add(slot);
 			clickTicks.add(now);
-			if (rejections.merge(slot, -1, Integer::sum) < 0) server.remove(slot);
+			if (rejections.merge(slot, -1, Integer::sum) < 0 && room > 0 && server.remove(slot) != null) room--;
+		}
+
+		public boolean fits(int slot) {
+			return room > 0;
 		}
 
 		public void close() {
@@ -63,6 +69,7 @@ class TransferTest {
 		assertEquals(List.of(54, 55, 56), chest.clicks);
 		assertEquals(2, chest.opens);
 		assertEquals(3, transfer.delivered());
+		assertEquals(false, transfer.full());
 		assertEquals(false, chest.open);
 		assertEquals(Transfer.CLICK_TICKS, chest.clickTicks.get(1) - chest.clickTicks.get(0));
 	}
@@ -104,6 +111,27 @@ class TransferTest {
 		assertEquals(true, chest.run(transfer, 200));
 		assertEquals(List.of(55, 56), chest.clicks);
 		assertEquals(2, transfer.delivered());
+	}
+
+	@Test
+	void unCofreLlenoNoEsUnFalloYSeEntregaLoQueCabe() {
+		Fake chest = new Fake(3);
+		chest.room = 2;
+		Transfer transfer = new Transfer(chest);
+		assertEquals(true, chest.run(transfer, 300));
+		assertEquals(true, transfer.full());
+		assertEquals(2, transfer.delivered());
+		assertEquals(false, chest.open);
+	}
+
+	@Test
+	void sinSitioDesdeElPrincipioNoSeHaceNingunClic() {
+		Fake chest = new Fake(2);
+		chest.room = 0;
+		Transfer transfer = new Transfer(chest);
+		assertEquals(true, chest.run(transfer, 200));
+		assertEquals(true, transfer.full());
+		assertEquals(List.of(), chest.clicks);
 	}
 
 	@Test

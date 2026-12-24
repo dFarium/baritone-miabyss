@@ -305,18 +305,23 @@ public sealed partial class Engine
         return Reply.Ok;
     }
 
-    private static async Task<Reply> StateChanged(OrchestratorContext db, long workerId, long sessionId, Envelope m)
+    private async Task<Reply> StateChanged(OrchestratorContext db, long workerId, long sessionId, Envelope m)
     {
         var body = Protocol.Read<WorkerStateChangedBody>(m.Body);
         if (!WorkerStates.All.Contains(body.State)) return Reply.Rejected("invalid_message");
         // Un estado que llega tarde no pisa al más nuevo de la misma sesión.
         long? session = sessionId;
-        await db.Workers
+        const string waiting = "WAITING_FOR_OPERATOR";
+        // Solo se avisa al entrar en la espera, no cada vez que el worker repite el estado.
+        var alreadyWaiting = body.State == waiting && await db.Workers.AnyAsync(w => w.Id == workerId && w.State == waiting);
+        var changed = await db.Workers
             .Where(w => w.Id == workerId && (w.StateSession != sessionId || w.StateSeq < m.Seq))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(w => w.State, body.State)
                 .SetProperty(w => w.StateSession, session)
                 .SetProperty(w => w.StateSeq, m.Seq));
+        if (changed == 1 && body.State == waiting && !alreadyWaiting)
+            await AddEvent(db, waiting, await Active(db).Select(p => (long?)p.Id).FirstOrDefaultAsync(), workerId);
         return Reply.Ok;
     }
 

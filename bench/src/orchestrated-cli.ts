@@ -9,20 +9,22 @@ import { BARITONE, BENCH_DIR, flag, PORTS } from "./config.ts";
 import { buildAll, CLIENT_DIR, clientCommand, configureClient, gradle, installPlugin } from "./gradle.ts";
 import { countItems, DRAINED, PICKAXE } from "./kit.ts";
 import { watchMemory } from "./memory.ts";
+import { countCommands, emptyCommands, FILLER, fillerCommands, nicheSite, type NicheChest } from "./niche.ts";
 import { parseClear, type ClientTick, type ItemCounts, type PluginSummary, type ServerEvent } from "./metrics.ts";
 import { PROFILES, startNetwork } from "./network.ts";
-import { BASIN_DEPTH, evaluateOrchestrated, LAYER, ORCHESTRATED_TESTS, orchestratedTerrain, parseSectors, SECTOR, TOLERANCE_AFTER_MS, TOLERANCE_BEFORE_MS,
-  type AssignmentRow, type OrchestratedTest, type SectorRow } from "./orchestrated.ts";
+import { BASIN_DEPTH, evaluateOrchestrated, interrupts, LAYER, ORCHESTRATED_TESTS, orchestratedTerrain, parseSectors, SECTOR, TOLERANCE_AFTER_MS, TOLERANCE_BEFORE_MS,
+  type AssignmentRow, type OrchestratedTest, type SectorRow, type StorageData } from "./orchestrated.ts";
 import { buildOrchestrator, launchSim, startStack, type Stack } from "./orchestrator-stack.ts";
 import { launch, waitForExit, type ManagedProcess } from "./process.ts";
 import { findJava, startServer, type BenchServer } from "./server.ts";
 import { gameCommand, MAX_WORKERS } from "./team.ts";
-import { countSolid, prepareTerrain, prepareWorld, TOP_Y, volume } from "./terrain.ts";
+import { countSolid, fill, parseTest, prepareTerrain, prepareWorld, TOP_Y, volume } from "./terrain.ts";
 import { parseVariant, variantDir } from "./variants.ts";
 
 /**
  * Workers con el controlador `orquestado` contra el orquestador real (docs/12).
- * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo] [--rep=1] [--segundos=tope].
+ * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo|cofre-lleno|cofres-llenos] [--deposito=N] [--rep=1] [--segundos=tope].
+ * `--deposito=N`: N cofres dobles por categoría en un nicho de la pared; sin vaciado por RCON. Solo en el juego y con un piso.
  * `relevo` (con --workers=2): W2 no recibe trabajo hasta que, cortado W1, su sector a medias queda libre.
  * Con --ensayo no abre Minecraft: usa `SimMain` como cliente, para probar el montaje.
  */
@@ -37,8 +39,14 @@ if (test === "relevo" && count !== 2) throw new Error("--prueba=relevo necesita 
 const repeats = Number(flag("rep") ?? 1);
 const rehearsal = process.argv.includes("--ensayo");
 const layers = Math.ceil(height / LAYER);
+const chestsPerCategory = flag("deposito") === undefined ? 0 : Number(flag("deposito"));
+if (process.argv.includes("--deposito")) throw new Error("--deposito=N: falta cuántos cofres por categoría");
+if (chestsPerCategory && (rehearsal || layers > 1)) throw new Error("--deposito es solo para el juego y con un piso (--alto de 5 como mucho)");
+if (test === "cofre-lleno" && chestsPerCategory < 2) throw new Error("--prueba=cofre-lleno necesita --deposito=2 o más");
+if (test === "cofres-llenos" && !chestsPerCategory) throw new Error("--prueba=cofres-llenos necesita --deposito=N");
 const seconds = Number(flag("segundos") ?? 300 + Math.ceil(150 * columns * rows * layers / count));
 const terrain = orchestratedTerrain(columns, rows, height);
+const niche = chestsPerCategory ? nicheSite(terrain.box, chestsPerCategory) : null;
 const variant = parseVariant(flag("variante") ?? "cartridge-orey");
 if (!variant.probe) throw new Error(`bench:orq necesita bench-probe, que ${variant.id} no admite`);
 const serverDir = variantDir(variant);
@@ -47,12 +55,14 @@ const PROFILE = PROFILES["245"];
 const STALL_SECONDS = 120;
 /** Cada cuánto se vacían los inventarios por RCON: dos sectores no caben en uno. */
 const DRAIN_SECONDS = 5;
+/** Con `cofres-llenos`, cuánto espera un worker antes de que se le vacíe un cofre. */
+const EMPTY_AFTER_SECONDS = 20;
 /** En el ensayo, lo que tarda el simulador en un sector y lo que tarda en "reabrirse el juego". */
 const SIM_SECTOR_SECONDS = 6;
 const SIM_REOPEN_SECONDS = 16;
 
 const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
-const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${test !== "ninguna" ? `-${test}` : ""}`);
+const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${niche ? `-d${chestsPerCategory}` : ""}${test !== "ninguna" ? `-${test}` : ""}`);
 const tokens = join(session, "tokens");
 await mkdir(tokens, { recursive: true });
 const removeTokens = () => rmSync(tokens, { recursive: true, force: true });
@@ -160,6 +170,17 @@ async function runOnce(name: string): Promise<boolean> {
     await sleep(500);
     await prepareTerrain(server!.rcon, terrain);
     await rcon("gamerule block_drops true");
+    if (niche) {
+      // Antes de `bench start`: lo que se quita para el nicho no es parte de la corrida.
+      for (const part of niche.carve) await fill(server!.rcon, part, "minecraft:air");
+      for (const command of niche.setup) await rcon(command);
+      const stone = niche.chests.filter((c) => c.category === "stone");
+      const filled = test === "cofre-lleno" ? fillerCommands(stone[0]!, 2) : test === "cofres-llenos" ? stone.flatMap((c) => fillerCommands(c)) : [];
+      for (const command of filled) {
+        const reply = await rcon(command);
+        if (!reply.startsWith("Replaced")) throw new Error(`No se pudo llenar el cofre: ${reply}`);
+      }
+    }
     for (const [i, w] of workers.entries()) {
       // Repartidos por las esquinas de la caja, arriba: desde ahí se puede empezar cualquier sector.
       const x = i % 2 === 0 ? box.min.x + 2.5 : box.max.x - 1.5;
@@ -176,6 +197,7 @@ async function runOnce(name: string): Promise<boolean> {
 
   const { id: project } = await orchestrator.api<{ id: number }>("POST", "/projects", {
     name, box: { min: box.min, max: box.max }, sectorSize: SECTOR, layerHeight: LAYER, activeWorkers: count,
+    storage: niche?.chests.map((c) => ({ category: c.category, chest: c.halves[0], stand: c.stand })),
   });
 
   /** Fallos de los clientes: su aviso de error o su cierre. */
@@ -212,7 +234,37 @@ async function runOnce(name: string): Promise<boolean> {
   let interruptedDone = false;
   let cutWorker: string | null = null;
   const removed = workers.map((): Record<string, number> => ({}));
+  let waited: { worker: string; seconds: number } | null = null;
+  const inState = async (states: string) => (await orchestrator.query(`SELECT coalesce(string_agg(name, ','), '') FROM workers WHERE state IN (${states})`))
+    .trim().split(",").filter(Boolean);
+  const waitingSince = new Map<string, number>();
+  /** Vacía el primer cofre de piedra cuando alguien lleva el tiempo pedido esperando. */
+  const relieve = async () => {
+    const waiting = await inState("'WAITING_FOR_OPERATOR'");
+    for (const name of [...waitingSince.keys()]) if (!waiting.includes(name)) waitingSince.delete(name);
+    for (const name of waiting) {
+      const since = waitingSince.get(name) ?? performance.now();
+      waitingSince.set(name, since);
+      const elapsed = Math.round((performance.now() - since) / 1e3);
+      if (waited || elapsed < EMPTY_AFTER_SECONDS) continue;
+      waited = { worker: name, seconds: elapsed };
+      console.log(`  ${name} lleva ${elapsed} s esperando: se vacía un cofre`);
+      for (const command of emptyCommands(niche!.chests[0]!)) await rcon(command);
+    }
+  };
+  const chestItems = async (chest: NicheChest, types: Iterable<string>): Promise<ItemCounts> => {
+    const items: Record<string, number> = {};
+    for (const type of types) {
+      for (const command of countCommands(chest, type)) {
+        const found = parseTest(await rcon(command)) ?? 0;
+        if (found) items[type] = (items[type] ?? 0) + found;
+      }
+    }
+    return items;
+  };
   const drain = async () => {
+    // Con depósito, quien vacía los inventarios es el propio worker.
+    if (niche) return;
     for (const [i, w] of workers.entries()) {
       for (const type of DRAINED) {
         const reply = await rcon(`clear ${w.name} ${type}`);
@@ -300,7 +352,7 @@ async function runOnce(name: string): Promise<boolean> {
       const elapsed = Math.round((performance.now() - start) / 1e3);
       if (view) {
         const sectors = sectorRows(view);
-        if (view.status === "completed" && (interruption !== null) === (test !== "ninguna")) break;
+        if (view.status === "completed" && (interruption !== null) === interrupts(test)) break;
         if (view.status === "completed") throw new Error(`el proyecto terminó sin llegar a hacer la prueba "${test}"`);
         const signature = JSON.stringify([status?.players, view.layers.map((l) => l.sectors.map((s) => [s.status, s.blocksCleared]))]);
         if (signature !== last) {
@@ -312,7 +364,7 @@ async function runOnce(name: string): Promise<boolean> {
         // A mitad del segundo sector con un solo worker, para que haya entrado por un vecino; si no, del primero.
         const half = volume(box) / (columns * rows * layers) * (count === 1 && columns * rows * layers > 1 ? 1.5 : 0.5);
         const due = rehearsal ? sectors.some((s) => s.status === "mining") && elapsed >= 2 : (status!.players[workers[0]!.name]?.breaks ?? 0) >= half;
-        if (test !== "ninguna" && !interruption && due) {
+        if (interrupts(test) && !interruption && due) {
           console.log(`  ${test} a los ${elapsed} s`);
           interruption = (test === "corte" ? cut(workers[0]!, 0) : test === "relevo" ? takeOver() : orchestrator.restart())
             .then(() => { interruptedDone = true; }, (error: unknown) => { interruptionError = error; });
@@ -325,8 +377,17 @@ async function runOnce(name: string): Promise<boolean> {
         drained = performance.now();
         await drain();
       }
+      if (test === "cofres-llenos") await relieve();
       await sleep(1_000);
       if (done) return;
+    }
+    // El último sector puede haberse entregado mientras otro worker aún guardaba.
+    if (niche) {
+      await sleep(2_000);
+      for (const deadline = performance.now() + 60_000; !done && performance.now() < deadline;) {
+        if ((await inState("'DEPOSITING', 'NAVIGATING', 'WAITING_FOR_OPERATOR'")).length === 0) break;
+        await sleep(1_000);
+      }
     }
     await interruption;
     if (interruptionError) throw interruptionError;
@@ -375,6 +436,7 @@ async function runOnce(name: string): Promise<boolean> {
   let events: ServerEvent[] = [];
   let left = 0;
   const collected: Record<string, number> = {};
+  let storage: StorageData | null = null;
   if (!rehearsal) {
     await attempt(async () => {
       await drain();
@@ -383,8 +445,19 @@ async function runOnce(name: string): Promise<boolean> {
       events = (await readFile(path, "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l) as ServerEvent);
       await copyFile(path, join(dir, "server-events.jsonl"));
       left = await countSolid(server!.rcon, box);
-      for (const type of new Set([...DRAINED, ...Object.keys(plugin.drops)])) {
+      const types = new Set([...DRAINED, ...Object.keys(plugin.drops)]);
+      const chests: { category: NicheChest["category"]; items: ItemCounts }[] = [];
+      if (niche) {
+        const registered = JSON.parse(await orchestrator.query(`SELECT coalesce(json_object_agg(item, total), '{}') FROM
+          (SELECT item, sum(count) AS total FROM deposits WHERE project_id = ${Number(project)} GROUP BY item) AS sums`)) as ItemCounts;
+        for (const type of Object.keys(registered)) types.add(type);
+        types.delete(FILLER);
+        for (const chest of niche.chests) chests.push({ category: chest.category, items: await chestItems(chest, types) });
+        storage = { chests, registered, waited };
+      }
+      for (const type of types) {
         let total = 0;
+        for (const chest of chests) total += chest.items[type] ?? 0;
         for (const [i, w] of workers.entries()) total += (removed[i]![type] ?? 0) + await countItems(server!.rcon, type, w.name);
         if (total > 0) collected[type] = total;
       }
@@ -396,7 +469,7 @@ async function runOnce(name: string): Promise<boolean> {
 
   const summary = plugin as PluginSummary | null;
   const data = {
-    box, test, cutWorker, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
+    box, test, storage: storage as StorageData | null, cutWorker, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
     drops: summary?.drops ?? {}, collected: collected as ItemCounts, ground: summary?.ground ?? {}, despawned: summary?.despawned ?? {},
     workers: await Promise.all(workers.map(async (w, i) => ({ name: w.name, ticks: (await Promise.all(tickFiles[i]!.map(readTicks))).flat() }))),
   };
@@ -408,11 +481,11 @@ async function runOnce(name: string): Promise<boolean> {
     metrics = { valida: false, motivos: [] as string[] };
   }
   const motivos = [...failure ? [failure.message] : [], ...metrics.motivos, ...memory && memory.lowest() < 1.5 * 2 ** 30 ? ["faltó memoria"] : []];
-  const result = { ...metrics, valida: motivos.length === 0, motivos, msptP95: summary?.msptP95 ?? null, msptMax: summary?.msptMax ?? null };
+  const result = { ...metrics, ...storage ? { deposito: storage } : {}, valida: motivos.length === 0, motivos, msptP95: summary?.msptP95 ?? null, msptMax: summary?.msptMax ?? null };
   if (failure) await writeFile(join(dir, "fallo.txt"), `${failure.stack ?? failure.message}\n`);
   await writeFile(join(dir, "summary.json"), JSON.stringify(result, null, 2));
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
-    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
+    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
     topeSegundos: seconds, toleranciaMs: { antes: TOLERANCE_BEFORE_MS, despues: TOLERANCE_AFTER_MS }, artefactos: hashes,
   }, null, 2));
   const line = `${name}: ${result.valida ? "válida" : `DESCARTADA: ${motivos.join("; ")}`}`;

@@ -84,3 +84,21 @@ test("el relevo admite una reasignación del cortado y exige que otro termine su
   const none = evaluateOrchestrated({ ...good, test: "relevo", cutWorker: "W1", interrupted: true });
   assert.ok(none.motivos.some((m) => m.includes("no hubo relevo")));
 });
+
+test("depósito: lo anotado coincide con los cofres y cada cosa está en su categoría", () => {
+  const chest = (category: "stone" | "valuables", items: Record<string, number>) => ({ category, items });
+  const storage = {
+    chests: [chest("stone", { "minecraft:cobblestone": 128 }), chest("stone", { "minecraft:cobblestone": 500 }), chest("valuables", { "minecraft:coal": 7 })],
+    registered: { "minecraft:cobblestone": 628, "minecraft:coal": 7 }, waited: null,
+  };
+  assert.deepEqual(evaluateOrchestrated({ ...good, storage }).motivos, []);
+  assert.deepEqual(evaluateOrchestrated({ ...good, test: "cofre-lleno", storage }).motivos, []);
+  const motivos = (test: "ninguna" | "cofre-lleno" | "cofres-llenos", changed: Partial<typeof storage>) =>
+    evaluateOrchestrated({ ...good, test, storage: { ...storage, ...changed } }).motivos;
+  assert.ok(motivos("ninguna", { registered: { "minecraft:cobblestone": 564, "minecraft:coal": 7 } })[0]!.includes("anotó 564"));
+  assert.ok(motivos("ninguna", { chests: [chest("stone", { "minecraft:cobblestone": 628, "minecraft:coal": 7 })] })[0]!.includes("en un cofre de stone"));
+  assert.ok(motivos("cofre-lleno", { chests: [chest("stone", { "minecraft:cobblestone": 628 }), chest("stone", {}), chest("valuables", { "minecraft:coal": 7 })] })
+    .some((m) => m.includes("segundo cofre")));
+  assert.ok(motivos("cofres-llenos", {}).some((m) => m.includes("ningún worker esperó")));
+  assert.deepEqual(motivos("cofres-llenos", { waited: { worker: "W1", seconds: 20 } } as never), []);
+});
