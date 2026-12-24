@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Orchestrator.Db;
@@ -36,14 +37,18 @@ public sealed class Rig : IAsyncDisposable
     /// <summary>Da por excavados esos sectores del primer piso y deja al worker en uno.</summary>
     public async Task Place(long worker, (int Ix, int Iz) at, params (int Ix, int Iz)[] excavated)
     {
-        await Db.InTransaction(async tx =>
-        {
-            foreach (var (ix, iz) in excavated)
-                await tx.Exec("UPDATE sectors SET status = 'mined' WHERE ix = @x AND iz = @z AND layer_id = (SELECT id FROM layers WHERE project_id = @p AND number = 0)",
-                    ("x", ix), ("z", iz), ("p", Project));
-            return await tx.Exec("UPDATE workers SET last_layer = (SELECT id FROM layers WHERE project_id = @p AND number = 0), last_ix = @x, last_iz = @z WHERE id = @w",
-                ("p", Project), ("x", at.Ix), ("z", at.Iz), ("w", worker));
-        });
+        foreach (var (ix, iz) in excavated)
+            await Execute("UPDATE sectors SET status = 'mined' WHERE ix = $1 AND iz = $2 AND layer_id = (SELECT id FROM layers WHERE project_id = $3 AND number = 0)",
+                ix, iz, Project);
+        await Execute("UPDATE workers SET last_layer = (SELECT id FROM layers WHERE project_id = $1 AND number = 0), last_ix = $2, last_iz = $3 WHERE id = $4",
+            Project, at.Ix, at.Iz, worker);
+    }
+
+    public async Task Execute(string sql, params object[] args)
+    {
+        await using var command = Db.CreateCommand(sql);
+        foreach (var value in args) command.Parameters.Add(new NpgsqlParameter { Value = value });
+        await command.ExecuteNonQueryAsync();
     }
 
     public static async Task<Rig> Create(PostgresCluster cluster, int workers, CreateProjectRequest? request = null, bool start = true)
@@ -64,7 +69,8 @@ public sealed class Rig : IAsyncDisposable
     {
         Db?.Dispose();
         Db = NpgsqlDataSource.Create(connectionString);
-        Engine = new Engine(Db, Clock, new OrchestratorOptions { ConnectionString = connectionString }, NullLogger<Engine>.Instance);
+        var factory = new PooledDbContextFactory<OrchestratorContext>(OrchestratorContext.Options(Db));
+        Engine = new Engine(factory, Clock, new OrchestratorOptions { ConnectionString = connectionString }, NullLogger<Engine>.Instance);
     }
 
     public async Task<Registration> Register(long worker)
@@ -126,7 +132,11 @@ public sealed class Rig : IAsyncDisposable
     public async Task<SectorView> Sector((int Layer, int Ix, int Iz) place) =>
         (await View()).Layers[place.Layer].Sectors.Single(s => s.Ix == place.Ix && s.Iz == place.Iz);
 
-    public Task<long> Count(string sql) => Db.InTransaction(async tx => await tx.Scalar(sql) ?? 0);
+    public async Task<long> Count(string sql)
+    {
+        await using var command = Db.CreateCommand(sql);
+        return await command.ExecuteScalarAsync() is { } value and not DBNull ? Convert.ToInt64(value) : 0;
+    }
 
     public async ValueTask DisposeAsync() => await Db.DisposeAsync();
 }

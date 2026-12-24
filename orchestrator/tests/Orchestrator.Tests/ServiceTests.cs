@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
+using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Orchestrator.Db;
 
@@ -97,16 +98,80 @@ public class ServiceTests(PostgresCluster cluster)
     public async Task Schema_CanBeAppliedTwice()
     {
         await using var source = NpgsqlDataSource.Create(await cluster.NewDatabase());
-        var files = typeof(Engine).Assembly.GetManifestResourceNames().Count(n => n.EndsWith(".sql"));
-        Assert.Equal(files, await source.Migrate());
-        Assert.Equal(0, await source.Migrate());
-        var tables = await source.InTransaction(tx => tx.Query(
-            "SELECT tablename::text FROM pg_tables WHERE schemaname = current_schema() ORDER BY 1", r => r.GetString(0)));
+        await source.Migrate();
+        await source.Migrate();
+        var schema = new NpgsqlConnectionStringBuilder(source.ConnectionString).SearchPath;
+        await using var context = new OrchestratorContext(OrchestratorContext.Options(source, schema));
+        Assert.Equal(context.Database.GetMigrations(), await context.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken));
+        var tables = new List<string>();
+        await using (var command = source.CreateCommand(
+                         "SELECT tablename::text FROM pg_tables WHERE schemaname = current_schema() ORDER BY 1"))
+        await using (var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken))
+            while (await reader.ReadAsync(TestContext.Current.CancellationToken))
+                tables.Add(reader.GetString(0));
         Assert.Equal(
         [
             "assignments", "commands", "configuration_revisions", "deposits", "events", "inbox", "layers", "metric_samples",
             "projects", "schema_migrations", "sectors", "storage_locations", "worker_sessions", "workers",
         ], tables);
+    }
+
+    /// <param name="ownSchema">El esquema activo lo da search_path en la cadena de conexión.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Schema_IsAppliedOnceWhenTwoStartAtTheSameTime(bool ownSchema)
+    {
+        var builder = new NpgsqlConnectionStringBuilder(await cluster.NewDatabase());
+        if (ownSchema && builder.SearchPath is null)
+        {
+            await using var admin = NpgsqlDataSource.Create(builder.ConnectionString);
+            await using var create = admin.CreateCommand("CREATE SCHEMA propio");
+            await create.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            builder.SearchPath = "propio";
+        }
+        for (var round = 0; round < 2; round++)
+        {
+            await using var first = NpgsqlDataSource.Create(builder.ConnectionString);
+            await using var second = NpgsqlDataSource.Create(builder.ConnectionString);
+            await Task.WhenAll(Task.Run(first.Migrate), Task.Run(second.Migrate));
+        }
+        await using var source = NpgsqlDataSource.Create(builder.ConnectionString);
+        await using var count = source.CreateCommand(
+            "SELECT count(*) FROM pg_tables WHERE schemaname = current_schema() AND tablename IN ('projects','schema_migrations')");
+        Assert.Equal(2L, await count.ExecuteScalarAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Schema_IsNotAppliedToADatabaseThatDoesNotExist()
+    {
+        var builder = new NpgsqlConnectionStringBuilder(await cluster.NewDatabase()) { SearchPath = null };
+        builder.Database = "nombre_mal_escrito";
+        await using var source = NpgsqlDataSource.Create(builder.ConnectionString);
+        var error = await Assert.ThrowsAsync<PostgresException>(source.Migrate);
+        Assert.Equal(PostgresErrorCodes.InvalidCatalogName, error.SqlState);
+        Assert.Contains("nombre_mal_escrito", error.MessageText);
+        await Assert.ThrowsAsync<PostgresException>(source.Migrate); // sigue sin existir
+    }
+
+    /// <summary>Todo el acceso a datos va por EF: en src/ no se escribe SQL a mano (salvo lo que lleve la migración).</summary>
+    [Fact]
+    public void Source_HasNoHandWrittenSql()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(folder!.FullName, "Orchestrator.slnx"))) folder = folder.Parent;
+        var files = Directory.GetFiles(Path.Combine(folder.FullName, "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj" or "Migrations")).ToList();
+        Assert.NotEmpty(files);
+        string[] forbidden =
+        [
+            "FromSql", "ExecuteSql", "SqlQuery", "NpgsqlCommand", "NpgsqlBatch", "CreateCommand", "CreateBatch",
+        ];
+        Assert.Empty(from file in files
+                     let code = File.ReadAllText(file)
+                     from word in forbidden
+                     where code.Contains(word, StringComparison.Ordinal)
+                     select $"{Path.GetFileName(file)}: {word}");
     }
 
     [Fact]

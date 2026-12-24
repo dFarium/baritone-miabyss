@@ -1,4 +1,6 @@
 using System.Net;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.FileProviders;
 using Npgsql;
 using Orchestrator.Db;
@@ -7,7 +9,7 @@ namespace Orchestrator;
 
 public static class OrchestratorApp
 {
-    /// <summary>Aplica el esquema y deja el servicio listo para arrancar.</summary>
+    /// <summary>Aplica las migraciones y deja el servicio listo para arrancar.</summary>
     public static async Task<WebApplication> Build(OrchestratorOptions options, TimeProvider? time = null,
         LogLevel logLevel = LogLevel.Information)
     {
@@ -24,6 +26,9 @@ public static class OrchestratorApp
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(time ?? TimeProvider.System);
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(options.ConnectionString));
+        builder.Services.AddSingleton<IDbContextFactory<OrchestratorContext>>(services =>
+            new PooledDbContextFactory<OrchestratorContext>(
+                OrchestratorContext.Options(services.GetRequiredService<NpgsqlDataSource>())));
         builder.Services.AddSingleton<Engine>();
         builder.Services.AddSingleton<WorkerHub>();
         builder.Services.AddHostedService<Sweeper>();

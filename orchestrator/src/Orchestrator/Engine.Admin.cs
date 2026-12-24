@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
-using Npgsql;
+using Microsoft.EntityFrameworkCore;
 using Orchestrator.Db;
 
 namespace Orchestrator;
@@ -12,57 +12,52 @@ public sealed partial class Engine
         var errors = Planner.Validate(request);
         if (errors.Count > 0) throw new ApiException(400, [.. errors]);
 
-        return await db.InTransaction(async tx =>
+        return await database.InTransaction(async db =>
         {
             var box = request.Box;
-            var id = (await tx.Scalar(
-                """
-                INSERT INTO projects (name, status, min_x, min_y, min_z, max_x, max_y, max_z, layer_height, sector_size, created_at)
-                VALUES (@name, 'created', @x0, @y0, @z0, @x1, @y1, @z1, @height, @size, @now) RETURNING id
-                """,
-                ("name", request.Name), ("x0", box.Min.X), ("y0", box.Min.Y), ("z0", box.Min.Z),
-                ("x1", box.Max.X), ("y1", box.Max.Y), ("z1", box.Max.Z),
-                ("height", request.LayerHeight), ("size", request.SectorSize), ("now", Now)))!.Value;
+            var project = new Project
+            {
+                Name = request.Name, Status = "created",
+                MinX = box.Min.X, MinY = box.Min.Y, MinZ = box.Min.Z, MaxX = box.Max.X, MaxY = box.Max.Y, MaxZ = box.Max.Z,
+                LayerHeight = request.LayerHeight, SectorSize = request.SectorSize, CreatedAt = Now,
+            };
+            db.Projects.Add(project);
+            await db.SaveChangesAsync();
 
-            await InsertRevision(tx, id, 1, request.ActiveWorkers, request.MaxBlocksPerSecond, request.StoneQuota);
+            AddRevision(db, project.Id, 1, request.ActiveWorkers, request.MaxBlocksPerSecond, request.StoneQuota);
 
-            foreach (var storage in request.Storage ?? [])
-                await tx.Exec(
-                    """
-                    INSERT INTO storage_locations (project_id, category, chest_x, chest_y, chest_z, stand_x, stand_y, stand_z)
-                    VALUES (@p, @c, @cx, @cy, @cz, @sx, @sy, @sz)
-                    """,
-                    ("p", id), ("c", storage.Category),
-                    ("cx", storage.Chest.X), ("cy", storage.Chest.Y), ("cz", storage.Chest.Z),
-                    ("sx", storage.Stand.X), ("sy", storage.Stand.Y), ("sz", storage.Stand.Z));
+            db.StorageLocations.AddRange((request.Storage ?? []).Select(s => new StorageEntry
+            {
+                ProjectId = project.Id, Category = s.Category,
+                ChestX = s.Chest.X, ChestY = s.Chest.Y, ChestZ = s.Chest.Z,
+                StandX = s.Stand.X, StandY = s.Stand.Y, StandZ = s.Stand.Z,
+            }));
 
             var sectors = Planner.Sectors(box, request.SectorSize).ToList();
-            foreach (var layer in Planner.Layers(box, request.LayerHeight))
+            foreach (var plan in Planner.Layers(box, request.LayerHeight))
             {
-                var layerId = (await tx.Scalar(
-                    "INSERT INTO layers (project_id, number, min_y, max_y, status) VALUES (@p, @n, @y0, @y1, @s) RETURNING id",
-                    ("p", id), ("n", layer.Number), ("y0", layer.MinY), ("y1", layer.MaxY),
-                    ("s", layer.Number == 0 ? "mining" : "locked")))!.Value;
-                await tx.Exec(
-                    """
-                    INSERT INTO sectors (layer_id, ix, iz, min_x, min_z, max_x, max_z)
-                    SELECT @layer, * FROM unnest(@ix, @iz, @x0, @z0, @x1, @z1)
-                    """,
-                    ("layer", layerId),
-                    ("ix", sectors.Select(s => s.Ix).ToArray()), ("iz", sectors.Select(s => s.Iz).ToArray()),
-                    ("x0", sectors.Select(s => s.MinX).ToArray()), ("z0", sectors.Select(s => s.MinZ).ToArray()),
-                    ("x1", sectors.Select(s => s.MaxX).ToArray()), ("z1", sectors.Select(s => s.MaxZ).ToArray()));
+                var layer = new Layer
+                {
+                    ProjectId = project.Id, Number = plan.Number, MinY = plan.MinY, MaxY = plan.MaxY,
+                    Status = plan.Number == 0 ? "mining" : "locked",
+                };
+                db.Layers.Add(layer);
+                db.Sectors.AddRange(sectors.Select(s => new Sector
+                {
+                    Layer = layer, Ix = s.Ix, Iz = s.Iz, MinX = s.MinX, MinZ = s.MinZ, MaxX = s.MaxX, MaxZ = s.MaxZ,
+                }));
             }
-            return id;
+            await db.SaveChangesAsync();
+            return project.Id;
         });
     }
 
-    private Task InsertRevision(Tx tx, long projectId, int revision, int activeWorkers, double cadence, int quota) => tx.Exec(
-        """
-        INSERT INTO configuration_revisions (project_id, revision, active_workers, max_blocks_per_second, stone_quota, created_at)
-        VALUES (@p, @r, @a, @c, @q, @now)
-        """,
-        ("p", projectId), ("r", revision), ("a", activeWorkers), ("c", cadence), ("q", quota), ("now", Now));
+    private void AddRevision(OrchestratorContext db, long projectId, int revision, int activeWorkers, double cadence, int quota) =>
+        db.ConfigurationRevisions.Add(new ConfigurationRevision
+        {
+            ProjectId = projectId, Revision = revision, ActiveWorkers = activeWorkers, MaxBlocksPerSecond = cadence,
+            StoneQuota = quota, CreatedAt = Now,
+        });
 
     /// <summary>action: start, pause, resume o stop.</summary>
     public async Task<List<Notice>> ChangeStatus(long projectId, string action)
@@ -77,35 +72,36 @@ public sealed partial class Engine
         };
         try
         {
-            return await db.InTransaction(async tx =>
+            return await database.InTransaction(async db =>
             {
-                var project = await FindProject(tx, projectId, forUpdate: true)
-                              ?? throw new ApiException(404, "no existe el proyecto");
+                var project = await LockProject(db, projectId) ?? throw new ApiException(404, "no existe el proyecto");
                 if (!from.Contains(project.Status))
                     throw new ApiException(409, $"no se puede hacer '{action}' con el proyecto en estado '{project.Status}'");
-                await tx.Exec("UPDATE projects SET status = @s WHERE id = @p", ("s", to), ("p", projectId));
-                await AddEvent(tx, "project_" + to, projectId);
+                await db.Projects.Where(p => p.Id == projectId).ExecuteUpdateAsync(s => s.SetProperty(p => p.Status, to));
+                await AddEvent(db, "project_" + to, projectId);
 
                 // Detener un proyecto que nunca arrancó no puede frenar a quienes trabajan en otro.
                 if (action == "stop" && project.Status == "created") return [];
 
                 // Una orden nueva deja sin efecto las que aún no se habían confirmado.
-                await tx.Exec("UPDATE commands SET superseded_at = @now WHERE acknowledged_at IS NULL AND superseded_at IS NULL",
-                    ("now", Now));
+                DateTimeOffset? now = Now;
+                await db.Commands.Where(c => c.AcknowledgedAt == null && c.SupersededAt == null)
+                    .ExecuteUpdateAsync(s => s.SetProperty(c => c.SupersededAt, now));
                 if (action == "start")
-                    return await ConfigNotices(tx, project with { Status = to }, "start");
+                {
+                    project.Status = to;
+                    return await ConfigNotices(db, project, "start");
+                }
 
-                var commands = await tx.Query(
-                    """
-                    INSERT INTO commands (project_id, worker_id, kind, created_at, sent_at)
-                    SELECT @p, id, @k, @now, @now FROM workers ORDER BY id RETURNING id, worker_id
-                    """,
-                    r => (Id: r.GetInt64(0), Worker: r.GetInt64(1)),
-                    ("p", projectId), ("k", action), ("now", Now));
-                return commands.Select(c => CommandNotice(c.Id, c.Worker, action, projectId)).ToList();
+                var commands = (await db.Workers.OrderBy(w => w.Id).Select(w => w.Id).ToListAsync())
+                    .Select(w => new Command { ProjectId = projectId, WorkerId = w, Kind = action, CreatedAt = Now, SentAt = Now })
+                    .ToList();
+                db.Commands.AddRange(commands);
+                await db.SaveChangesAsync();
+                return commands.Select(c => CommandNotice(c.Id, c.WorkerId, action, projectId)).ToList();
             });
         }
-        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
+        catch (Exception e) when (UniqueViolation(e) is not null)
         {
             throw new ApiException(409, "ya hay otro proyecto en marcha o en pausa");
         }
@@ -118,25 +114,33 @@ public sealed partial class Engine
     public async Task<List<Notice>> CommandsToResend(IReadOnlyCollection<long> connected)
     {
         if (connected.Count == 0) return [];
-        // Saltando las filas tomadas, este reenvío nunca espera por nadie y no puede causar un interbloqueo.
-        return await db.InTransaction(tx => tx.Query(
-            """
-            UPDATE commands SET sent_at = @now WHERE id IN (
-                SELECT id FROM commands
-                WHERE worker_id = ANY(@ids) AND acknowledged_at IS NULL AND superseded_at IS NULL AND sent_at <= @before
-                FOR UPDATE SKIP LOCKED)
-            RETURNING id, worker_id, kind, project_id
-            """,
-            r => CommandNotice(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt64(3)),
-            ("now", Now), ("before", Now - options.CommandResend), ("ids", connected.ToArray())));
+        var now = Now;
+        var before = now - options.CommandResend;
+        var ids = connected.ToArray();
+        await using var db = await database.CreateDbContextAsync();
+        var due = await db.Commands
+            .Where(c => ids.Contains(c.WorkerId) && c.AcknowledgedAt == null && c.SupersededAt == null && c.SentAt <= before)
+            .OrderBy(c => c.Id).ToListAsync();
+
+        var notices = new List<Notice>();
+        foreach (var command in due)
+        {
+            // Cada orden en su propia transacción: nunca se retiene más de una fila, así que no hay interbloqueo.
+            // Si otro la confirmó, la anuló o la reenvió entretanto, el UPDATE no toca nada y no se manda.
+            var taken = await db.Commands
+                .Where(c => c.Id == command.Id && c.SentAt == command.SentAt && c.AcknowledgedAt == null && c.SupersededAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.SentAt, now));
+            if (taken == 1) notices.Add(CommandNotice(command.Id, command.WorkerId, command.Kind, command.ProjectId));
+        }
+        return notices;
     }
 
-    private async Task<List<Notice>> ConfigNotices(Tx tx, ProjectRow project, string cause)
+    private async Task<List<Notice>> ConfigNotices(OrchestratorContext db, Project project, string cause)
     {
         // La configuración de un proyecto que no está en marcha ni en pausa no afecta a nadie.
         if (project.Status is not ("running" or "paused")) return [];
-        var config = await Config(tx, project);
-        var workers = await tx.Query("SELECT id FROM workers ORDER BY id", r => r.GetInt64(0));
+        var config = await Config(db, project);
+        var workers = await db.Workers.OrderBy(w => w.Id).Select(w => w.Id).ToListAsync();
         return workers
             .Select(w => new Notice(w, $"config-{project.Id}-{project.Revision}-{cause}", "ConfigurationChanged", config))
             .ToList();
@@ -144,11 +148,10 @@ public sealed partial class Engine
 
     public async Task<(ProjectConfig Config, List<Notice> Notices)> UpdateConfig(long projectId, UpdateConfigRequest request)
     {
-        return await db.InTransaction(async tx =>
+        return await database.InTransaction(async db =>
         {
-            var project = await FindProject(tx, projectId, forUpdate: true)
-                          ?? throw new ApiException(404, "no existe el proyecto");
-            var old = await Config(tx, project);
+            var project = await LockProject(db, projectId) ?? throw new ApiException(404, "no existe el proyecto");
+            var old = await Config(db, project);
             var active = request.ActiveWorkers ?? old.ActiveWorkers;
             var cadence = request.MaxBlocksPerSecond ?? old.MaxBlocksPerSecond;
             var quota = request.StoneQuota ?? old.StoneQuota;
@@ -156,65 +159,72 @@ public sealed partial class Engine
             if (errors.Length > 0) throw new ApiException(400, errors);
 
             var revision = project.Revision + 1;
-            await InsertRevision(tx, projectId, revision, active, cadence, quota);
+            AddRevision(db, projectId, revision, active, cadence, quota);
+            await db.SaveChangesAsync();
             // Si la cuota sube por encima de lo depositado, se volverá a avisar al llenarse.
             var reached = old.StoneDeposited >= quota;
-            await tx.Exec(
-                "UPDATE projects SET revision = @r, quota_reached_at = CASE WHEN @reached THEN coalesce(quota_reached_at, @now) END WHERE id = @p",
-                ("r", revision), ("reached", reached), ("now", Now), ("p", projectId));
-            if (reached && !project.QuotaNotified) await AddEvent(tx, "quota_reached", projectId);
+            var alreadyNotified = project.QuotaReachedAt is not null;
+            DateTimeOffset? now = Now;
+            await db.Projects.Where(p => p.Id == projectId).ExecuteUpdateAsync(s =>
+            {
+                s.SetProperty(p => p.Revision, revision);
+                if (reached) s.SetProperty(p => p.QuotaReachedAt, p => p.QuotaReachedAt ?? now);
+                else s.SetProperty(p => p.QuotaReachedAt, (DateTimeOffset?)null);
+            });
+            if (reached && !alreadyNotified) await AddEvent(db, "quota_reached", projectId);
 
-            project = project with { Revision = revision };
-            var notices = await ConfigNotices(tx, project, "update");
-            return (await Config(tx, project), notices);
+            project.Revision = revision;
+            var notices = await ConfigNotices(db, project, "update");
+            return (await Config(db, project), notices);
         });
     }
 
     public async Task<ProjectView> GetProject(long projectId)
     {
-        return await db.InTransaction(async tx =>
+        return await database.InTransaction(async db =>
         {
-            var project = await FindProject(tx, projectId) ?? throw new ApiException(404, "no existe el proyecto");
-            var layers = await ReadLayers(tx, projectId);
-            var alerts = await tx.Query(
-                """
-                SELECT e.kind, e.worker_id, l.number, s.ix, s.iz, e.created_at
-                FROM events e LEFT JOIN sectors s ON s.id = e.sector_id LEFT JOIN layers l ON l.id = s.layer_id
-                WHERE e.project_id = @p AND e.kind IN ('repeated_rework','quota_reached') ORDER BY e.id
-                """,
-                MapAlert,
-                ("p", projectId));
-            return new ProjectView(project.Id, project.Name, project.Status, await Config(tx, project), layers, alerts);
+            var project = await FindProject(db, projectId) ?? throw new ApiException(404, "no existe el proyecto");
+            var layers = await ReadLayers(db, projectId);
+            var alerts = await ReadAlerts(db.Events
+                .Where(e => e.ProjectId == projectId && (e.Kind == "repeated_rework" || e.Kind == "quota_reached"))
+                .OrderBy(e => e.Id));
+            return new ProjectView(project.Id, project.Name, project.Status, await Config(db, project), layers, alerts);
         });
     }
 
-    private static async Task<List<LayerView>> ReadLayers(Tx tx, long projectId)
+    private static async Task<List<LayerView>> ReadLayers(OrchestratorContext db, long projectId)
     {
-        var sectors = await tx.Query(
-            """
-            SELECT l.number, s.ix, s.iz, s.status, s.generation, s.rework_count, s.blocks_cleared, a.worker_id
-            FROM sectors s JOIN layers l ON l.id = s.layer_id
-            LEFT JOIN assignments a ON a.sector_id = s.id AND a.ended_at IS NULL
-            WHERE l.project_id = @p ORDER BY l.number, s.iz, s.ix
-            """,
-            r => (Layer: r.GetInt32(0), View: new SectorView(r.GetInt32(1), r.GetInt32(2), r.GetString(3), r.GetInt32(4),
-                r.GetInt32(5), r.GetInt32(6), r.IsDBNull(7) ? null : r.GetInt64(7))),
-            ("p", projectId));
-        var byLayer = sectors.ToLookup(s => s.Layer, s => s.View);
-        return await tx.Query(
-            "SELECT number, min_y, max_y, status FROM layers WHERE project_id = @p ORDER BY number",
-            r =>
+        var sectors = await (
+            from s in db.Sectors
+            where s.Layer.ProjectId == projectId
+            join a in db.Assignments.Where(a => a.EndedAt == null) on s.Id equals a.SectorId into open
+            from a in open.DefaultIfEmpty()
+            orderby s.Layer.Number, s.Iz, s.Ix
+            select new
             {
-                var own = byLayer[r.GetInt32(0)].ToList();
-                return new LayerView(r.GetInt32(0), r.GetInt32(1), r.GetInt32(2), r.GetString(3),
-                    own.Count, own.Count(s => s.Status == "verified"), own);
-            },
-            ("p", projectId));
+                Layer = s.Layer.Number, s.Ix, s.Iz, s.Status, s.Generation, s.ReworkCount, s.BlocksCleared,
+                WorkerId = (long?)a!.WorkerId,
+            }).ToListAsync();
+        var byLayer = sectors.ToLookup(s => s.Layer,
+            s => new SectorView(s.Ix, s.Iz, s.Status, s.Generation, s.ReworkCount, s.BlocksCleared, s.WorkerId));
+        var layers = await db.Layers.Where(l => l.ProjectId == projectId).OrderBy(l => l.Number).ToListAsync();
+        return layers.Select(l =>
+        {
+            var own = byLayer[l.Number].ToList();
+            return new LayerView(l.Number, l.MinY, l.MaxY, l.Status, own.Count, own.Count(s => s.Status == "verified"), own);
+        }).ToList();
     }
 
-    private static AlertView MapAlert(NpgsqlDataReader r) => new(r.GetString(0), r.IsDBNull(1) ? null : r.GetInt64(1),
-        r.IsDBNull(2) ? null : r.GetInt32(2), r.IsDBNull(3) ? null : new SectorRef(r.GetInt32(3), r.GetInt32(4)),
-        r.GetFieldValue<DateTimeOffset>(5));
+    /// <summary>Los eventos en el orden pedido, con el piso y el sector de los que se refieren a uno.</summary>
+    private static async Task<List<AlertView>> ReadAlerts(IQueryable<EventEntry> events)
+    {
+        var rows = await events.Select(e => new
+        {
+            e.Kind, e.WorkerId, Layer = (int?)e.Sector!.Layer.Number, Ix = (int?)e.Sector!.Ix, Iz = (int?)e.Sector!.Iz, e.CreatedAt,
+        }).ToListAsync();
+        return rows.Select(r => new AlertView(r.Kind, r.WorkerId, r.Layer,
+            r.Ix is { } ix && r.Iz is { } iz ? new SectorRef(ix, iz) : null, r.CreatedAt)).ToList();
+    }
 
     private static byte[] Hash(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));
 
@@ -224,25 +234,35 @@ public sealed partial class Engine
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         try
         {
-            var id = await db.InTransaction(tx => tx.Scalar(
-                "INSERT INTO workers (name, token_hash, created_at) VALUES (@n, @h, @now) RETURNING id",
-                ("n", name), ("h", Hash(token)), ("now", Now)));
-            return new CreatedWorker(id!.Value, name, token);
+            var id = await database.InTransaction(async db =>
+            {
+                var worker = new Worker { Name = name, TokenHash = Hash(token), CreatedAt = Now };
+                db.Workers.Add(worker);
+                await db.SaveChangesAsync();
+                return worker.Id;
+            });
+            return new CreatedWorker(id, name, token);
         }
-        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
+        catch (Exception e) when (UniqueViolation(e) is not null)
         {
             throw new ApiException(409, "ya existe un worker con ese nombre");
         }
     }
 
-    public Task<long?> Authenticate(string token) =>
-        db.InTransaction(tx => tx.Scalar("SELECT id FROM workers WHERE token_hash = @h", ("h", Hash(token))));
+    public Task<long?> Authenticate(string token)
+    {
+        var hash = Hash(token);
+        return database.InTransaction(db => db.Workers.Where(w => w.TokenHash == hash).Select(w => (long?)w.Id).FirstOrDefaultAsync());
+    }
 
-    public Task<List<WorkerView>> ListWorkers(IReadOnlySet<long> connected) => db.InTransaction(tx => tx.Query(
-        """
-        SELECT w.id, w.name, w.state, w.last_seen_at, a.id FROM workers w
-        LEFT JOIN assignments a ON a.worker_id = w.id AND a.ended_at IS NULL ORDER BY w.id
-        """,
-        r => new WorkerView(r.GetInt64(0), r.GetString(1), r.GetString(2), connected.Contains(r.GetInt64(0)),
-            r.IsDBNull(3) ? null : r.GetFieldValue<DateTimeOffset>(3), r.IsDBNull(4) ? null : r.GetInt64(4))));
+    public Task<List<WorkerView>> ListWorkers(IReadOnlySet<long> connected) => database.InTransaction(async db =>
+    {
+        var rows = await (
+            from w in db.Workers
+            join a in db.Assignments.Where(a => a.EndedAt == null) on w.Id equals a.WorkerId into open
+            from a in open.DefaultIfEmpty()
+            orderby w.Id
+            select new { w.Id, w.Name, w.State, w.LastSeenAt, AssignmentId = (long?)a!.Id }).ToListAsync();
+        return rows.Select(r => new WorkerView(r.Id, r.Name, r.State, connected.Contains(r.Id), r.LastSeenAt, r.AssignmentId)).ToList();
+    });
 }
