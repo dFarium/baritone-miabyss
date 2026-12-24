@@ -25,13 +25,10 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 
 **Lo siguiente, en orden:**
 
-1. **Abaratar la recogida de objetos** (encargado a Sonnet el 2026-12-24). Punto de partida, commit `4b07eb0`: recoge el 100 % con 0 restos, pero baja a 12,88 bloques/s con 3 × 5 y 14,68 con 5 × 5. Meta: al menos 99 % y 16 bloques/s. Falta después:
-   - tres corridas por ancho (`npm run bench:par -- --instancias=6 --fase=B --solo=recogida --rep=3`);
-   - elegir entre 3 × 5 y 5 × 5, y pasarlo a [los resultados de la fase B](docs/resultados/2026-12-24-fase-b.md) y a docs/03.
-2. **Fase D:** conectar `bench/src/variants.ts` al benchmark. Pasos: `startServer(variante)` con `variantDir`, `ensureServerJar` e `installVariant`; opción `--variante`; instalar `bench-probe` en la carpeta de la variante; vanilla no admite el plugin, ahí cuenta el mundo.
-3. **Fase C:** otras latencias.
-4. **8 clientes en un solo servidor**, como prueba propia del caso real.
-5. **ADR** de la parte 5.
+1. **Fase D:** conectar `bench/src/variants.ts` al benchmark. Pasos: `startServer(variante)` con `variantDir`, `ensureServerJar` e `installVariant`; opción `--variante`; instalar `bench-probe` en la carpeta de la variante; vanilla no admite el plugin, ahí cuenta el mundo.
+2. **Fase C:** otras latencias.
+3. **8 clientes en un solo servidor**, como prueba propia del caso real.
+4. **ADR** de la parte 5.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -73,7 +70,8 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 
 ### Fase B: patrones (§5) — [docs/04](docs/04-fases-b-y-d.md)
 - [x] Anchos 1, 3, 5 y 7. [Resultados](docs/resultados/2026-12-24-fase-b.md).
-- [~] Recogida de objetos. Sin buscarlos, 89 % con 3 de ancho y 70 % con 5. Buscándolos, 100 %, pero con menos ritmo: falta abaratarla.
+- [x] Recogida de objetos: 100 % con 0 restos, a 16,49 bloques/s. Se elige el carril de 3 × 5.
+- [ ] Probar en una zona grande la regla de los objetos con más de 3 minutos en el suelo.
 - [x] Terreno con minerales, varias pasadas: 17,41 bloques/s y 0 restos.
 
 ### Fase C: red (§15)
@@ -213,8 +211,8 @@ Son cálculos, no mediciones, salvo donde se indica. Las filas de tiempo suponen
 | Dato | Valor |
 |---|---|
 | Área | 128 × 128 × 147 = 2.408.448 bloques: 49 pasadas de 3, o 29 de 5 y una de 2 |
-| A 17,11 bloques/s (medido en sector completo) | 39,1 h de worker, unas 4,9 h con 8 |
-| Pociones a ese ritmo | Unas 782 |
+| A 16,49 bloques/s (medido con 3 × 5, recogiendo todo) | 40,6 h de worker, unas 5,1 h con 8 |
+| Pociones a ese ritmo | Unas 812 |
 | A 8,29 bloques/s (Baritone, medido) | 80,7 h de worker, unas 1.614 pociones |
 | Si se guarda todo | Unos 1.394 shulkers |
 

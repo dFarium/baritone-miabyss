@@ -30,8 +30,13 @@ final class LaneController implements Controller {
 	private static final double PICKUP = 1.2;
 	/** Cuánto se puede retroceder a por un objeto sin perder de alcance el frente. */
 	private static final double MAX_BACKTRACK = 2;
+	/** Cuánto más allá del borde del carril se recoge mientras se rompe, y cuánto por delante del punto de avance. */
+	private static final double SIDE_REACH = 2;
+	private static final double MAX_AHEAD = 2;
 	/** Un objeto que no se deja recoger en este tiempo se abandona. */
 	private static final int GIVE_UP_TICKS = 100;
+	/** Desaparecen a los 6000 ticks: con esta edad ya no se puede esperar al repaso del final de la pasada. */
+	private static final int OLD_ITEM_TICKS = 3600;
 
 	private record Broken(BlockPos pos, int tick) {}
 
@@ -87,8 +92,8 @@ final class LaneController implements Controller {
 		if (slice >= slices.size()) {
 			// Solo termina cuando ya no puede llegar ningún rechazo.
 			activity = "comprueba";
-			ItemEntity left = item(mc, area, null, 0);
-			if (left != null) collect(mc, left);
+			ItemEntity left = item(mc, area, null, 0, 0);
+			if (left != null) fetch(mc, left);
 			else finished = recent.isEmpty();
 			return;
 		}
@@ -138,11 +143,11 @@ final class LaneController implements Controller {
 		if (pending.isEmpty() && (atEnd || cleaning)) {
 			// Sin este estado, retroceder a por un objeto contaría como no haber llegado y volvería a avanzar.
 			cleaning = true;
-			// Antes de dejar el carril, lo que quedó en el suelo; en el último, lo de toda la pasada.
+			// El repaso completo es el del último carril; antes solo se salva lo que está por desaparecer.
 			boolean last = segment == slices.get(slice).segments().size() - 1;
-			ItemEntity left = item(mc, last ? area : lane.box(), null, 0);
+			ItemEntity left = item(mc, area, null, 0, last ? 0 : OLD_ITEM_TICKS);
 			if (left != null) {
-				collect(mc, left);
+				fetch(mc, left);
 				return;
 			}
 			if (atEnd) {
@@ -153,9 +158,15 @@ final class LaneController implements Controller {
 		}
 		if (miner.busy()) return;
 		// Romper deja tiempo de sobra para caminar: se aprovecha para acercarse a los objetos.
-		ItemEntity near = struck ? item(mc, area, lane, limit - MAX_BACKTRACK) : null;
+		ItemEntity near = struck ? item(mc, area, lane, limit, 0) : null;
 		if (near != null) {
 			collect(mc, near);
+			return;
+		}
+		// Si se salió del carril a por un objeto y ya no alcanza nada, vuelve al eje.
+		if (!struck && !pending.isEmpty() && lateral(lane, player.getX(), player.getZ()) > halfWidth(lane)) {
+			requireFloor(mc, lane, Math.signum(missing));
+			walk(mc, lane.alongX() ? player.getX() : lane.axisCenter(), lane.alongX() ? lane.axisCenter() : player.getZ());
 			return;
 		}
 		// Hacia atrás solo si quedó algo pendiente que ya no se alcanza.
@@ -168,22 +179,54 @@ final class LaneController implements Controller {
 		}
 	}
 
-	/** Objeto alcanzable más cercano al nivel del suelo; con `lane`, solo los que no quedan más atrás de `from`. */
-	private ItemEntity item(Minecraft mc, Area box, LanePlan.Segment lane, double from) {
+	/**
+	 * Objeto alcanzable más cercano al nivel del suelo. Con `lane`, solo los que están junto al carril y cerca
+	 * del punto de avance `limit`, para no perder de alcance el frente.
+	 */
+	private ItemEntity item(Minecraft mc, Area box, LanePlan.Segment lane, double limit, int minAge) {
 		LocalPlayer player = mc.player;
 		double floor = player.getY();
 		AABB zone = new AABB(box.minX(), floor - 0.5, box.minZ(), box.maxX() + 1, floor + 1, box.maxZ() + 1);
 		return mc.level.getEntitiesOfClass(ItemEntity.class, zone).stream()
-			.filter(e -> e.onGround() && chased.getOrDefault(e.getId(), 0) < GIVE_UP_TICKS)
+			.filter(e -> e.onGround() && e.tickCount >= minAge && chased.getOrDefault(e.getId(), 0) < GIVE_UP_TICKS)
 			.filter(e -> Math.abs(e.getX() - player.getX()) > PICKUP || Math.abs(e.getZ() - player.getZ()) > PICKUP)
-			.filter(e -> lane == null || lane.along(e.getX(), e.getZ()) >= from && lane.box().contains(BlockPos.containing(e.getX(), e.getY() + 0.1, e.getZ())))
+			.filter(e -> lane == null || besides(lane, e, limit))
 			.min(Comparator.comparingDouble(player::distanceToSqr)).orElse(null);
 	}
 
+	private static boolean besides(LanePlan.Segment lane, ItemEntity item, double limit) {
+		double along = lane.along(item.getX(), item.getZ());
+		if (along < limit - MAX_BACKTRACK) return false;
+		// Dentro del carril no hace falta tope: más adelante del frente todavía no hay huecos.
+		if (lane.box().contains(BlockPos.containing(item.getX(), item.getY() + 0.1, item.getZ()))) return true;
+		return along <= limit + MAX_AHEAD && lateral(lane, item.getX(), item.getZ()) <= halfWidth(lane) + SIDE_REACH;
+	}
+
+	/** Distancia al eje del carril. */
+	private static double lateral(LanePlan.Segment lane, double x, double z) {
+		return Math.abs((lane.alongX() ? z : x) - lane.axisCenter());
+	}
+
+	private static double halfWidth(LanePlan.Segment lane) {
+		Area box = lane.box();
+		return (lane.alongX() ? box.maxZ() - box.minZ() + 1 : box.maxX() - box.minX() + 1) / 2.0;
+	}
+
+	/** Se acerca a un objeto mientras rompe. */
 	private void collect(Minecraft mc, ItemEntity item) {
+		chase(item);
+		Walker.towards(mc, item.getX(), item.getZ());
+	}
+
+	/** Va a por un objeto sin nada que romper. */
+	private void fetch(Minecraft mc, ItemEntity item) {
+		chase(item);
+		Walker.sprintTowards(mc, item.getX(), item.getZ());
+	}
+
+	private void chase(ItemEntity item) {
 		chased.merge(item.getId(), 1, Integer::sum);
 		if (activity.equals("sin objetivo")) activity = "recoge";
-		Walker.towards(mc, item.getX(), item.getZ());
 	}
 
 	private List<BlockPos> pending(Minecraft mc, LanePlan.Segment lane, LocalPlayer player) {

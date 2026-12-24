@@ -4,7 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.util.Mth;
 
-/** Camina con las teclas del juego sin tocar el giro, que está ocupado apuntando a los bloques. */
+/** Camina con las teclas del juego. Mientras se rompe no toca el giro, que está ocupado apuntando a los bloques. */
 final class Walker {
 	private Walker() {}
 
@@ -15,8 +15,17 @@ final class Walker {
 		press(mc.options, step == 7 || step <= 1, step >= 3 && step <= 5, step >= 5, step >= 1 && step <= 3);
 	}
 
+	/** Mira hacia el punto y corre. Solo para cuando no hay nada que romper, porque mueve el giro. */
+	static void sprintTowards(Minecraft mc, double x, double z) {
+		double heading = Math.toDegrees(Math.atan2(-(x - mc.player.getX()), z - mc.player.getZ()));
+		mc.player.setYRot((float) heading);
+		press(mc.options, true, false, false, false);
+		mc.options.keySprint.setDown(true);
+	}
+
 	static void stop(Minecraft mc) {
 		press(mc.options, false, false, false, false);
+		mc.options.keySprint.setDown(false);
 	}
 
 	private static void press(Options options, boolean forward, boolean back, boolean left, boolean right) {

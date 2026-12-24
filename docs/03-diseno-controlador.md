@@ -1,6 +1,6 @@
 # Diseño del controlador propio
 
-Fecha: 2026-12-23. Estado: **primer prototipo medido** ([resultados](resultados/2026-12-23-controlador-propio.md)). El usuario pide pasadas de 5 de alto en vez de 3; en medición.
+Fecha: 2026-12-23. Estado: **primer prototipo medido** ([resultados](resultados/2026-12-23-controlador-propio.md)). **Carril elegido: 3 de ancho × 5 de alto**, con recogida mientras rompe ([fase B](resultados/2026-12-24-fase-b.md)). Las secciones siguientes aún hablan de 3 × 3.
 Etiquetas: **[H]** hecho leído en código o medido · **[U]** dato del usuario · **[C]** cálculo · **[?]** hipótesis por medir.
 
 ## 1. Lo que hay que excavar
