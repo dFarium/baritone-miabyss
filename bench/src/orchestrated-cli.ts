@@ -11,13 +11,13 @@ import { countItems, DRAINED, PICKAXE } from "./kit.ts";
 import { watchMemory } from "./memory.ts";
 import { parseClear, type ClientTick, type ItemCounts, type PluginSummary, type ServerEvent } from "./metrics.ts";
 import { PROFILES, startNetwork } from "./network.ts";
-import { evaluateOrchestrated, LAYER, ORCHESTRATED_TESTS, orchestratedTerrain, parseSectors, SECTOR, TOLERANCE_AFTER_MS, TOLERANCE_BEFORE_MS,
+import { BASIN_DEPTH, evaluateOrchestrated, LAYER, ORCHESTRATED_TESTS, orchestratedTerrain, parseSectors, SECTOR, TOLERANCE_AFTER_MS, TOLERANCE_BEFORE_MS,
   type AssignmentRow, type OrchestratedTest, type SectorRow } from "./orchestrated.ts";
 import { buildOrchestrator, launchSim, startStack, type Stack } from "./orchestrator-stack.ts";
 import { launch, waitForExit, type ManagedProcess } from "./process.ts";
 import { findJava, startServer, type BenchServer } from "./server.ts";
 import { gameCommand, MAX_WORKERS } from "./team.ts";
-import { countSolid, prepareTerrain, prepareWorld, volume } from "./terrain.ts";
+import { countSolid, prepareTerrain, prepareWorld, TOP_Y, volume } from "./terrain.ts";
 import { parseVariant, variantDir } from "./variants.ts";
 
 /**
@@ -153,7 +153,7 @@ async function runOnce(name: string): Promise<boolean> {
 
   if (!rehearsal) {
     for (const w of workers) {
-      for (const command of [`tp ${w.name} ${box.min.x + 8} ${top} -40 0 0`, `effect clear ${w.name}`, `clear ${w.name}`]) await rcon(command);
+      for (const command of [`tp ${w.name} ${box.min.x + 8} ${TOP_Y + 1} -40 0 0`, `effect clear ${w.name}`, `clear ${w.name}`]) await rcon(command);
     }
     await sleep(500);
     await prepareTerrain(server!.rcon, terrain);
@@ -206,7 +206,12 @@ async function runOnce(name: string): Promise<boolean> {
   const removed = workers.map((): Record<string, number> => ({}));
   const drain = async () => {
     for (const [i, w] of workers.entries()) {
-      for (const type of DRAINED) removed[i]![type] = (removed[i]![type] ?? 0) + parseClear(await rcon(`clear ${w.name} ${type}`));
+      for (const type of DRAINED) {
+        const reply = await rcon(`clear ${w.name} ${type}`);
+        // Con el juego cerrado a propósito no hay a quién vaciar; el servidor guarda su inventario para después.
+        if (cutWorker === w.name && !interruptedDone && /^No player was found/i.test(reply)) break;
+        removed[i]![type] = (removed[i]![type] ?? 0) + parseClear(reply);
+      }
     }
   };
 
@@ -367,7 +372,7 @@ async function runOnce(name: string): Promise<boolean> {
   if (failure) await writeFile(join(dir, "fallo.txt"), `${failure.stack ?? failure.message}\n`);
   await writeFile(join(dir, "summary.json"), JSON.stringify(result, null, 2));
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
-    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, box, variante: variant.id, inicio: new Date().toISOString(),
+    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
     topeSegundos: seconds, toleranciaMs: { antes: TOLERANCE_BEFORE_MS, despues: TOLERANCE_AFTER_MS }, artefactos: hashes,
   }, null, 2));
   const line = `${name}: ${result.valida ? "válida" : `DESCARTADA: ${motivos.join("; ")}`}`;
@@ -392,7 +397,7 @@ try {
     });
     await network.apply(PROFILE);
     await prepareWorld(server.rcon, [terrain]);
-    await rcon(`setworldspawn ${terrain.box.min.x + 8} ${terrain.box.max.y + 1} -40`);
+    await rcon(`setworldspawn ${terrain.box.min.x + 8} ${TOP_Y + 1} -40`);
     await Promise.race([Promise.all(workers.map(async (w) => {
       await configureClient(w.gameDir);
       w.port = await w.channel.listen();

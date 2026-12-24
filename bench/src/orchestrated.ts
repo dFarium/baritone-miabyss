@@ -3,11 +3,13 @@
  * servidor (`bench-probe`) y la base del orquestador, nunca con lo que diga el cliente.
  */
 import type { ClientTick, ItemCounts, ServerEvent } from "./metrics.ts";
-import { arena, PASS_HEIGHT, type Box, type Terrain } from "./terrain.ts";
+import { arena, PASS_HEIGHT, sunken, type Box, type Terrain } from "./terrain.ts";
 
 /** Lado de los sectores y alto de los pisos del orquestador. */
 export const SECTOR = 16;
 export const LAYER = PASS_HEIGHT;
+/** Pared por encima del área (pedido del usuario, 2026-12-24): en la superficie, un objeto del borde podía rebotar fuera. */
+export const BASIN_DEPTH = 20;
 /**
  * Margen entre el reloj de una rotura (servidor de Minecraft) y la vida de su asignación (orquestador); los dos son
  * el reloj de pared de este equipo. Antes: la asignación se guarda antes de enviarse, así que solo cubre la
@@ -29,7 +31,7 @@ export function parseSectors(value: string): { readonly columns: number; readonl
 
 /** En la misma zona que el área del equipo; los sectores empiezan en la esquina de la caja. */
 export const orchestratedTerrain = (columns: number, rows: number, height: number): Terrain =>
-  ({ name: "orquestado", box: arena(448, columns * SECTOR, height, rows * SECTOR), ores: false });
+  ({ name: "orquestado", box: sunken(arena(448, columns * SECTOR, height, rows * SECTOR), BASIN_DEPTH), ores: false });
 
 export interface AssignmentRow {
   readonly id: number;

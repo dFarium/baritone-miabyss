@@ -5,7 +5,7 @@ export interface Vec3 { readonly x: number; readonly y: number; readonly z: numb
 export interface Box { readonly min: Vec3; readonly max: Vec3 }
 
 const LAYER_HEIGHT = 3;
-const TOP_Y = 62;
+export const TOP_Y = 62;
 /** Se restaura también el entorno: un controlador puede romper o colocar bloques fuera del volumen. */
 const MARGIN = 8;
 const MAX_FILL = 32_768;
@@ -15,6 +15,18 @@ const ORE_SEED = 20261223;
 export const PASS_HEIGHT = 5;
 
 export interface Terrain { readonly name: string; readonly box: Box; readonly ores: boolean }
+
+/** La misma caja al fondo de una cuenca: `depth` bloques de pared por encima, a ras del área, como en el pozo real. */
+export const sunken = ({ min, max }: Box, depth: number): Box => ({ min: { ...min, y: min.y - depth }, max: { ...max, y: max.y - depth } });
+
+/** Lo que se rellena de piedra y lo que se vacía. Con la caja a ras de la superficie no hay paredes. */
+export function surroundings(box: Box): { readonly stone: Box; readonly air: readonly Box[] } {
+  const solid = solidBox(box);
+  const stone: Box = { ...solid, max: { ...solid.max, y: TOP_Y } };
+  const above: Box = { min: { ...solid.min, y: TOP_Y + 1 }, max: { ...solid.max, y: TOP_Y + MARGIN } };
+  const basin: Box = { min: { ...box.min, y: box.max.y + 1 }, max: { ...box.max, y: TOP_Y } };
+  return { stone, air: box.max.y < TOP_Y ? [above, basin] : [above] };
+}
 
 export const arena = (x: number, size: number, height = LAYER_HEIGHT, depth = size): Box => ({
   min: { x, y: TOP_Y - height + 1, z: 0 },
@@ -109,11 +121,9 @@ export function solidBox({ min, max }: Box): Box {
 
 /** Reinicia el terreno. El orden importa: primero la piedra, luego el aire y al final los minerales. */
 export async function prepareTerrain(rcon: Rcon, terrain: Terrain): Promise<void> {
-  const { max } = terrain.box;
-  const solid = solidBox(terrain.box);
-  const air: Box = { min: { ...solid.min, y: max.y + 1 }, max: { ...solid.max, y: max.y + MARGIN } };
-  for (const part of split(solid)) await fill(rcon, part, "minecraft:stone");
-  for (const part of split(air)) await fill(rcon, part, "minecraft:air");
+  const { stone, air } = surroundings(terrain.box);
+  for (const part of split(stone)) await fill(rcon, part, "minecraft:stone");
+  for (const part of air.flatMap(split)) await fill(rcon, part, "minecraft:air");
   if (terrain.ores) {
     for (const { pos, block } of generateOres(terrain.box)) await fill(rcon, { min: pos, max: pos }, block);
   }

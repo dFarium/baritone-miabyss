@@ -1,0 +1,39 @@
+# El mod conectado al orquestador, en el juego
+
+Fecha: 2026-12-24. Cartridge 26.3, 245 ms, Haste II, un servidor local, orquestador real con un PostgreSQL temporal. Sectores de 16 × 16, pisos de 5. Diseño: [docs/12](../12-mod-y-orquestador.md).
+Datos: `bench/runs/2026-12-24-20-*-orq-*`. **Una corrida por fila.**
+
+| Prueba | Terreno | Resultado | Bloques/s |
+|---|---|---|---:|
+| 1 worker, 2 × 1 sectores | Superficie | Válida | 16,14 |
+| 1 worker, 1 × 2 sectores | Superficie | Válida | 15,80 |
+| 4 workers, 2 × 2, 7 de alto | Superficie | **No válida:** 1 piedra perdida de 6.395 | 46,31 |
+| 1 worker, juego cerrado a mitad | Superficie | **Descartada:** fallo del montaje | — |
+| 1 worker, juego cerrado a mitad | Superficie | Válida | 13,23 |
+| 4 workers, 2 × 2, 7 de alto | Superficie | Válida | 50,84 |
+| 4 workers, 2 × 2, 7 de alto | Cuenca de 20 | Válida | 44,72 |
+| 1 worker, juego cerrado a mitad | Cuenca de 20 | Válida | 13,34 |
+
+En las válidas: 0 bloques sin picar, 0 roturas fuera del área, 0 sin asignación vigente, 0 en un piso antes de cerrar el anterior y todos los objetos recogidos.
+
+- **Cierre a mitad:** se mata el juego a los 127 s, en el segundo sector. El plazo vence, el sector se reparte otra vez y el worker lo termina. Las velocidades incluyen esa parada.
+- **Paquetes:** de 58 a 66 por segundo y worker.
+- **Las velocidades de las cuatro últimas no sirven para comparar.** Durante parte de ellas se compilaba o probaba otro código en el mismo PC. La de 4 workers en la cuenca tuvo un tick de 300 ms en el servidor (p95 de 2,75 ms) y más espera de los workers; no se sabe si es por eso o por la cuenca.
+
+## La piedra perdida
+
+- **Hecho:** al terminar quedaba una piedra en 476, 63, 32: sobre la superficie y un bloque fuera del área. Apareció en el mismo tick en que se rompió 476, 62, 31, bloque de la capa superior y del borde.
+- **Causa:** saltó por encima del borde. Desde dentro del pozo no se alcanza.
+- **Cambio (pedido del usuario):** el área de `bench:orq` está ahora al fondo de una cuenca, con 20 bloques de pared a ras de sus bordes, como en el pozo real.
+- **En la excavación real** puede pasar solo donde la capa superior del área esté a ras del terreno.
+
+## El cierre descartado
+
+El runner vaciaba el inventario del jugador mientras estaba desconectado a propósito, y tomaba la respuesta por un error. Ahora se lo salta hasta que vuelve.
+
+## Sin probar
+
+- Reinicio del orquestador con el juego abierto (`--prueba=orquestador`).
+- Bajar a un piso ya abierto: afecta al cierre a mitad con varios workers y a quien se incorpora tarde.
+- Que los mensajes pendientes se entreguen tras el cierre: la corrida no lo comprueba aparte.
+- Depósito dentro de una asignación. Las pruebas del depósito siguen en la superficie; en la cuenca hace falta resolver antes la subida.

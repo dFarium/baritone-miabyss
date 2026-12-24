@@ -39,18 +39,22 @@ Al excavar un sector, el worker queda en un pozo de 5 de hondo. No puede subir s
 ## Qué quedó hecho
 
 - `dev.benchclient.core` (sin Minecraft): `Link`, `Outbox`, `AssignedWork` y `Pace` (tope `maxBlocksPerSecond`, al empezar cada bloque). `Worker` suelta en seco con `halt`.
-- `OrchestratedController`: controlador `orquestado` del mensaje `run`. Además de `haste`, `id`, `output` y `seconds` lleva `server` (`127.0.0.1:puerto`), `tokenFile` y `state` (archivo de pendientes, uno por worker); `box` no hace falta, y conviene `resume: true` para no exigir piedra bajo los pies. El token va en un archivo y su ruta llega en este mensaje, no en una propiedad de Java. **El runner de `bench/` todavía no envía este mensaje.**
+- `OrchestratedController`: controlador `orquestado` del mensaje `run`. Además de `haste`, `id`, `output` y `seconds` lleva `server` (`127.0.0.1:puerto`), `tokenFile` y `state` (archivo de pendientes, uno por worker); `box` no hace falta, y conviene `resume: true` para no exigir piedra bajo los pies. El token va en un archivo y su ruta llega en este mensaje, no en una propiedad de Java.
 - Soltar por plazo, rechazo, orden de detener o bienvenida distinta: se deja de picar en ese mismo tick y `WorkerStopped` sale cuando el jugador está parado. Lo soltado no se retoma aunque vuelva la conexión.
 - `DepositMade` con lo que falta en el inventario tras cada entrega.
 - Entrada a un sector: por arriba, por su pozo; estando abajo, desde el vecino despejado más cercano de los cuatro.
 
 **Límites conocidos:** un repaso asignado a quien está arriba falla (no baja los 5 bloques). Volver desde arriba a un sector a medias cuyo pozo ya existe no está resuelto. Sin paredes, lava ni pociones.
 
-**Sin probar en el juego:** todo `OrchestratedController`; la entrada por `Travel` al pozo o al vecino; empezar los carriles desde los lados en X y desde +Z; el repaso de un sector; el tope de cadencia; el recuento de lo depositado; `blocksCleared` contra el mundo.
+**Probado en el juego** (2026-12-24, [resultados](resultados/2026-12-24-orquestado.md)): entrada por arriba y por un vecino en X y en Z, repaso, 4 workers con paso de piso, y juego cerrado a mitad.
 
-**Con el juego**, cuando el PC esté libre: un worker en 2 sectores, después 4 workers en 2 × 2 y dos pisos, y por último un worker que se cierra a mitad. La primera corrida debe confirmar la entrada por arriba y por un vecino en X y en Z, y el repaso; la segunda, el paso de piso; la tercera, que `Outbox` entrega al volver.
+**Sin probar en el juego:** el tope de cadencia; el recuento de lo depositado; `blocksCleared` contra el mundo; el reinicio del orquestador.
+
+**Con el juego:** un worker en 2 sectores, después 4 workers en 2 × 2 y dos pisos, y por último un worker que se cierra a mitad. La primera corrida debe confirmar la entrada por arriba y por un vecino en X y en Z, y el repaso; la segunda, el paso de piso; la tercera, que `Outbox` entrega al volver.
 
 ## Cómo se lanzan las corridas
+
+El área está al fondo de una cuenca con 20 bloques de pared a ras de sus bordes, como en el pozo real (pedido del usuario, 2026-12-24).
 
 Desde `bench/`. Cada una levanta un PostgreSQL temporal, el orquestador compilado, el servidor y los juegos, y lo cierra todo al terminar.
 

@@ -18,7 +18,7 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 | **4** | **Benchmark** | 3 | **En curso** |
 | 5 | Decisión de controlador ([ADR](docs/06-adr-controlador.md)) | 3 | Hecha |
 | 6 | Worker individual | 4 | Pendiente |
-| 7 | Orquestador | 5 | En curso: servidor y conexión del mod hechos; falta probarlos en el juego |
+| 7 | Orquestador | 5 | En curso: servidor y mod conectados y probados en el juego; en marcha el paso a EF Core |
 | 8 | Dashboard | 6 | Primera versión hecha, con workers simulados |
 | 9 | Validación | 7 | Pendiente |
 | 10 | Uso real | — | Bloqueada: faltan condiciones del staff y el mapa nuevo |
@@ -28,7 +28,7 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 1. ~~Piso completo antes de bajar, con un worker lento, y última pasada de 2 de alto~~ (hecho).
 2. ~~Base del worker: tareas, pausar y reanudar~~ (hecha).
 3. ~~Depósito con cofre sin fondo~~ (hecho).
-4. **Mod conectado al orquestador, en el juego:** las 3 corridas de docs/12.
+4. ~~Mod conectado al orquestador, en el juego~~ (hecho).
 5. Depósito con varios cofres y con varios workers.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
@@ -194,9 +194,9 @@ Diseño: [docs/10](docs/10-orquestador.md). Se adelanta a la parte 6 mientras no
 - [x] Repartir solo sectores alcanzables: quien ya bajó no puede subir 5 bloques para ir a otro.
 - [x] 60 pruebas automáticas (8 con la conexión real del mod y una excavación simulada), que pueden guardarse en PostgreSQL como evidencia ([README](orchestrator/README.md)).
 - [ ] Lugar de espera seguro: quien espera encima de un sector ajeno caería al excavarlo.
-- [x] Cliente del orquestador en el mod ([docs/12](docs/12-mod-y-orquestador.md)): conectar, latir, detenerse solo a los 7 s y trabajar por sector asignado. **Compilado, sin probar en el juego.**
+- [x] Cliente del orquestador en el mod ([docs/12](docs/12-mod-y-orquestador.md)): conectar, latir, detenerse solo a los 7 s y trabajar por sector asignado. **Probado en el juego** ([resultados](docs/resultados/2026-12-24-orquestado.md)), incluido el cierre a mitad.
 - [x] Que el runner de `bench/` sepa lanzar el controlador `orquestado` contra el orquestador.
-- [ ] Corridas en el juego de docs/12: un worker en 2 sectores, 4 workers en 2 × 2 con dos pisos, y un worker que se cierra a mitad.
+- [x] Corridas en el juego de docs/12, válidas también dentro de una cuenca de 20: un worker en 2 sectores, 4 workers en 2 × 2 con dos pisos, y un worker que se cierra a mitad.
 - [ ] Bajar a un piso ya abierto: hoy falla quien llega de arriba a repasar o a retomar un sector a medias.
 - [ ] Pasar el acceso a datos a Entity Framework Core (pedido del usuario, 2026-12-24).
 - [x] Esquema de la base de datos (§18). Métricas agregadas, sin una escritura por bloque.

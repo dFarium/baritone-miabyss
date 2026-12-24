@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ServerEvent } from "../src/metrics.ts";
 import { evaluateOrchestrated, orchestratedTerrain, parseSectors, type AssignmentRow, type OrchestratedData, type SectorRow } from "../src/orchestrated.ts";
+import { arena, sunken, surroundings } from "../src/terrain.ts";
 
-/** Dos pisos de un sector: caja x 448..463, y 56..62, z 0..15. */
+/** Dos pisos de un sector: caja x 448..463, y 36..42, z 0..15. */
 const { box } = orchestratedTerrain(1, 1, 7);
 const row = (id: number, layer: number, kind: "mine" | "verify", from: number, to: number, extra: Partial<AssignmentRow> = {}): AssignmentRow =>
   ({ id, worker: "W1", layer, ix: 0, iz: 0, generation: id, kind, from, to, end: "completed", ...extra });
@@ -12,13 +13,13 @@ const sectors: SectorRow[] = [0, 1].map((layer) => ({ layer, ix: 0, iz: 0, statu
 const good: OrchestratedData = {
   box, test: "ninguna", cutWorker: null, interrupted: false, projectStatus: "completed", sectors,
   assignments: [row(1, 0, "mine", 1_000, 5_000), row(2, 0, "verify", 5_000, 6_000), row(3, 1, "mine", 6_000, 9_000), row(4, 1, "verify", 9_000, 9_500)],
-  server: [broke(2_000, 62), broke(5_300, 58), broke(7_000, 57)],
+  server: [broke(2_000, 42), broke(5_300, 38), broke(7_000, 37)],
   drops: { "minecraft:cobblestone": 3 }, collected: { "minecraft:cobblestone": 3 }, ground: {}, despawned: {}, left: 0,
   workers: [{ name: "W1", ticks: [{ tNanos: 0, onGround: true, haste: 2, destroying: false, activity: "", sent: 2, state: "WAITING" }] }],
 };
 
 test("la caja se alinea con los sectores de 16 y el alto se reparte hacia abajo", () => {
-  assert.deepEqual(orchestratedTerrain(2, 1, 7).box, { min: { x: 448, y: 56, z: 0 }, max: { x: 479, y: 62, z: 15 } });
+  assert.deepEqual(orchestratedTerrain(2, 1, 7).box, { min: { x: 448, y: 36, z: 0 }, max: { x: 479, y: 42, z: 15 } });
   assert.deepEqual(parseSectors("2x2"), { columns: 2, rows: 2 });
   assert.throws(() => parseSectors("2"));
 });
@@ -31,14 +32,14 @@ test("una corrida limpia es válida; la rotura que llega tarde entra en la toler
 });
 
 test("rotura sin asignación: de otro worker, en un repaso, fuera de plazo o fuera del área", () => {
-  const result = evaluateOrchestrated({ ...good, server: [broke(2_000, 62, "W2"), broke(5_600, 62), broke(800, 62), broke(2_000, 62, "W1", 440)] });
+  const result = evaluateOrchestrated({ ...good, server: [broke(2_000, 42, "W2"), broke(5_600, 42), broke(800, 42), broke(2_000, 42, "W1", 440)] });
   assert.equal(result.sinAsignacion, 3);
   assert.equal(result.fueraDelArea, 1);
 });
 
 test("piso adelantado: romper o recibir el de abajo antes de cerrar el de arriba", () => {
   const result = evaluateOrchestrated({
-    ...good, assignments: [...good.assignments.slice(0, 2), row(3, 1, "mine", 5_500, 9_000), good.assignments[3]!], server: [broke(5_700, 57)],
+    ...good, assignments: [...good.assignments.slice(0, 2), row(3, 1, "mine", 5_500, 9_000), good.assignments[3]!], server: [broke(5_700, 37)],
   });
   assert.equal(result.pisoAdelantado, 1);
   assert.ok(result.motivos.some((m) => m.includes("antes de cerrar el piso anterior")));
@@ -61,4 +62,13 @@ test("restos, objetos perdidos, sector sin verificar y prueba sin hacer", () => 
   for (const text of ["quedan 4 bloques", "recogidos 2 de 3", "sin verificar", "no se llegó a hacer", "quedó \"running\""]) {
     assert.ok(result.motivos.some((m) => m.includes(text)), `${text}: ${result.motivos.join("; ")}`);
   }
+});
+
+test("la cuenca deja paredes hasta la superficie y solo vacía encima del área", () => {
+  const box = sunken(arena(0, 16, 5), 20);
+  assert.deepEqual([box.min.y, box.max.y], [38, 42]);
+  const { stone, air } = surroundings(box);
+  assert.deepEqual(stone, { min: { x: -8, y: 30, z: -8 }, max: { x: 23, y: 62, z: 23 } });
+  assert.deepEqual(air[1], { min: { x: 0, y: 43, z: 0 }, max: { x: 15, y: 62, z: 15 } });
+  assert.equal(surroundings(arena(0, 16, 5)).air.length, 1);
 });
