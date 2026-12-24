@@ -1,0 +1,27 @@
+# Tablas públicas de la primera capa (MineInAbyss/server-config), asignadas al mundo de pruebas.
+# Sin DeeperWorld y MineInAbyss, las reglas por capa no se resuelven y no saldría ninguna veta.
+alerts:
+  enabled: true
+  prefix: "<gold>You found a hidden vein!"
+
+tables:
+  layerone_default:
+    mode: WEIGHTED
+    drops:
+      - item: minecraft:coal_ore
+        chance: 0.01
+        amount: 3..10
+        place: true
+      - item: minecraft:iron_ore
+        chance: 0.015
+        amount: 1..4
+        place: true
+      - item: minecraft:gravel
+        chance: 0.005
+        amount: 3..12
+
+regions:
+  worlds:
+    world:
+      - blocks: [ minecraft:stone ]
+        table: layerone_default
