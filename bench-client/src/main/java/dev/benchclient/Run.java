@@ -37,9 +37,7 @@ final class Run {
 
 	Run(JsonObject message, Control control) {
 		this.control = control;
-		JsonArray b = message.getAsJsonArray("box");
-		Area area = new Area(b.get(0).getAsInt(), b.get(1).getAsInt(), b.get(2).getAsInt(),
-			b.get(3).getAsInt(), b.get(4).getAsInt(), b.get(5).getAsInt());
+		Area area = area(message.getAsJsonArray("box"));
 		haste = message.get("haste").getAsBoolean();
 		id = message.get("id").getAsString();
 		output = Path.of(message.get("output").getAsString());
@@ -47,11 +45,28 @@ final class Run {
 		String name = message.get("controller").getAsString();
 		controller = switch (name) {
 			case "rafaga" -> new BurstController(area, control);
-			case "propio" -> new LaneController(area, message.get("width").getAsInt(), message.get("height").getAsInt());
+			case "propio" -> message.has("sectors") ? bySectors(area, message)
+				: new LaneController(area, message.get("width").getAsInt(), message.get("height").getAsInt());
 			case "baritone-base" -> new BaritoneController(area, false);
 			case "baritone-ajustado" -> new BaritoneController(area, true);
 			default -> throw new IllegalArgumentException("Controlador desconocido: " + name);
 		};
+	}
+
+	private Controller bySectors(Area area, JsonObject message) {
+		List<Area> sectors = message.getAsJsonArray("sectors").asList().stream().map(box -> area(box.getAsJsonArray())).toList();
+		return new LaneController(area, LanePlan.sectors(sectors, message.get("width").getAsInt(), message.get("height").getAsInt()),
+			area(message.getAsJsonArray("team")), index -> {
+				JsonObject done = Control.message("sector");
+				done.addProperty("id", id);
+				done.addProperty("index", index);
+				control.send(done);
+			});
+	}
+
+	private static Area area(JsonArray b) {
+		return new Area(b.get(0).getAsInt(), b.get(1).getAsInt(), b.get(2).getAsInt(),
+			b.get(3).getAsInt(), b.get(4).getAsInt(), b.get(5).getAsInt());
 	}
 
 	void before(Minecraft mc) {
@@ -109,6 +124,7 @@ final class Run {
 		JsonObject done = Control.message("done");
 		done.addProperty("id", id);
 		done.addProperty("complete", complete);
+		done.addProperty("abandoned", controller.abandoned());
 		done.addProperty("startNanos", startNanos);
 		done.addProperty("endNanos", now);
 		control.send(done);

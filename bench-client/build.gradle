@@ -19,8 +19,23 @@ processResources {
 
 tasks.withType(JavaCompile).configureEach { options.release = 25 }
 
+// En vez de abrir el juego, guarda su línea de comandos: `bench:team` lanza `java` sin un Gradle por cliente.
+abstract class ClientCommandTask extends net.fabricmc.loom.task.prod.ClientProductionRunTask {
+	@Internal
+	abstract RegularFileProperty getCommandFile()
+
+	@Override
+	protected void configureProgramArgs(org.gradle.process.ExecSpec spec) {
+		super.configureProgramArgs(spec)
+		// Es el último paso de la configuración: aquí ya están el classpath y todos los argumentos.
+		def command = spec.commandLine.collect { it.toString() }
+		commandFile.get().asFile.text = groovy.json.JsonOutput.toJson(command)
+		spec.commandLine(command[0], '-version')
+	}
+}
+
 // Cliente real con los jars finales: este mod, el registro pasivo y Baritone.
-tasks.register('benchClient', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+def clientSetup = {
 	mods.from baritone, fileTree('../mining-probe/build/26.3/libs') { include '*.jar' }
 	runDir = layout.projectDirectory.dir((findProperty('runDir') ?: 'run') as String)
 	// Las tres primeras son del manifiesto de Mojang; sin ellas 26.3 se cierra al arrancar.
@@ -28,4 +43,11 @@ tasks.register('benchClient', net.fabricmc.loom.task.prod.ClientProductionRunTas
 		'--add-exports', 'java.base/jdk.internal.misc=ALL-UNNAMED',
 		'-Xmx1G', '-XX:+UseSerialGC', "-Dbench.control=${findProperty('controlPort') ?: 0}"
 	programArgs.addAll '--quickPlayMultiplayer', "127.0.0.1:${findProperty('serverPort') ?: 0}", '--width', '640', '--height', '360'
+}
+tasks.register('benchClient', net.fabricmc.loom.task.prod.ClientProductionRunTask, clientSetup)
+tasks.register('benchClientCommand', ClientCommandTask) {
+	configure(clientSetup)
+	commandFile = file(findProperty('commandFile') ?: "${buildDir}/client-command.json")
+	// El archivo es @Internal: sin esto, Gradle da la tarea por hecha y no lo escribe en la corrida siguiente.
+	outputs.upToDateWhen { false }
 }

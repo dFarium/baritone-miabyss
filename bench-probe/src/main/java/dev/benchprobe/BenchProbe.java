@@ -14,16 +14,20 @@ import java.util.Set;
 import java.util.HashSet;
 import java.util.TreeMap;
 import java.util.UUID;
+import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Item;
+import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockDamageEvent;
+import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.ItemDespawnEvent;
 import org.bukkit.event.entity.ItemSpawnEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -36,7 +40,8 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 	private Run run;
 
 	private record Run(String name, int startTick, long startNanos, List<JsonObject> events, List<Double> mspt,
-		Map<String, Integer> drops, Set<UUID> spawned) {}
+		Map<String, Integer> drops, Set<UUID> spawned, Map<String, Integer> despawned, List<Integer> lived, List<Integer> timers,
+		Map<String, int[]> players) {}
 
 	@Override
 	public void onEnable() {
@@ -51,7 +56,7 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 				return true;
 			}
 			run = new Run(args[1], getServer().getCurrentTick(), System.nanoTime(), new ArrayList<>(), new ArrayList<>(),
-				new TreeMap<>(), new HashSet<>());
+				new TreeMap<>(), new HashSet<>(), new TreeMap<>(), new ArrayList<>(), new ArrayList<>(), new TreeMap<>());
 			sender.sendPlainMessage("ok");
 			return true;
 		}
@@ -59,11 +64,42 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 			sender.sendPlainMessage(run == null ? "error: no hay ninguna corrida" : finish());
 			return true;
 		}
+		if (args.length == 1 && args[0].equals("status")) {
+			sender.sendPlainMessage(run == null ? "error: no hay ninguna corrida" : status());
+			return true;
+		}
 		return false;
+	}
+
+	/** Lo que lleva cada jugador y el MSPT p95 hasta ahora, sin cerrar la corrida. */
+	private String status() {
+		JsonObject players = new JsonObject();
+		run.players.forEach((name, counts) -> {
+			JsonObject player = new JsonObject();
+			player.addProperty("breaks", counts[0]);
+			player.addProperty("picked", counts[1]);
+			players.add(name, player);
+		});
+		JsonObject status = new JsonObject();
+		status.add("players", players);
+		status.addProperty("msptP95", percentile95(run.mspt.stream().sorted().toList()));
+		return GSON.toJson(status);
+	}
+
+	private static double percentile95(List<Double> sorted) {
+		return sorted.isEmpty() ? 0 : sorted.get((int) ((sorted.size() - 1) * 0.95));
+	}
+
+	/** [roturas, objetos recogidos] de un jugador. */
+	private int[] counts(Player player) {
+		return run.players.computeIfAbsent(player.getName(), name -> new int[2]);
 	}
 
 	/** Guarda los eventos y devuelve el resumen en JSON, para que el runner lo lea por RCON. */
 	private String finish() {
+		// Antes de cerrar la corrida: lo que queda en el suelo y dónde estaba cada jugador van a los eventos.
+		Map<String, Integer> ground = onGround();
+		for (Player player : getServer().getOnlinePlayers()) event("player", player.getLocation()).addProperty("player", player.getName());
 		Run done = run;
 		run = null;
 		List<Double> mspt = done.mspt.stream().sorted().toList();
@@ -72,10 +108,13 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 		summary.addProperty("seconds", (System.nanoTime() - done.startNanos) / 1e9);
 		summary.addProperty("breaks", done.events.stream()
 			.filter(e -> e.get("type").getAsString().equals("break") && !e.get("cancelled").getAsBoolean()).count());
-		summary.addProperty("msptP95", mspt.isEmpty() ? 0 : mspt.get((int) ((mspt.size() - 1) * 0.95)));
+		summary.addProperty("msptP95", percentile95(mspt));
 		summary.addProperty("msptMax", mspt.isEmpty() ? 0 : mspt.getLast());
 		summary.add("drops", GSON.toJsonTree(done.drops));
-		summary.add("ground", GSON.toJsonTree(onGround()));
+		summary.add("ground", GSON.toJsonTree(ground));
+		summary.add("despawned", GSON.toJsonTree(done.despawned));
+		summary.add("pickupAge", GSON.toJsonTree(ages(done.lived)));
+		summary.add("pickupTimer", GSON.toJsonTree(ages(done.timers)));
 		Path file = getDataPath().resolve(done.name + ".jsonl");
 		try {
 			Files.createDirectories(file.getParent());
@@ -89,7 +128,11 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 
 	@EventHandler(priority = EventPriority.MONITOR)
 	public void onBreak(BlockBreakEvent event) {
-		if (run != null) blockEvent("break", event.getBlock()).addProperty("cancelled", event.isCancelled());
+		if (run == null) return;
+		JsonObject json = blockEvent("break", event.getBlock());
+		json.addProperty("cancelled", event.isCancelled());
+		json.addProperty("player", event.getPlayer().getName());
+		if (!event.isCancelled()) counts(event.getPlayer())[0]++;
 	}
 
 	/** `instant` dice si el servidor también consideró instantánea la rotura. */
@@ -107,11 +150,59 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 		if (run != null && run.spawned.add(event.getEntity().getUniqueId())) add(run.drops, event.getEntity().getItemStack());
 	}
 
-	/** Lo que sigue en el suelo, solo en los chunks cargados. */
+	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+	public void onItemDespawn(ItemDespawnEvent event) {
+		if (run == null) return;
+		add(run.despawned, event.getEntity().getItemStack());
+		itemEvent("despawn", event.getEntity());
+	}
+
+	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+	public void onPickup(EntityPickupItemEvent event) {
+		if (run == null || !(event.getEntity() instanceof Player player)) return;
+		int amount = event.getItem().getItemStack().getAmount() - event.getRemaining();
+		counts(player)[1] += amount;
+		JsonObject json = event("pickup", event.getItem().getLocation());
+		json.addProperty("player", player.getName());
+		json.addProperty("item", event.getItem().getItemStack().getType().getKey().toString());
+		json.addProperty("amount", amount);
+		run.lived.add(event.getItem().getTicksLived());
+		run.timers.add(despawnTimer(event.getItem()));
+	}
+
+	/**
+	 * El contador que hace desaparecer un objeto. Al fusionarse dos, se queda el del más nuevo; `getTicksLived`,
+	 * en cambio, es la vida de la entidad que sobrevivió. La API no expone el contador.
+	 */
+	private static int despawnTimer(Item item) {
+		try {
+			Object handle = item.getClass().getMethod("getHandle").invoke(item);
+			return (int) handle.getClass().getMethod("getAge").invoke(handle);
+		} catch (ReflectiveOperationException error) {
+			throw new IllegalStateException(error);
+		}
+	}
+
+	private static JsonObject ages(List<Integer> values) {
+		if (values.isEmpty()) return null;
+		List<Integer> sorted = values.stream().sorted().toList();
+		JsonObject json = new JsonObject();
+		json.addProperty("n", sorted.size());
+		json.addProperty("median", sorted.get((sorted.size() - 1) / 2));
+		json.addProperty("p95", sorted.get((int) ((sorted.size() - 1) * 0.95)));
+		json.addProperty("max", sorted.getLast());
+		json.addProperty("old", sorted.stream().filter(age -> age >= 3600).count());
+		return json;
+	}
+
+	/** Lo que sigue en el suelo, solo en los chunks cargados; anota cada objeto en los eventos. */
 	private Map<String, Integer> onGround() {
 		Map<String, Integer> ground = new TreeMap<>();
 		for (World world : getServer().getWorlds()) {
-			for (Item item : world.getEntitiesByClass(Item.class)) add(ground, item.getItemStack());
+			for (Item item : world.getEntitiesByClass(Item.class)) {
+				add(ground, item.getItemStack());
+				itemEvent("ground", item);
+			}
 		}
 		return ground;
 	}
@@ -126,16 +217,29 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 	}
 
 	private JsonObject blockEvent(String type, Block block) {
+		JsonObject json = event(type, block.getLocation());
+		json.addProperty("state", block.getType().getKey().toString());
+		return json;
+	}
+
+	private void itemEvent(String type, Item item) {
+		JsonObject json = event(type, item.getLocation());
+		json.addProperty("item", item.getItemStack().getType().getKey().toString());
+		json.addProperty("amount", item.getItemStack().getAmount());
+		json.addProperty("lived", item.getTicksLived());
+		json.addProperty("timer", despawnTimer(item));
+	}
+
+	private JsonObject event(String type, Location location) {
 		JsonObject json = new JsonObject();
 		json.addProperty("type", type);
 		json.addProperty("tick", getServer().getCurrentTick() - run.startTick);
 		json.addProperty("tNanos", System.nanoTime());
 		JsonArray pos = new JsonArray();
-		pos.add(block.getX());
-		pos.add(block.getY());
-		pos.add(block.getZ());
+		pos.add(location.getBlockX());
+		pos.add(location.getBlockY());
+		pos.add(location.getBlockZ());
 		json.add("pos", pos);
-		json.addProperty("state", block.getType().getKey().toString());
 		run.events.add(json);
 		return json;
 	}

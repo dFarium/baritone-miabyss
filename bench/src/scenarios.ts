@@ -16,6 +16,11 @@ export interface Scenario {
   readonly height?: number;
   /** Los bloques sueltan objetos y al final se cuenta lo recogido. */
   readonly drops?: boolean;
+  /**
+   * Cada cuántos segundos el runner retira por RCON lo recogido, para que el inventario no se llene.
+   * Simula ir a depositar, pero sin el tiempo ni los desplazamientos que costaría.
+   */
+  readonly drainSeconds?: number;
 }
 
 const scenario = (controller: ControllerName, haste: boolean, profile: ProfileName): Scenario => ({
@@ -62,4 +67,6 @@ export const PHASES: Record<string, readonly Scenario[]> = {
   D: [deep(3, 5)],
   // Recogida en cada servidor: la prueba de la fase B con el carril elegido.
   R: [pickup(3)],
+  // Objetos que esperan minutos en el suelo y pueden desaparecer a los 5. Se esperan unos 680 s.
+  G: [{ ...pickup(3), id: "propio3x5-grande-haste2-245ms", terrain: "grande", seconds: 900, drainSeconds: 20 }],
 };

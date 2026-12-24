@@ -25,9 +25,10 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 
 **Lo siguiente, en orden:**
 
-1. **Zona grande con Orey:** objetos con más de 3 minutos en el suelo.
-2. **8 clientes en un solo servidor**, como prueba propia del caso real.
-3. **ADR** de la parte 5.
+1. **Zona grande con Orey:** repetirla con la corrección de los objetos perdidos. [Parcial](docs/resultados/2026-12-24-zona-grande.md).
+2. **Simulación acelerada** (`--velocidad`), para iterar más rápido; en prueba, en una copia aparte.
+3. **Equipo de 8 con 2 o 3 pasadas**, para probar el desnivel entre vecinos.
+4. **ADR** de la parte 5.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -64,7 +65,7 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 ### Benchmark en paralelo
 - [x] 4 instancias a la vez (`npm run bench:par`), cada una con sus puertos y carpetas. Las cifras coinciden con las de una sola.
 - [x] docs/02 actualizado: decía que las corridas iban de una en una.
-- [ ] 8 instancias con un solo servidor y sin Gradle por juego. Con 8 servidores se agota la memoria: probado, el freno de `bench:par` cerró todo.
+- [x] 8 workers en un solo servidor (`npm run bench:team`), sin Gradle por juego: 118 bloques/s sumados, 0 restos y 20.644 de 20.644 objetos. [Resultados](docs/resultados/2026-12-24-equipo.md).
 - [x] Freno de memoria: cierra las instancias si quedan menos de 1,5 GB libres.
 
 ### Fase B: patrones (§5) — [docs/04](docs/04-fases-b-y-d.md)
@@ -135,6 +136,12 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [ ] Contenedores por categoría, estación de espera y zonas seguras.
 - [ ] Depositar, reabastecerse y volver.
 - [ ] Política de saturación: **nunca descartar minerales**; si no cabe nada más, parar y avisar.
+- [ ] Pruebas, en el orden propuesto por el usuario (2026-12-24):
+  1. **Cofre sin fondo** (se vacía solo y cuenta lo recibido): ir, depositar, volver y seguir donde estaba, sin perder nada en el suelo durante el viaje.
+  2. **Varios cofres reales por categoría:** al llenarse uno, pasar al siguiente. Incluye el cofre que se llena a mitad de una transferencia.
+  3. **Todos llenos:** parar y avisar sin tirar nada, y reanudar cuando haya sitio.
+  4. **Varios workers en los mismos cofres:** otro ocupa el hueco que se iba a usar.
+  5. Lo mismo con mochilas.
 
 ### Pociones (§12)
 - [ ] Beber antes de que acabe el efecto (tarda 1,85 s) y nunca antes de un trayecto largo.
@@ -165,7 +172,7 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [ ] Leases y generaciones de asignación: una asignación vieja no puede cambiar el estado de una nueva.
 - [ ] Al perder la conexión o vencer el lease, el worker se detiene, con margen y reloj monótono.
 - [ ] Antes de reasignar un sector, confirmar que el worker anterior paró y revisar el terreno real.
-- [ ] Reparto propuesto: 8 zonas de 32 × 64, con las vecinas a una pasada de diferencia como máximo.
+- [ ] Reparto: sectores de 16 × 16 (un chunk), pedidos por el usuario; 64 por pasada. Cada worker hace sectores vecinos, con una pasada de diferencia como máximo entre zonas contiguas.
 - [ ] Coordinar depósitos compartidos y minerales en los límites entre workers.
 - [ ] Órdenes idempotentes de pausa, reanudación y detención.
 - [ ] Esquema de la base de datos (§18). Métricas agregadas, sin una escritura por bloque.
@@ -211,8 +218,8 @@ Son cálculos, no mediciones, salvo donde se indica. Las filas de tiempo suponen
 | Dato | Valor |
 |---|---|
 | Área | 128 × 128 × 147 = 2.408.448 bloques: 49 pasadas de 3, o 29 de 5 y una de 2 |
-| A 15,35 bloques/s (medido con 3 × 5, vetas de Orey y recogiendo todo) | 43,6 h de worker, unas 5,4 h con 8 |
-| Pociones a ese ritmo | Unas 872 |
+| A 118 bloques/s entre 8 (medido: sectores de 16 × 16, vetas y recogida) | 5,7 h, unas 45 h de worker |
+| Pociones a ese ritmo | Unas 907 |
 | A 8,29 bloques/s (Baritone, medido) | 80,7 h de worker, unas 1.614 pociones |
 | Si se guarda todo | Unos 1.394 shulkers |
 

@@ -17,5 +17,10 @@ interface Controller {
 		return false;
 	}
 
+	/** Objetos que dejó de intentar recoger. */
+	default int abandoned() {
+		return 0;
+	}
+
 	void stop(Minecraft mc);
 }

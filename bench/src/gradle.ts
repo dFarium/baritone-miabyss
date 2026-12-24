@@ -36,6 +36,15 @@ export async function buildAll(baritone: string): Promise<void> {
   await build(CLIENT_DIR, `-PbaritoneJar=${baritone}`);
 }
 
+/**
+ * Línea de comandos del juego (ejecutable y argumentos), sin abrirlo: una sola invocación de Gradle sirve para
+ * lanzar después `java` las veces que haga falta.
+ */
+export async function clientCommand(baritone: string, commandFile: string, ...args: string[]): Promise<string[]> {
+  await build(CLIENT_DIR, "benchClientCommand", `-PbaritoneJar=${baritone}`, `-PcommandFile=${commandFile}`, ...args);
+  return JSON.parse(await readFile(commandFile, "utf8")) as string[];
+}
+
 /** Deja `bench-probe` en el servidor, compilándolo antes salvo que ya lo esté. Debe llamarse antes de arrancarlo. */
 export async function installPlugin(serverDir: string, compiled = false): Promise<void> {
   if (!compiled) await build(PLUGIN_DIR);

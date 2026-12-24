@@ -1,11 +1,11 @@
 import { fork, spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { freemem } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { ensureArtifact } from "./artifacts.ts";
 import { BARITONE, BENCH_DIR, flag } from "./config.ts";
 import { buildAll } from "./gradle.ts";
+import { watchMemory } from "./memory.ts";
 import { aggregate, type Aggregate } from "./metrics.ts";
 import { ensureServerJar, parseVariant } from "./variants.ts";
 
@@ -30,25 +30,16 @@ for (const { artifact } of variant.plugins) await ensureArtifact(artifact);
 
 const shared = process.argv.slice(2).filter((a) => !/^--(instancias|semilla|ports|sesion|parte)=/.test(a));
 let waiting = count;
-let lowestFree = freemem();
 
 const children = Array.from({ length: count }, (_, i) => fork(join(import.meta.dirname, "bench-cli.ts"), [
   ...shared, `--ports=${(i + 1) * 100}`, `--semilla=${seed}`, `--sesion=${session}`, `--parte=${i}/${count}`,
 ], { silent: true }));
 
-/** Agotar la memoria afectaría a los demás programas del usuario: antes se cierra todo. */
-const MIN_FREE = 1.5 * 2 ** 30;
-let lowSeconds = 0;
-const memory = setInterval(() => {
-  const free = freemem();
-  lowestFree = Math.min(lowestFree, free);
-  lowSeconds = free < MIN_FREE ? lowSeconds + 1 : 0;
-  if (lowSeconds < 5) return;
-  clearInterval(memory);
+const memory = watchMemory((free) => {
   console.error(`Freno de memoria: quedan ${(free / 2 ** 30).toFixed(1)} GB libres. Se cierran todas las instancias.`);
   // Los juegos se cierran solos al perder el canal; servidores y simuladores cuelgan de cada proceso hijo.
   for (const child of children) spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
-}, 1_000);
+});
 
 /** Nadie mide hasta que todos han arrancado: abrir un juego carga mucho la PC. */
 const arrived = () => {
@@ -67,7 +58,7 @@ const codes = await Promise.all(children.map((child, i) => new Promise<number | 
   // Si una falla al arrancar, las demás siguen.
   child.once("exit", (code) => { once(); resolve(code); });
 })));
-clearInterval(memory);
+memory.stop();
 
 const values = new Map<string, number[]>();
 for (let i = 0; i < count; i++) {
@@ -79,7 +70,7 @@ for (let i = 0; i < count; i++) {
 }
 const table = [...values].map(([id, rates]) => aggregate(id, rates)).sort((a, b) => a.escenario.localeCompare(b.escenario));
 console.table(table);
-console.log(`Memoria libre mínima: ${(lowestFree / 2 ** 30).toFixed(1)} GB`);
+console.log(`Memoria libre mínima: ${(memory.lowest() / 2 ** 30).toFixed(1)} GB`);
 await writeFile(join(session, "resultados.json"), JSON.stringify({ instancias: count, semilla: seed, escenarios: table }, null, 2));
 const failed = codes.flatMap((code, i) => code === 0 ? [] : [i + 1]);
 if (failed.length > 0) console.error(`Terminaron con error las instancias ${failed.join(", ")}`);

@@ -1,65 +1,21 @@
 import { createHash } from "node:crypto";
 import { appendFile, copyFile, mkdir, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer, type Socket } from "node:net";
 import { basename, join } from "node:path";
-import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseProbe, type ProbeEvent } from "./analyze.ts";
 import { ensureArtifact } from "./artifacts.ts";
+import { ClientChannel, type Message } from "./channel.ts";
 import { BARITONE, BENCH_DIR, flag, HOST, MINECRAFT_VERSION, PORTS, TOXIPROXY } from "./config.ts";
 import { buildAll, CLIENT_DIR, CLIENT_RUN, gradle, installPlugin, configureClient, PROBE_DIR, type GradleRun } from "./gradle.ts";
-import { PICKAXE } from "./kit.ts";
-import { aggregate, evaluate, parseGameTime, parseTickP95, type ClientTick, type PluginSummary, type RunData, type RunMetrics, type ServerEvent, type ServerLoad } from "./metrics.ts";
+import { countFreeSlots, countItems, DRAINED, PICKAXE } from "./kit.ts";
+import { aggregate, evaluate, parseClear, parseGameTime, parseTickP95, type ClientTick, type PluginSummary, type RunData, type RunMetrics, type ServerEvent, type ServerLoad } from "./metrics.ts";
 import { PROFILES, startNetwork } from "./network.ts";
 import type { Rcon } from "./rcon.ts";
 import { measureRtt } from "./rtt.ts";
 import { PHASES, type Scenario } from "./scenarios.ts";
 import { startServer } from "./server.ts";
-import { countSolid, parseTest, prepareTerrain, prepareWorld, seededRandom, solidBox, TERRAINS, volume } from "./terrain.ts";
+import { countSolid, prepareTerrain, prepareWorld, seededRandom, solidBox, TERRAINS, volume } from "./terrain.ts";
 import { parseVariant, variantDir } from "./variants.ts";
-
-type Message = { readonly type: string; readonly [key: string]: unknown };
-
-/** Canal con `bench-client`: líneas JSON por la interfaz local. */
-class ClientChannel {
-  #socket: Socket | null = null;
-  #waiting: { type: string; id: string | undefined; resolve(m: Message): void; reject(e: Error): void } | null = null;
-  #server = createServer((socket) => {
-    this.#socket = socket;
-    socket.on("error", () => undefined);
-    socket.on("close", () => this.fail("el cliente cerró la conexión"));
-    // readline repite los errores del socket en su propia interfaz: al cerrarse, el juego puede cortar la conexión.
-    createInterface({ input: socket }).on("error", () => undefined).on("line", (line) => this.#receive(JSON.parse(line) as Message));
-  });
-  onMove: (message: Message) => void = () => undefined;
-
-  async listen(): Promise<number> {
-    await new Promise<void>((resolve) => this.#server.listen(0, HOST, resolve));
-    return (this.#server.address() as { port: number }).port;
-  }
-  #receive(message: Message): void {
-    if (message.type === "move") this.onMove(message);
-    else if (message.type === "error") this.fail(String(message.message));
-    else if (this.#waiting?.type === message.type && this.#waiting.id === message.id) { this.#waiting.resolve(message); this.#waiting = null; }
-  }
-  fail(reason: string): void {
-    this.#waiting?.reject(new Error(reason));
-    this.#waiting = null;
-  }
-  expect(type: string, timeoutMs: number, id?: string): Promise<Message> {
-    return new Promise<Message>((resolve, reject) => {
-      const timer = setTimeout(() => this.fail(`el cliente no envió "${type}" a tiempo`), timeoutMs);
-      this.#waiting = {
-        type, id,
-        resolve: (m) => { clearTimeout(timer); resolve(m); },
-        reject: (e) => { clearTimeout(timer); reject(e); },
-      };
-    });
-  }
-  send(message: Message): void { this.#socket?.write(JSON.stringify(message) + "\n"); }
-  get connected(): boolean { return this.#socket !== null && !this.#socket.destroyed; }
-  close(): void { this.#socket?.destroy(); this.#server.close(); }
-}
 
 /** Lee lo nuevo del registro de `mining-probe` sin releer la sesión entera. */
 class ProbeTail {
@@ -141,22 +97,34 @@ const [server, network] = await Promise.all([startServer(variant), startNetwork(
 const { rcon } = server;
 let client: GradleRun | null = null;
 
-/** `clear` con 0 solo cuenta. El pico no lleva Toque de seda: la piedra suelta cobblestone. */
-async function countItems(rcon: Rcon, item = "minecraft:cobblestone"): Promise<number> {
-  const reply = await rcon.command(`clear @a ${item} 0`);
-  if (/^No items were found/.test(reply)) return 0;
-  const found = /^Found (\d+) matching/.exec(reply);
-  if (!found) throw new Error(`No se pudo contar el inventario: ${reply}`);
-  return Number(found[1]);
-}
-
-/** Hueco por hueco: el inventario entero por `data get` puede no caber en una respuesta RCON. */
-async function countFreeSlots(rcon: Rcon): Promise<number> {
-  let free = 0;
-  for (let slot = 0; slot < 36; slot++) {
-    if (parseTest(await rcon.command(`execute if items entity @a[limit=1] container.${slot} *`)) === null) free++;
-  }
-  return free;
+/**
+ * Vacía lo recogido cada `seconds`, de una tanda en una: la siguiente no se programa hasta que acaba la
+ * anterior, y `stop` espera a la que esté en curso, así no se cruza con el recuento final. El pico no se toca.
+ */
+function startDrain(rcon: Rcon, seconds: number): { stop(): Promise<Record<string, number>> } {
+  const removed: Record<string, number> = {};
+  let stopped = false;
+  let current: Promise<void> = Promise.resolve();
+  let timer: NodeJS.Timeout;
+  let failure: unknown;
+  const drain = async () => {
+    for (const type of DRAINED) removed[type] = (removed[type] ?? 0) + parseClear(await rcon.command(`clear @a ${type}`));
+  };
+  const schedule = () => {
+    timer = setTimeout(() => {
+      current = drain().then(() => { if (!stopped) schedule(); }, (error: unknown) => { failure = error; });
+    }, seconds * 1_000);
+  };
+  schedule();
+  return {
+    async stop() {
+      stopped = true;
+      clearTimeout(timer);
+      await current;
+      if (failure) throw failure;
+      return removed;
+    },
+  };
 }
 
 async function runOnce(scenario: Scenario, name: string): Promise<RunMetrics> {
@@ -200,7 +168,15 @@ async function runOnce(scenario: Scenario, name: string): Promise<RunMetrics> {
     type: "run", id: name, controller: scenario.controller, width: scenario.width ?? 0, height: scenario.height ?? 3, haste: scenario.haste, seconds: scenario.seconds, output: ticksPath,
     box: [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z],
   });
-  const done = await finished;
+  const drain = scenario.drainSeconds ? startDrain(rcon, scenario.drainSeconds) : null;
+  let done: Message;
+  let removed: Record<string, number> = {};
+  try {
+    done = await finished;
+  } finally {
+    // También si la corrida falla: no puede seguir vaciando durante la siguiente.
+    removed = await drain?.stop() ?? {};
+  }
   // `tick query` solo resume los últimos 100 ticks (5 s): se consulta al acabar la ventana, y ese p95
   // no cubre el resto de la corrida, a diferencia del de bench-probe.
   const msptP95 = variant.probe ? null : parseTickP95(await rcon.command("tick query"));
@@ -215,12 +191,12 @@ async function runOnce(scenario: Scenario, name: string): Promise<RunMetrics> {
   } else {
     load = plugin = JSON.parse(await rcon.command("bench stop")) as PluginSummary;
   }
-  const collected = scenario.drops && !plugin ? await countItems(rcon) : null;
+  const collected = scenario.drops && !plugin ? await countItems(rcon) + (removed["minecraft:cobblestone"] ?? 0) : null;
   let items: RunData["items"];
   if (scenario.drops && plugin) {
     const inventory: Record<string, number> = {};
-    for (const type of Object.keys(plugin.drops)) inventory[type] = await countItems(rcon, type);
-    items = { dropped: plugin.drops, inventory, ground: plugin.ground };
+    for (const type of Object.keys(plugin.drops)) inventory[type] = (removed[type] ?? 0) + await countItems(rcon, type);
+    items = { dropped: plugin.drops, inventory, ground: plugin.ground, despawned: plugin.despawned };
   }
   const freeSlots = scenario.drops ? await countFreeSlots(rcon) : undefined;
   const missing = volume(box) - await countSolid(rcon, box);
@@ -234,7 +210,7 @@ async function runOnce(scenario: Scenario, name: string): Promise<RunMetrics> {
   const serverPath = join(serverDir, "plugins", "BenchProbe", `${name}.jsonl`);
   const metrics = evaluate({
     box, haste: scenario.haste, startNanos, endNanos, probe: events, plugin: load, missing, collected,
-    refills: variant.repone, ...(items ? { items } : {}), ...(freeSlots === undefined ? {} : { freeSlots }), ...(outsideWorld === undefined ? {} : { outsideWorld }),
+    refills: variant.repone, ...(items ? { items } : {}), ...(plugin ? { pickupAge: plugin.pickupAge, pickupTimer: plugin.pickupTimer } : {}), ...(freeSlots === undefined ? {} : { freeSlots }), ...(outsideWorld === undefined ? {} : { outsideWorld }),
     complete: done.complete === true,
     ticks: await lines<ClientTick>(ticksPath), server: variant.probe ? await lines<ServerEvent>(serverPath) : null,
     rtt: { expected: PROFILES[scenario.profile].rtt, measured: [rttBefore.median, rttAfter.median] },
@@ -243,7 +219,7 @@ async function runOnce(scenario: Scenario, name: string): Promise<RunMetrics> {
   await writeFile(join(dir, "client-events.jsonl"), text);
   await writeFile(join(dir, "summary.json"), JSON.stringify(metrics, null, 2));
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
-    escenario: scenario, semilla: seed, instancias: parts, inicio: new Date().toISOString(), minecraft: MINECRAFT_VERSION, startNanos, endNanos,
+    escenario: scenario, ...(drain ? { deposito: { cadaSegundos: scenario.drainSeconds, retirado: removed, nota: "vaciado por RCON; no simula el viaje al depósito" } } : {}), semilla: seed, instancias: parts, inicio: new Date().toISOString(), minecraft: MINECRAFT_VERSION, startNanos, endNanos,
     rttMs: [rttBefore, rttAfter], variante: variant.id, plugin, carga: load, faltan: missing,
     artefactos: {
       ...Object.fromEntries([variant.jar, ...variant.plugins.map((p) => p.artifact), TOXIPROXY, BARITONE]
@@ -298,7 +274,7 @@ try {
       else discarded.push({ corrida: name, motivo: m.motivos.join("; ") });
       if (valid) results.set(scenario.id, [...(results.get(scenario.id) ?? []), scenario.controller === "rafaga" ? m.bloquesPorSegundoActivo : m.bloquesPorSegundo]);
       detail = `${m.bloquesPorSegundo} b/s${scenario.controller === "rafaga" ? ` (${m.bloquesPorSegundoActivo} sin traslados)` : ""}`
-        + ` | ${JSON.stringify(m.ticks)} | revertidas ${(m.revertidas * 100).toFixed(1)} %${m.restos === null ? "" : ` | restos ${m.restos}`}${m.recogidoPct === null ? "" : ` | recogido ${m.recogidoPct} %`}${m.objetos ? ` | objetos ${Object.entries(m.objetos).map(([type, o]) => `${type.replace("minecraft:", "")} ${o.soltados}/${o.recogidos}/${o.suelo}`).join(", ")} (soltados/recogidos/suelo)` : ""}${Object.keys(m.perdidos ?? {}).length ? ` | PERDIDOS ${JSON.stringify(m.perdidos)}` : ""}${variant.repone ? ` | vetas ${m.vetas.avisos} (${m.vetas.pctStone ?? "?"} % de la stone) | repuestos ${m.repuestos}` : ""}${valid ? "" : ` | DESCARTADA: ${m.motivos.join("; ")}`}`;
+        + ` | ${JSON.stringify(m.ticks)} | revertidas ${(m.revertidas * 100).toFixed(1)} %${m.restos === null ? "" : ` | restos ${m.restos}`}${m.recogidoPct === null ? "" : ` | recogido ${m.recogidoPct} %`}${m.objetos ? ` | objetos ${Object.entries(m.objetos).map(([type, o]) => `${type.replace("minecraft:", "")} ${o.soltados}/${o.recogidos}/${o.suelo}`).join(", ")} (soltados/recogidos/suelo)` : ""}${Object.keys(m.perdidos ?? {}).length ? ` | PERDIDOS ${JSON.stringify(m.perdidos)}` : ""}${Object.keys(m.desaparecidos ?? {}).length ? ` | DESAPARECIDOS ${JSON.stringify(m.desaparecidos)}` : ""}${m.edadRecogida && scenario.drainSeconds ? ` | edad al recoger (ticks) ${JSON.stringify(m.edadRecogida)} contador ${JSON.stringify(m.contadorRecogida)}` : ""}${variant.repone ? ` | vetas ${m.vetas.avisos} (${m.vetas.pctStone ?? "?"} % de la stone) | repuestos ${m.repuestos}` : ""}${valid ? "" : ` | DESCARTADA: ${m.motivos.join("; ")}`}`;
     } catch (error) {
       detail = `FALLÓ: ${(error as Error).message}`;
       discarded.push({ corrida: name, motivo: (error as Error).message });

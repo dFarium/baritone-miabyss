@@ -13,11 +13,16 @@ export interface ClientTick {
   readonly sent: number;
 }
 
-export interface ServerEvent { readonly type: string; readonly pos: readonly [number, number, number]; readonly cancelled?: boolean; readonly state?: string }
+export interface ServerEvent { readonly type: string; readonly pos: readonly [number, number, number]; readonly cancelled?: boolean; readonly state?: string; readonly player?: string }
 
-export interface PluginSummary { readonly ticks: number; readonly seconds: number; readonly breaks: number; readonly msptP95: number;
+export interface PluginSummary { readonly ticks: number; readonly seconds: number; readonly breaks: number; readonly msptP95: number; readonly msptMax?: number;
   /** Objeto -> cantidad que apareció durante la corrida, y que sigue en el suelo al parar. */
-  readonly drops: ItemCounts; readonly ground: ItemCounts }
+  readonly drops: ItemCounts; readonly ground: ItemCounts;
+  /** Objetos que el servidor hizo desaparecer, y edades al recogerlos (null si no se recogió ninguno). */
+  readonly despawned: ItemCounts; readonly pickupAge: AgeSummary | null; readonly pickupTimer: AgeSummary | null }
+
+/** En ticks; `old` cuenta los que llegan a 3600, la edad que el controlador considera urgente. */
+export interface AgeSummary { readonly n: number; readonly median: number; readonly p95: number; readonly max: number; readonly old: number }
 
 export type ItemCounts = Readonly<Record<string, number>>;
 
@@ -46,7 +51,10 @@ export interface RunData {
   /** Objetos en el inventario al terminar; null si los bloques no sueltan nada. */
   readonly collected: number | null;
   /** Por tipo, según `bench-probe` y el inventario; sin ellos solo se tiene `collected`. */
-  readonly items?: { readonly dropped: ItemCounts; readonly inventory: ItemCounts; readonly ground: ItemCounts };
+  readonly items?: { readonly dropped: ItemCounts; readonly inventory: ItemCounts; readonly ground: ItemCounts; readonly despawned?: ItemCounts };
+  /** Vida de cada entidad al recogerla y su contador de desaparición, que las fusiones rebajan. */
+  readonly pickupAge?: AgeSummary | null;
+  readonly pickupTimer?: AgeSummary | null;
   /** Huecos del inventario sin ocupar al terminar; solo si los bloques sueltan objetos. */
   readonly freeSlots?: number;
   /** Medido antes y después de la ventana. */
@@ -74,8 +82,12 @@ export interface RunMetrics {
   /** Objetos recogidos por cada 100 soltados; sin `bench-probe`, por cada 100 bloques despejados. */
   readonly recogidoPct: number | null;
   readonly objetos: Record<string, { readonly soltados: number; readonly recogidos: number; readonly suelo: number }> | null;
-  /** Soltados que no están ni en el inventario ni en el suelo, por tipo; negativo si sobran. */
+  /** Soltados que no están en el inventario ni en el suelo y no desaparecieron, por tipo; negativo si sobran. */
   readonly perdidos: Record<string, number> | null;
+  /** Lo que el servidor hizo desaparecer por edad, por tipo. */
+  readonly desaparecidos: ItemCounts | null;
+  readonly edadRecogida: AgeSummary | null;
+  readonly contadorRecogida: AgeSummary | null;
   readonly paquetesPorSegundo: number;
   readonly msptP95: number | null;
   readonly tps: number | null;
@@ -98,6 +110,14 @@ const round = (value: number, digits = 2): number => Number(value.toFixed(digits
 export function parseGameTime(reply: string): number | null {
   const found = /^The game time is (\d+) tick/i.exec(reply.trim());
   return found ? Number(found[1]) : null;
+}
+
+/** Cuántos objetos quitó `clear`; cualquier otra respuesta es un error, para no descuadrar el balance. */
+export function parseClear(reply: string): number {
+  if (/^No items were found/i.test(reply)) return 0;
+  const found = /^Removed (\d+) item/i.exec(reply.trim());
+  if (!found) throw new Error(`Respuesta inesperada de clear: ${reply}`);
+  return Number(found[1]);
 }
 
 /** MSPT p95 según `tick query`; null si la respuesta no lo trae. */
@@ -125,6 +145,26 @@ export function categorize(ticks: readonly ClientTick[], breaks: readonly ProbeE
     return tick.onGround ? tick.activity : "en el aire";
   });
 }
+
+/** Criterios de validez compartidos con `bench:team`; `false` cuando se cumplen. */
+export function loadReasons(tps: number | null, msptP95: number | null): (string | false)[] {
+  return [
+    tps === null && "no se pudo medir el TPS",
+    tps !== null && tps < 19.8 && `el servidor bajó a ${tps.toFixed(2)} TPS`,
+    msptP95 === null && "no se pudo medir el MSPT",
+    msptP95 !== null && msptP95 > 50 && `MSPT p95 de ${msptP95.toFixed(1)}`,
+  ];
+}
+
+export const lostTicks = (ticks: number, seconds: number): string | false =>
+  ticks < seconds * 20 * 0.99 && `el cliente perdió ticks: ${ticks} de ${Math.round(seconds * 20)}`;
+
+export const rttReason = ({ expected, measured }: RunData["rtt"]): string | false =>
+  measured.some((ms) => Math.abs(ms - expected) > Math.max(5, expected * 0.05))
+    && `RTT de ${measured.map((ms) => ms.toFixed(1)).join(" y ")} ms en vez de ${expected}`;
+
+export const wrongHaste = (ticks: readonly ClientTick[], haste: boolean): string | false =>
+  ticks.some((t) => t.haste !== (haste ? 2 : 0)) && "Haste distinto del pedido en algún tick";
 
 export function evaluate(run: RunData): RunMetrics {
   const seconds = (run.endNanos - run.startNanos) / 1e9;
@@ -159,7 +199,7 @@ export function evaluate(run: RunData): RunMetrics {
   // Con reposición, contar de más es un resultado; contar de menos sigue siendo un error.
   const mismatch = run.server !== null && (run.refills ? broken.size < run.missing : broken.size !== run.missing);
 
-  const objects = run.items ? Object.fromEntries(Object.keys({ ...run.items.dropped, ...run.items.ground }).sort().map((type) =>
+  const objects = run.items ? Object.fromEntries(Object.keys({ ...run.items.dropped, ...run.items.ground, ...run.items.despawned }).sort().map((type) =>
     [type, { soltados: run.items!.dropped[type] ?? 0, recogidos: run.items!.inventory[type] ?? 0, suelo: run.items!.ground[type] ?? 0 }])) : null;
   const total = (key: "soltados" | "recogidos") => Object.values(objects ?? {}).reduce((sum, o) => sum + o[key], 0);
   const [got, expected] = objects ? [total("recogidos"), total("soltados")] : [run.collected, cleared];
@@ -167,16 +207,12 @@ export function evaluate(run: RunData): RunMetrics {
   const tps = run.plugin.ticks === null ? null : run.plugin.ticks / run.plugin.seconds;
   const { msptP95 } = run.plugin;
   const reasons = [
-    tps === null && "no se pudo medir el TPS",
-    tps !== null && tps < 19.8 && `el servidor bajó a ${tps.toFixed(2)} TPS`,
-    msptP95 === null && "no se pudo medir el MSPT",
-    msptP95 !== null && msptP95 > 50 && `MSPT p95 de ${msptP95.toFixed(1)}`,
-    run.ticks.length < seconds * 20 * 0.99 && `el cliente perdió ticks: ${run.ticks.length} de ${Math.round(seconds * 20)}`,
-    run.rtt.measured.some((ms) => Math.abs(ms - run.rtt.expected) > Math.max(5, run.rtt.expected * 0.05))
-      && `RTT de ${run.rtt.measured.map((ms) => ms.toFixed(1)).join(" y ")} ms en vez de ${run.rtt.expected}`,
+    ...loadReasons(tps, msptP95),
+    lostTicks(run.ticks.length, seconds),
+    rttReason(run.rtt),
     share("traslada") > MAX_MOVING && `${(100 * share("traslada")).toFixed(0)} % de la ventana en traslados`,
     mismatch && `el plugin cuenta ${broken.size} bloques y el mundo ${run.missing}`,
-    run.ticks.some((t) => t.haste !== (run.haste ? 2 : 0)) && "Haste distinto del pedido en algún tick",
+    wrongHaste(run.ticks, run.haste),
     run.freeSlots === 0 && "el inventario se llenó",
     cleared === 0 && "no se rompió ningún bloque",
   ].filter((reason) => reason !== false);
@@ -198,7 +234,11 @@ export function evaluate(run: RunData): RunMetrics {
     recogidoPct: got === null || expected === 0 ? null : round(100 * got / expected, 1),
     objetos: objects,
     perdidos: objects && Object.fromEntries(Object.entries(objects)
-      .map(([type, o]) => [type, o.soltados - o.recogidos - o.suelo] as const).filter(([, lost]) => lost !== 0)),
+      .map(([type, o]) => [type, o.soltados - o.recogidos - o.suelo - (run.items?.despawned?.[type] ?? 0)] as const)
+      .filter(([, lost]) => lost !== 0)),
+    desaparecidos: run.items ? run.items.despawned ?? {} : null,
+    edadRecogida: run.pickupAge ?? null,
+    contadorRecogida: run.pickupTimer ?? null,
     paquetesPorSegundo: round(run.ticks.reduce((sum, t) => sum + t.sent, 0) / seconds, 1),
     msptP95: msptP95 === null ? null : round(msptP95),
     tps: tps === null ? null : round(tps),

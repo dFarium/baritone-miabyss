@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aggregate, categorize, evaluate, parseGameTime, parseTickP95, type ClientTick, type RunData } from "../src/metrics.ts";
+import { aggregate, categorize, evaluate, parseClear, parseGameTime, parseTickP95, type ClientTick, type RunData } from "../src/metrics.ts";
 
 const TICK = 50e6;
 const tick = (i: number, extra: Partial<ClientTick> = {}): ClientTick =>
@@ -127,6 +127,25 @@ test("sin bench-probe la recogida sigue siendo cobblestone por bloque", () => {
 
 test("un inventario sin huecos descarta la corrida", () => {
   assert.match(evaluate({ ...base(), freeSlots: 0 }).motivos.join(), /inventario/);
+});
+
+test("lo desaparecido no cuenta como perdido", () => {
+  const items = {
+    dropped: { "minecraft:cobblestone": 10 }, inventory: { "minecraft:cobblestone": 6 },
+    ground: { "minecraft:cobblestone": 1 }, despawned: { "minecraft:cobblestone": 2 },
+  };
+  const age = { n: 3, median: 10, p95: 40, max: 4000, old: 1 };
+  const m = evaluate({ ...base(), items, pickupAge: age });
+  assert.deepEqual(m.desaparecidos, { "minecraft:cobblestone": 2 });
+  assert.deepEqual(m.perdidos, { "minecraft:cobblestone": 1 });
+  assert.equal(m.recogidoPct, 60);
+  assert.deepEqual(m.edadRecogida, age);
+});
+
+test("lee la respuesta de clear", () => {
+  assert.equal(parseClear("Removed 12 item(s) from player Player1"), 12);
+  assert.equal(parseClear("No items were found on player Player1"), 0);
+  assert.throws(() => parseClear("No entity was found"), /clear/);
 });
 
 test("pide más repeticiones si el rango supera el 10 %", () => {

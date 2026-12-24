@@ -26,3 +26,7 @@ Requisitos: Windows, Node 24 o superior y JDK 25. La primera vez descarga Paper 
 - Orey marca los bloques que pone y `/fill` no borra la marca: una posición con mineral sin picar no vuelve a sortear al rehacer el terreno. Borra la carpeta de la variante para partir de cero.
 
 Ejemplo: `npm run bench -- --fase=D --variante=cartridge-orey`
+
+## Varios workers en un servidor
+
+`npm run bench:team -- --workers=N --rep=R` (N de 1 a 8) abre un servidor `cartridge-orey` y N juegos, cada uno en una franja contigua de 16 x 32 x 5 que hace en dos sectores, con 245 ms para todos. Los juegos se lanzan con `java` a partir de la línea de comandos que deja una sola invocación de Gradle. Cada 20 s añade el avance a `progreso.jsonl`; al final escribe `summary.json` con los datos por worker y globales. Se cierra todo si quedan menos de 1,5 GB libres.

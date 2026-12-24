@@ -31,7 +31,9 @@ const FLAT_WORLD = {
   structure_overrides: [],
 };
 
-export function serverProperties(rconPassword: string): string {
+export interface ServerOptions { readonly maxPlayers?: number; readonly heap?: string }
+
+export function serverProperties(rconPassword: string, maxPlayers = 4): string {
   const values: Record<string, string | number | boolean> = {
     "server-ip": HOST,
     "server-port": PORTS.server,
@@ -50,7 +52,7 @@ export function serverProperties(rconPassword: string): string {
     gamemode: "survival",
     difficulty: "peaceful",
     "spawn-protection": 0,
-    "max-players": 4,
+    "max-players": maxPlayers,
     "view-distance": 8,
     "simulation-distance": 8,
     "pause-when-empty-seconds": -1,
@@ -61,20 +63,20 @@ export function serverProperties(rconPassword: string): string {
 
 export interface BenchServer { readonly rcon: Rcon; stop(): Promise<void> }
 
-export async function startServer(variant: Variant = VARIANTS.paper): Promise<BenchServer> {
+export async function startServer(variant: Variant = VARIANTS.paper, { maxPlayers, heap = "1G" }: ServerOptions = {}): Promise<BenchServer> {
   await assertPortsFree([PORTS.server, PORTS.rcon]);
   const [java, jar] = await Promise.all([findJava(), ensureServerJar(variant)]);
   const dir = variantDir(variant);
   await mkdir(dir, { recursive: true });
   await installVariant(variant, dir);
   const password = randomBytes(16).toString("hex");
-  await writeFile(join(dir, "server.properties"), serverProperties(password));
+  await writeFile(join(dir, "server.properties"), serverProperties(password, maxPlayers));
   // El usuario aceptó el EULA de Minecraft el 2026-12-23.
   await writeFile(join(dir, "eula.txt"), "eula=true\n");
 
-  // El mundo es mínimo: 1 GB basta y permite abrir varias instancias a la vez.
+  // El mundo es mínimo: 1 GB basta para un jugador y permite abrir varias instancias a la vez.
   const logPath = join(dir, "console.log");
-  const server = launch(java, ["-Xms256M", "-Xmx1G", "-XX:+UseSerialGC", "-jar", jar, "--nogui"], dir, logPath);
+  const server = launch(java, ["-Xms256M", `-Xmx${heap}`, "-XX:+UseSerialGC", "-jar", jar, "--nogui"], dir, logPath);
   try {
     const rcon = await waitUntilReady(
       variant.id, server, () => Rcon.connect(HOST, PORTS.rcon, password), 300_000, logPath);

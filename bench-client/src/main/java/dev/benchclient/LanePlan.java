@@ -1,6 +1,7 @@
 package dev.benchclient;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 
@@ -29,10 +30,57 @@ final class LanePlan {
 		}
 	}
 
-	/** Una pasada: se baja por (entryX, entryZ) hasta `floorY` y se recorren los tramos. */
-	record Slice(double entryX, double entryZ, int floorY, List<Segment> segments) {}
+	/**
+	 * Una pasada: se baja por (entryX, entryZ) hasta `floorY` y se recorren los tramos. Con `sector`, al terminar se
+	 * repasa esa caja, y si ya está despejada hasta `floorY` se entra caminando por el punto de entrada.
+	 */
+	record Slice(double entryX, double entryZ, int floorY, List<Segment> segments, Area sector) {}
 
 	private LanePlan() {}
+
+	/**
+	 * Sectores contiguos en +Z, de una sola pasada. Cada uno se reparte en un número impar de carriles para acabar
+	 * en el extremo pegado al siguiente, que empieza por el lado en que terminó este.
+	 */
+	static List<Slice> sectors(List<Area> sectors, int width, int height) {
+		List<Slice> slices = new ArrayList<>();
+		for (int s = 0; s < sectors.size(); s++) {
+			Area sector = sectors.get(s);
+			if (sector.maxY() - sector.minY() + 1 > height) throw new IllegalArgumentException("Un sector debe caber en una pasada");
+			int size = sector.maxX() - sector.minX() + 1;
+			int count = size / width;
+			if (count % 2 == 0) throw new IllegalArgumentException("El sector de " + size + " no da un número impar de carriles");
+			List<Area> columns = new ArrayList<>();
+			for (int i = 0, x = sector.minX(); i < count; i++) {
+				// Los sobrantes ensanchan los primeros carriles.
+				int w = width + (size - count * width + count - 1 - i) / count;
+				columns.add(new Area(x, sector.minY(), sector.minZ(), x + w - 1, sector.maxY(), sector.maxZ()));
+				x += w;
+			}
+			boolean leftToRight = s % 2 == 0;
+			if (!leftToRight) Collections.reverse(columns);
+			List<Segment> segments = new ArrayList<>();
+			int dir = 1;
+			int turn = TURN;
+			for (int i = 0; i < count; i++) {
+				Area column = columns.get(i);
+				double center = (column.minX() + column.maxX() + 1) / 2.0;
+				if (i > 0) {
+					int z1 = dir > 0 ? column.minZ() : column.maxZ() - turn + 1;
+					Area box = new Area(column.minX(), column.minY(), z1, column.maxX(), column.maxY(), z1 + turn - 1);
+					segments.add(new Segment(box, true, leftToRight ? 1 : -1, z1 + turn / 2.0, (leftToRight ? 1 : -1) * center));
+				}
+				double end = dir > 0 ? column.maxZ() + 1 - turn / 2.0 : -(column.minZ() + turn / 2.0);
+				segments.add(new Segment(column, false, dir, center, end));
+				dir = -dir;
+			}
+			Area first = columns.getFirst();
+			double entryX = Math.floor((first.minX() + first.maxX() + 1) / 2.0) + 0.5;
+			double entryZ = s == 0 ? sector.minZ() + turn / 2 + 0.5 : sector.minZ() - turn / 2.0;
+			slices.add(new Slice(entryX, entryZ, sector.minY(), segments, sector));
+		}
+		return slices;
+	}
 
 	static List<Slice> of(Area area, int width, int height) {
 		int count = Math.ceilDiv(area.maxX() - area.minX() + 1, width);
@@ -67,7 +115,7 @@ final class LanePlan {
 			}
 			// La pasada de abajo empieza donde terminó esta.
 			leftToRight = !leftToRight;
-			slices.add(new Slice(entryX, entryZ, floor, segments));
+			slices.add(new Slice(entryX, entryZ, floor, segments, null));
 		}
 		return slices;
 	}

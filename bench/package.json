@@ -11,6 +11,7 @@
     "probe:selftest": "node src/probe-selftest.ts --mc=1.21.11 --ports=100 && node src/probe-selftest.ts --mc=26.3 --ports=100",
     "bench": "node src/bench-cli.ts --ports=100",
     "bench:par": "node src/parallel-cli.ts",
+    "bench:team": "node src/team-cli.ts --ports=100",
     "test": "node --test \"test/*.test.ts\"",
     "check": "tsc --noEmit"
   },

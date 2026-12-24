@@ -31,6 +31,7 @@ Respuestas del usuario del 2026-12-23. **Leer antes de hacerle preguntas: nada d
 - **Pasadas de 5 de alto en el caso real** (pedido del 2026-12-23), para mover menos al personaje por bloque minado.
 - Los clientes de prueba arrancan sin sonido.
 - Para acelerar las pruebas se pueden abrir varias instancias de Minecraft a la vez: su PC lo soporta.
+- Guardar resultados parciales mientras avanzan las pruebas, si cuesta poco (pedido del 2026-12-24).
 
 ## Economía del servidor
 - Es de tipo RPG: los materiales se farmean o se comercian.

@@ -2,9 +2,30 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { HOST, PORTS, SERVER_DIR } from "./config.ts";
 import { Rcon } from "./rcon.ts";
-import { prepareTerrain, TERRAINS } from "./terrain.ts";
+import { parseTest, prepareTerrain, TERRAINS } from "./terrain.ts";
 
 export const PICKAXE = "minecraft:netherite_pickaxe[enchantments={efficiency:5},unbreakable={}]";
+
+/** Lo que un pico sin Toque de seda puede meter en el inventario en estos terrenos. */
+export const DRAINED = ["cobblestone", "coal", "raw_iron", "gravel"].map((name) => `minecraft:${name}`);
+
+/** `clear` con 0 solo cuenta. El pico no lleva Toque de seda: la piedra suelta cobblestone. */
+export async function countItems(rcon: Rcon, item = "minecraft:cobblestone", target = "@a"): Promise<number> {
+  const reply = await rcon.command(`clear ${target} ${item} 0`);
+  if (/^No items were found/.test(reply)) return 0;
+  const found = /^Found (\d+) matching/.exec(reply);
+  if (!found) throw new Error(`No se pudo contar el inventario: ${reply}`);
+  return Number(found[1]);
+}
+
+/** Hueco por hueco: el inventario entero por `data get` puede no caber en una respuesta RCON. */
+export async function countFreeSlots(rcon: Rcon, target = "@a[limit=1]"): Promise<number> {
+  let free = 0;
+  for (let slot = 0; slot < 36; slot++) {
+    if (parseTest(await rcon.command(`execute if items entity ${target} container.${slot} *`)) === null) free++;
+  }
+  return free;
+}
 
 /** Se conecta al servidor que ya levantó `npm run up`, con la contraseña que dejó en su configuración. */
 async function connectToRunning(): Promise<Rcon> {

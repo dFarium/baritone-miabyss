@@ -14,9 +14,9 @@ const ORE_SEED = 20261223;
 
 export interface Terrain { readonly name: string; readonly box: Box; readonly ores: boolean }
 
-const arena = (x: number, size: number, height = LAYER_HEIGHT): Box => ({
+const arena = (x: number, size: number, height = LAYER_HEIGHT, depth = size): Box => ({
   min: { x, y: TOP_Y - height + 1, z: 0 },
-  max: { x: x + size - 1, y: TOP_Y, z: size - 1 },
+  max: { x: x + size - 1, y: TOP_Y, z: depth - 1 },
 });
 
 export const TERRAINS = {
@@ -28,7 +28,12 @@ export const TERRAINS = {
   /** Una pasada de 5: 1.445 bloques, que caben en un inventario vacío. */
   recogida: { name: "recogida", box: arena(288, 17, 5), ores: false },
   vetas: { name: "vetas", box: arena(336, 17, 15), ores: true },
+  /** Una pasada como la del sector real: minutos entre soltar un objeto y volver por él. */
+  grande: { name: "grande", box: arena(400, 32, 5, 64), ores: false },
 } as const satisfies Record<string, Terrain>;
+
+/** Área de `bench:team`: 8 x 2 chunks alineados, una franja de 16 x 32 por worker. No se precarga en el resto. */
+export const TEAM_TERRAIN: Terrain = { name: "equipo", box: arena(448, 128, 5, 32), ores: false };
 
 export const volume = ({ min, max }: Box): number =>
   (max.x - min.x + 1) * (max.y - min.y + 1) * (max.z - min.z + 1);
@@ -165,14 +170,14 @@ const GAME_RULES: Record<string, string> = {
 };
 
 /** Deja el mundo en las condiciones fijas del diseño y mantiene cargados los terrenos. */
-export async function prepareWorld(rcon: Rcon): Promise<void> {
+export async function prepareWorld(rcon: Rcon, terrains: readonly Terrain[] = Object.values(TERRAINS)): Promise<void> {
   for (const [rule, value] of Object.entries(GAME_RULES)) {
     const reply = await rcon.command(`gamerule ${rule} ${value}`);
     if (!reply.includes(value)) throw new Error(`gamerule ${rule}: ${reply}`);
   }
   await rcon.command("time set noon");
   await rcon.command("weather clear");
-  for (const { box } of Object.values(TERRAINS)) {
+  for (const { box } of terrains) {
     const [x1, z1] = [box.min.x - MARGIN, box.min.z - MARGIN];
     const [x2, z2] = [box.max.x + MARGIN, box.max.z + REFERENCE_DZ + MARGIN];
     await rcon.command(`forceload add ${x1} ${z1} ${x2} ${z2}`);
