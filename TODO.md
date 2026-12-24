@@ -1,0 +1,225 @@
+# TODO: Distributed Mining Orchestrator
+
+Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión: 2026-12-23.
+
+- La referencia de alcance es [docs/00-prompt-inicial.md](docs/00-prompt-inicial.md); `§n` indica su sección. Si esto la contradice, manda la especificación, salvo en los [cambios acordados](#cambios-acordados-respecto-a-la-especificación).
+- Lo que el usuario ya respondió está en [docs/05-contexto-operativo.md](docs/05-contexto-operativo.md).
+- `[x]` hecho y comprobado · `[~]` empezado o sin probar · `[ ]` pendiente · 👤 depende del usuario.
+
+## Dónde estamos
+
+**Parte 4 de 7: benchmark.** El controlador propio ya supera su meta en una sola pasada.
+
+| Parte | Contenido | Fase original (§22) | Estado |
+|---|---|---|---|
+| 1 | Diseño del benchmark | 1 y 3 | Hecha |
+| 2 | Servidor local y simulador de latencia | 2 | Hecha |
+| 3 | Mod de diagnóstico pasivo | 2 | Hecha |
+| **4** | **Benchmark** | 3 | **En curso** |
+| 5 | Decisión de controlador (ADR) | 3 | Pendiente; los datos ya apuntan al propio |
+| 6 | Worker individual | 4 | Pendiente |
+| 7 | Orquestador | 5 | Pendiente |
+| 8 | Dashboard | 6 | Pendiente |
+| 9 | Validación | 7 | Pendiente |
+| 10 | Uso real | — | Bloqueada: faltan condiciones del staff y el mapa nuevo |
+
+**Lo siguiente, en orden:**
+
+1. Varias pasadas seguidas, y pasadas de 5 de alto frente a 3.
+2. Fases B, C y D.
+3. ADR de la parte 5.
+
+## Parte 4: benchmark
+
+### Fase A: Baritone frente a la referencia
+- [x] 30 corridas válidas de 30. [Resultados](docs/resultados/2026-12-23-fase-a.md): Baritone ajustado, 8,29 bloques/s con Haste II y 245 ms.
+- [x] La regla de decisión pide controlador propio (menos de 10 bloques/s).
+- [x] Repetidas las 6 corridas de `rafaga` con el teletransporte corregido: 0 bloques revertidos.
+
+### Controlador propio
+- [x] Carriles de 3 × 3 con giro y rotura en el mismo tick. Diseño: [docs/03](docs/03-diseno-controlador.md).
+- [x] Medido a 245 ms, 3 corridas por escenario:
+
+  | Escenario | Bloques/s |
+  |---|---:|
+  | Piedra, Haste II | 19,30 |
+  | Con 9 % de minerales, Haste II | 16,89 |
+  | Sector completo, Haste II | 17,11, con 0 restos |
+  | Piedra, sin Haste | 7,77 |
+
+- [x] 0 roturas fuera del área.
+- [x] Paquetes frente a Baritone: 73,6 por segundo contra 51,9, pero 3,8 por bloque contra 6,0.
+- [ ] Comparar con los paquetes de un jugador a mano. Es el requisito real: ninguno envía más que un jugador normal.
+- [ ] **Varias pasadas seguidas**, en un terreno de más de 3 de alto. El área real son 49 pasadas de 3, o 30 de 5.
+- [~] **Pasadas de 5 de alto** (pedido del usuario): 147 son 29 pasadas de 5 y una de 2. Se comparan con las de 3 en 17 × 17 × 15 (fase `H`).
+- [~] Área cuyo ancho no es múltiplo de 3: en 128 queda un carril de 2. El terreno de 17 lo cubre.
+- [ ] Última pasada de menos de 3 de alto (§5).
+- [ ] Revisar las pocas roturas rechazadas con minerales (0,1–0,2 %).
+- [x] [Resultados escritos](docs/resultados/2026-12-23-controlador-propio.md).
+- [ ] Corrida de 180 s: Baritone baja de ritmo tras el primer minuto; falta ver si este también.
+
+### Benchmark en paralelo
+- [x] 4 instancias a la vez (`npm run bench:par`), cada una con sus puertos y carpetas. Las cifras coinciden con las de una sola.
+- [x] docs/02 actualizado: decía que las corridas iban de una en una.
+- [ ] Subir de 4 instancias. Con 4 quedaron 2,4 GB libres: antes hay que reducir memoria.
+
+### Fase B: patrones (§5) — [docs/04](docs/04-fases-b-y-d.md)
+- [ ] Anchos 1, 3, 5 y 7.
+- [ ] Recogida de objetos, con 3 y 5 de ancho: porcentaje recogido y coste. Meta: al menos el 99 %.
+- [ ] Sector completo y terreno con minerales.
+
+### Fase C: red (§15)
+- [ ] 100 ms, 350 ms, 245 ± 20 ms y 245 ± 60 ms.
+
+### Fase D: servidores (§14, §15) — [docs/04](docs/04-fases-b-y-d.md)
+- [x] Variantes escritas en `bench/src/variants.ts`, con hash fijado.
+- [ ] Conectarlas al benchmark (`--variante`) y arrancar cada una.
+- [ ] Vanilla, Cartridge y Cartridge con Orey.
+- [ ] Orey: comprobar con `/orey inspect` y `/orey simulate` que salen vetas en cerca del 3 % de las roturas.
+
+### Preguntas que debe responder (docs/02 §1)
+- [x] P1: ¿cuánto logra Baritone? Unos 8,3 bloques/s con Haste II.
+- [x] P2: ¿cuánto quita la latencia? Casi nada entre 0 y 245 ms.
+- [~] P3: ¿qué causa el parpadeo? Falta medirlo con Orey, en la fase D.
+- [ ] P4: ¿qué ancho rinde más?
+- [ ] P5: ¿cuánto rinde una poción de verdad? Una corrida completa de 180 s.
+
+## Parte 5: decisión
+- [ ] ADR con los datos: controlador propio dentro del carril, Baritone para ir de un sitio a otro.
+- [ ] Fijar ancho de carril y tamaño de sector.
+- [ ] Recalcular horas, pociones y picos con las cifras medidas.
+
+**Terminada cuando** el ADR está escrito y el usuario lo aprueba.
+
+## Parte 6: worker individual
+
+### Base
+- [ ] Separar la lógica de dominio de las APIs de Minecraft: `worker-core`, `minecraft-adapter` y `baritone-adapter` (§21).
+- [ ] Máquina de estados con las 8 prioridades (§17): emergencias, salud, minerales caídos, reparación, minerales, inventario, pociones, excavación.
+- [ ] Interrupciones seguras y estado guardado para reanudar.
+- [ ] Un solo componente mueve al jugador a la vez (§7).
+- [ ] Lista de servidores permitidos.
+- [ ] Límite de paquetes y como máximo una rotura por tick.
+
+### Excavación (§5)
+- [ ] Volumen por coordenadas, sin romper nada fuera de los límites.
+- [ ] Verificar cada pasada completa antes de bajar.
+- [ ] Límite de altura por sección del mapa: al llegar, parar y avisar. La transición la hace el usuario.
+- [ ] Rechazar zonas de solape de DeeperWorld: lo que se rompe ahí se replica en la otra sección.
+- [ ] Bloques especiales: deepslate, grava que cae, agua y lava.
+
+### Minerales (§8)
+- [ ] Detectar vetas nuevas y mantener una cola sin duplicados.
+- [ ] Decidir entre extracción inmediata y por lotes, con datos.
+- [ ] Recoger los minerales caídos antes de seguir con stone.
+- [ ] Medir recogidos / rotos por carril y repasar si baja del umbral.
+
+### Reparación (§9)
+- [ ] Mineral en la pasada actual: extraer sin rellenar.
+- [ ] Mineral en pasadas futuras: dejarlo o reparar el suelo.
+- [ ] Mineral fuera del volumen: solo dentro del límite autorizado, y rellenar.
+- [ ] Registrar y verificar las reparaciones pendientes. Reserva de bloques configurable.
+
+### Inventario y mochilas (§10)
+- [ ] Adaptador de ShulkerPacks: abrir, verificar el contenido y confirmar cada transferencia.
+- [ ] Nombre único por mochila, por ejemplo `W1-ORE-02`: dos mochilas iguales abiertas a la vez se bloquean.
+- [ ] 9 mochilas por worker. Minerales primero, luego la cuota de stone.
+
+### Depósitos (§11)
+- [ ] Contenedores por categoría, estación de espera y zonas seguras.
+- [ ] Depositar, reabastecerse y volver.
+- [ ] Política de saturación: **nunca descartar minerales**; si no cabe nada más, parar y avisar.
+
+### Pociones (§12)
+- [ ] Beber antes de que acabe el efecto (tarda 1,85 s) y nunca antes de un trayecto largo.
+- [ ] Seguir sin Haste II si se acaban, sin repetir alertas.
+- [ ] Gestionar botellas vacías y medir bloques por poción.
+
+### Herramientas (§13)
+- [ ] Vigilar la durabilidad, cambiar a tiempo y no agotar nunca un pico.
+- [ ] Verificar `autoTool`, `itemSaver`, `allowInventory` y `considerPotionEffects` en Baritone 1.20.0.
+- [ ] Estrategia de Toque de seda y Fortuna.
+- [ ] Reparación o suministro: el área gasta unos 296 picos de netherite.
+
+### Seguridad (§16)
+- [ ] ThreatMonitor: pasivos, dóciles, hostiles y desconocidos, sin fiarse del tipo vanilla.
+- [ ] Retirada inmediata, sin combate, y vuelta automática con umbrales contra oscilaciones.
+- [ ] Alerta si la amenaza dura más de 5 minutos.
+- [ ] Muerte: registrar, reaparecer, ir a la estación de espera, avisar y quedar detenido.
+- [ ] Salud, hambre, caídas, maldición y física de Cartridge.
+- [ ] Probar la hipótesis del techo: con roca a menos de 20 bloques por encima no deberían aparecer mobs (docs/03 §8).
+
+**Terminada cuando** un worker completa una pasada entera sin intervención.
+
+## Parte 7: orquestador (.NET 10, PostgreSQL)
+
+- [ ] Contratos versionados de los 17 mensajes (§19), con identificador, reintentos, deduplicación y orden.
+- [ ] Autenticación de workers. **Los workers no se conectan directamente a PostgreSQL.**
+- [ ] Registro, sesiones y heartbeats (§6).
+- [ ] Leases y generaciones de asignación: una asignación vieja no puede cambiar el estado de una nueva.
+- [ ] Al perder la conexión o vencer el lease, el worker se detiene, con margen y reloj monótono.
+- [ ] Antes de reasignar un sector, confirmar que el worker anterior paró y revisar el terreno real.
+- [ ] Reparto propuesto: 8 zonas de 32 × 64, con las vecinas a una pasada de diferencia como máximo.
+- [ ] Coordinar depósitos compartidos y minerales en los límites entre workers.
+- [ ] Órdenes idempotentes de pausa, reanudación y detención.
+- [ ] Esquema de la base de datos (§18). Métricas agregadas, sin una escritura por bloque.
+- [ ] Docker Compose para orquestador, PostgreSQL y dashboard. Sin Redis, RabbitMQ ni Kafka.
+
+**Terminada cuando** varios workers se reparten un volumen y el sistema se recupera de una desconexión.
+
+## Parte 8: dashboard (Vue 3, SignalR) — §20
+
+- [ ] Proyectos: crear, coordenadas, tamaño de pasada y sector; pausar, reanudar y detener.
+- [ ] Progreso global, por capas y por sectores: volumen despejado, no bloques minados.
+- [ ] Workers: estado, posición, sector, salud, hambre, durabilidad, Haste, inventario y conexión.
+- [ ] Logística: depósitos, estación de espera, zonas seguras y saturación.
+- [ ] Métricas: ritmo, bloques por poción, tiempos, latencia y tiempo restante.
+- [ ] Alertas: ataques, muertes, falta de pociones o comida, herramientas, saturación, desconexiones y tareas estancadas.
+
+## Parte 9: validación — §22, fase 7
+
+- [ ] 8 workers a la vez en un servidor local.
+- [ ] Desconexiones y caída del orquestador.
+- [ ] Saturación, pérdida de herramientas, amenazas y muerte.
+- [ ] Ejecuciones de varias horas.
+- [ ] Cambio de versión de Minecraft.
+- [ ] Memoria: cada juego usa unos 1,2 GB. Medir 8 juntos en la PC del usuario.
+
+## Parte 10: uso real
+
+Nada automatizado se conecta al servidor de Mine in Abyss hasta completar los tres primeros puntos. `bench-client` sigue limitado a 127.0.0.1.
+
+- [ ] 👤 Límites concretos del staff: cuentas, horarios y zona.
+- [ ] 👤 Confirmar que el permiso sigue vigente tras el reinicio de enero de 2027.
+- [ ] 👤 Coordenadas del área en el mapa nuevo.
+- [ ] 👤 Cuota de stone que se quiere guardar.
+- [ ] 👤 Armar el depósito.
+- [ ] Reunir pociones, mochilas y picos: el servidor empieza de cero.
+- [ ] Comprobar la versión del servidor: 1.21.11 o 26.3.
+- [ ] Empezar con un solo worker vigilado e ir sumando.
+
+## Números de referencia
+
+Son cálculos, no mediciones, salvo donde se indica. Las filas de tiempo suponen que se rompe sin pausas: faltan trayectos, depósitos y retiradas.
+
+| Dato | Valor |
+|---|---|
+| Área | 128 × 128 × 147 = 2.408.448 bloques: 49 pasadas de 3, o 29 de 5 y una de 2 |
+| A 17,11 bloques/s (medido en sector completo) | 39,1 h de worker, unas 4,9 h con 8 |
+| Pociones a ese ritmo | Unas 782 |
+| A 8,29 bloques/s (Baritone, medido) | 80,7 h de worker, unas 1.614 pociones |
+| Si se guarda todo | Unos 1.394 shulkers |
+
+## Cambios acordados respecto a la especificación
+
+| Especificación | Ahora | Motivo |
+|---|---|---|
+| Minecraft 1.21.11 | 26.3 | Decisión del usuario; el servidor real pasaría a esa versión |
+| Unos 2.000.000 de bloques | 2.408.448 | Medidas reales del área |
+| Solo entornos locales o autorizados | Igual, más un permiso puntual del staff | Informado por el usuario; condiciones en la parte 10 |
+| Pasadas de 3 de alto | 5 de alto; en medición frente a 3 | Pedido del usuario: menos movimientos por bloque |
+| Baritone mina | Baritone solo navega; mina el controlador propio | Resultado de la fase A; falta el ADR |
+| Stone como descarte posible | Guardar una cuota y no perder materiales | Pedido del usuario |
+
+## Mantenimiento
+- [ ] Commit de la parte 4, cuando el usuario lo pida. El push lo hace el usuario.

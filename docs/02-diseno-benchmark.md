@@ -115,7 +115,7 @@ Las duraciones son tiempo de máquina desatendido, con unos 20 s de preparación
 
 - Cada fase arranca con una pasada de 20 s por escenario, para detectar fallos antes de la tanda completa.
 - El orden es aleatorio con semilla registrada, para que el calentamiento del equipo no favorezca a nadie.
-- Las corridas van de una en una: en paralelo competirían por CPU y falsearían los datos.
+- Las corridas iban de una en una, por si competían por la CPU. **Cambio del 2026-12-23:** `npm run bench:par` usa 4 instancias; en 4 escenarios dio lo mismo que una sola (diferencia menor del 0,2 %).
 - En la fase D, vanilla no admite el plugin; ahí la verdad es el recuento del volumen. Orey necesita Idofront y Geary.
 
 ## 7. Validez y análisis

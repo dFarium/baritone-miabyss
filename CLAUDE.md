@@ -1,10 +1,14 @@
 # Distributed Mining Orchestrator
 
+- `TODO.md`: mapa de ruta con el estado de cada tarea. Actualizarlo al cerrar cada una.
 - `docs/00-prompt-inicial.md`: especificación original del usuario. Es la referencia de alcance; no modificarla.
 - `docs/01-analisis-inicial.md`: hallazgos, huecos y plan por partes.
 - `docs/02-diseno-benchmark.md`: parte 1, diseño del benchmark (aprobado).
-- `bench/`: entorno del benchmark en TypeScript sobre Node 24, sin dependencias de ejecución. Partes 2 y 3 terminadas; sigue la parte 4 (controladores y corridas).
+- `bench/`: entorno del benchmark en TypeScript sobre Node 24, sin dependencias de ejecución. Partes 2 y 3 terminadas; parte 4 en curso. `npm run bench:par` reparte las corridas entre 4 instancias.
+- `docs/03-diseno-controlador.md` y `docs/04-fases-b-y-d.md`: borradores del controlador propio y de las fases siguientes.
+- `docs/05-contexto-operativo.md`: lo que el usuario ya respondió sobre el área, el permiso y sus preferencias. **Leerlo antes de preguntarle algo.**
 - `docs/resultados/`: mediciones y sesiones analizadas.
+- `bench-client/`: mod que ejecuta los controladores del benchmark, incluido el propio. Solo actúa en 127.0.0.1.
 - `bench-probe/`: plugin de Paper que registra roturas y MSPT desde el servidor (`/bench start <nombre>`, `/bench stop`).
 - `mining-probe/`: mod pasivo de registro para la instancia 1.21.11 del usuario. En el servidor real el usuario juega a mano; el mod nunca debe actuar, enviar paquetes ni mostrar lo que detecta.
 
@@ -12,9 +16,13 @@ Versión objetivo: **Minecraft 26.3** (Java 25). Decisión del usuario del 2026-
 
 Destino final: un servidor propio del usuario, clon de Mine in Abyss con la misma configuración pública, para jugar con amigos (aclarado el 2026-12-23). No es el servidor público.
 
+Actualización del 2026-12-23: el usuario informa que el staff de Mine in Abyss le aprobó usar la herramienta una sola vez, para completar el área que van a limpiar, con la condición de no sobrecargar el servidor. Las pruebas siguen siendo locales. Faltan los límites concretos del staff y confirmar que sigue vigente tras el reinicio de enero. Hasta tenerlos, nada automatizado se conecta a ese servidor, y `bench-client` conserva su bloqueo a 127.0.0.1.
+
+Antecedente contado por el usuario: ya usó 8 Baritone clásicos independientes, en horas con poca gente, más él minando con Haste, y no notó efecto en el servidor. Tampoco hubo problema con los objetos en el suelo: el servidor usa un plugin que los compacta. Interpreta que "no sobrecargar" se refiere sobre todo a no saturar de paquetes la conexión (interpretación suya, no confirmada por el staff). Requisito: ningún worker envía más paquetes que un jugador normal, y como máximo una rotura por tick.
+
 Reglas:
 - Trabajar por partes, en el orden del plan. No adelantar funcionalidades de partes posteriores.
 - Si una decisión se aparta de la especificación, avisar y documentar el motivo.
 - Distinguir siempre hechos confirmados, cálculos, hipótesis y resultados experimentales.
-- Solo servidores locales o expresamente autorizados. Mine in Abyss prohíbe Baritone en su servidor público.
+- Solo servidores locales o expresamente autorizados. Mine in Abyss prohíbe Baritone en su servidor público, salvo el permiso puntual descrito arriba y dentro de sus límites.
 - Responder y documentar en español.

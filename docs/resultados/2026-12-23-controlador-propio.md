@@ -1,0 +1,42 @@
+# Controlador propio: primeras mediciones
+
+Fecha: 2026-12-23. Minecraft 26.3, Paper local, 245 ms, pico de netherite con Eficiencia V. Carriles de 3 × 3, **una sola pasada**.
+Todas las corridas son válidas, 3 por escenario, con 4 instancias a la vez. Datos: `bench/runs/2026-12-24-00-55-P-x4` y `2026-12-24-01-00-A-x4` (fuera de git).
+
+## Ritmo, en ventanas de 60 s
+
+| Escenario | Controlador | Bloques/s (mín.–máx.) |
+|---|---|---:|
+| Piedra, Haste II | `propio` | **19,30** (19,30–19,30) |
+| Piedra, Haste II | `baritone-ajustado` | 8,63 (8,57–8,63) |
+| Con 9 % de minerales, Haste II | `propio` | 16,89 (16,84–16,89) |
+| Sector 16 × 16 hasta vaciarlo, Haste II | `propio` | 17,11 (17,10–17,11), **0 restos** |
+| Piedra, sin Haste | `propio` | 7,77 (7,76–7,77) |
+| Referencia sin desplazarse, Haste II | `rafaga` | 20,02 sin traslados |
+
+- Es 2,2 veces el ritmo de Baritone en la misma ventana. Supera la meta de 15 bloques/s y del 25 % de mejora (docs/03, sección 10).
+- 0 bloques rotos fuera del área en todas las corridas.
+- Con minerales, el servidor rechazó 1 o 2 roturas de unas 1.000 por corrida. Está por revisar. En piedra, ninguna.
+- `rafaga` se repitió con el teletransporte corregido: 0 bloques revertidos, frente al 1,7 % anterior.
+
+## Paquetes enviados
+
+| Controlador, Haste II y 245 ms | Por segundo | Por bloque |
+|---|---:|---:|
+| `propio` | 73,6 | 3,8 |
+| `baritone-ajustado` | 51,9 | 6,0 |
+
+El controlador propio envía un 42 % más por segundo, porque rompe más del doble, pero un 37 % menos por bloque. **No está comprobado que envíe menos que un jugador normal**: falta medir a una persona minando.
+
+## La ventana importa con Baritone
+
+Baritone es más rápido en el primer minuto (8,60–8,68) que en los dos siguientes (7,77–8,17). Por eso las corridas de 180 s de la fase A dan 8,29 y las de 60 s, 8,63. **Solo se comparan ventanas de la misma duración.** El controlador propio aún no se ha medido durante 180 s.
+
+## Varias instancias a la vez
+
+En los 4 escenarios, 4 instancias dan lo mismo que una (diferencia menor del 0,2 %, con una corrida en solitario por escenario). La memoria libre bajó a 2,4 GB: es el límite con 32 GB.
+
+## Límites
+
+- Una sola pasada: aún no se ha probado aquí la bajada a la siguiente.
+- Sin caída de objetos, sin mobs y sin los plugins del servidor real.

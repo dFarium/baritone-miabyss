@@ -1,0 +1,41 @@
+# Contexto operativo dado por el usuario
+
+Respuestas del usuario del 2026-12-23. **Leer antes de hacerle preguntas: nada de esto se vuelve a preguntar.** Si algo cambia, se actualiza aquí.
+
+## Objetivo y permiso
+- El staff de Mine in Abyss le aprobó usar la herramienta una sola vez, para completar el área que van a limpiar. Condición: no sobrecargar el servidor.
+- El usuario entiende que se refieren a no saturar la conexión con paquetes de cliente (interpretación suya).
+- Las pruebas se hacen en local. También mencionó un clon propio con la misma configuración para jugar con amigos.
+- El servidor real se reinicia en enero de 2027: empezará de cero, sin pociones, mochilas ni picos.
+
+## Área
+- 128 × 128 y 147 de alto, piedra sólida sin huecos: 2.408.448 bloques.
+- En el subsuelo, rodeada de piedra por completo y aislada del exterior.
+- Al liberar cierta altura empiezan a aparecer mobs.
+- Las secciones del mapa son verticales, separadas por miles de bloques y sincronizadas entre sí. **Las transiciones las hace el usuario**; Baritone falla ahí.
+
+## Cómo lo hizo antes
+- 8 Baritone clásicos, 2 por esquina, en pasadas de 128 × 128 × 5 de alto, en horas con poca gente, más él minando con Haste.
+- Él los defendía, recogía los objetos y parchaba: rellenaba los huecos que dejaban en suelo y paredes al picar minerales fuera del área.
+- El servidor no se resintió, ni por el minado ni por los objetos en el suelo, que se compactan.
+- Se perdieron muchos materiales. **Esta vez no quiere que pase.**
+
+## Preferencias para esta vez
+- Guardar una buena cantidad de piedra, con prioridad para minerales y objetos propios de la capa.
+- Él arma el depósito. Meta: una fila de inventario con mochilas (9) por worker.
+- Los workers se retiran solos ante mobs. Morir no es grave: esa capa conserva el inventario.
+- Todas las instancias corren en su PC, más potente que el de la vez anterior (32 GB de RAM, 16 hilos, RX 7800 XT).
+- No le preocupa la carga del servidor: seguir con el enfoque original.
+- **Pasadas de 5 de alto en el caso real** (pedido del 2026-12-23), para mover menos al personaje por bloque minado.
+- Los clientes de prueba arrancan sin sonido.
+- Para acelerar las pruebas se pueden abrir varias instancias de Minecraft a la vez: su PC lo soporta.
+
+## Economía del servidor
+- Es de tipo RPG: los materiales se farmean o se comercian.
+- La experiencia para reparar la sacaba de mobs y de un fallo del juego ya corregido. No contar con ese fallo.
+- Su pico actual: netherite, Eficiencia V, Toque de seda, Irrompibilidad III y Reparación.
+
+## Todavía por definir (preguntar solo cuando toque)
+- Coordenadas del área, cuando exista el mapa nuevo.
+- Cuota de piedra a guardar.
+- Que el permiso siga vigente tras el reinicio, y los límites concretos que ponga el staff (cuentas, horarios).
