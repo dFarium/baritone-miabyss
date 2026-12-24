@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "bench-client",
+  "version": "${version}",
+  "name": "Bench Client",
+  "description": "Ejecuta los controladores del benchmark. Solo actúa contra 127.0.0.1.",
+  "environment": "client",
+  "license": "All-Rights-Reserved",
+  "entrypoints": { "client": ["dev.benchclient.BenchClient"] },
+  "mixins": ["bench-client.mixins.json"],
+  "depends": { "fabricloader": ">=0.20.1", "minecraft": "26.3", "java": ">=25", "mining-probe": "*" }
+}

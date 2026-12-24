@@ -1,0 +1,21 @@
+package dev.benchclient;
+
+import net.minecraft.client.Minecraft;
+
+/** Una forma de minar. Todos los métodos se llaman desde el hilo del juego. */
+interface Controller {
+	void start(Minecraft mc);
+
+	/** Se llama al principio de cada tick de la ventana medida. */
+	void tick(Minecraft mc);
+
+	/** Qué intentaba hacer en este tick; el runner le suma si llegó a romper. */
+	String activity(Minecraft mc);
+
+	/** Verdadero cuando ya no queda nada por hacer: la ventana se cierra antes de tiempo. */
+	default boolean finished() {
+		return false;
+	}
+
+	void stop(Minecraft mc);
+}

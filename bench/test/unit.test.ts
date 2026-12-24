@@ -50,6 +50,7 @@ test("minerales deterministas, dentro de la caja y con la proporción pedida", (
 test("terrenos del tamaño del diseño, con la referencia fuera de la zona restaurada", () => {
   assert.equal(volume(TERRAINS.piedra.box), 6912);
   assert.equal(volume(TERRAINS.sector.box), 768);
+  assert.equal(volume(TERRAINS.profundo.box), 4335);
   for (const { box } of Object.values(TERRAINS)) assert.ok(box.min.z + REFERENCE_DZ > box.max.z + 8);
 });
 

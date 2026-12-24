@@ -81,7 +81,7 @@ export function findFlickers(events: readonly ProbeEvent[], windowMs = 5_000): F
 
 export interface Spread { readonly n: number; readonly p5: number; readonly median: number; readonly p95: number }
 
-const spread = (values: readonly number[]): Spread | null => values.length === 0 ? null
+export const spread = (values: readonly number[]): Spread | null => values.length === 0 ? null
   : { n: values.length, p5: percentile(values, 5), median: median(values), p95: percentile(values, 95) };
 
 /** Desde cada acción hasta la primera confirmación que la cubre. */

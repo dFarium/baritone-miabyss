@@ -1,0 +1,31 @@
+plugins { id 'net.fabricmc.fabric-loom' version "${loom_version}" }
+
+group = 'dev.benchclient'
+base { archivesName = 'bench-client' }
+
+// El runner descarga Baritone con hash fijado y pasa su ruta: -PbaritoneJar=...
+def baritone = files(providers.gradleProperty('baritoneJar').getOrElse('baritone-sin-indicar.jar'))
+
+dependencies {
+	minecraft 'com.mojang:minecraft:26.3'
+	implementation 'net.fabricmc:fabric-loader:0.20.1'
+	compileOnly baritone
+}
+
+processResources {
+	inputs.property 'version', project.version
+	filesMatching('fabric.mod.json') { expand version: project.version }
+}
+
+tasks.withType(JavaCompile).configureEach { options.release = 25 }
+
+// Cliente real con los jars finales: este mod, el registro pasivo y Baritone.
+tasks.register('benchClient', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+	mods.from baritone, fileTree('../mining-probe/build/26.3/libs') { include '*.jar' }
+	runDir = layout.projectDirectory.dir((findProperty('runDir') ?: 'run') as String)
+	// Las tres primeras son del manifiesto de Mojang; sin ellas 26.3 se cierra al arrancar.
+	jvmArgs.addAll '-XX:StackShadowPages=32', '--enable-native-access=ALL-UNNAMED',
+		'--add-exports', 'java.base/jdk.internal.misc=ALL-UNNAMED',
+		'-Xmx2G', "-Dbench.control=${findProperty('controlPort') ?: 0}"
+	programArgs.addAll '--quickPlayMultiplayer', "127.0.0.1:${findProperty('serverPort') ?: 0}", '--width', '640', '--height', '360'
+}

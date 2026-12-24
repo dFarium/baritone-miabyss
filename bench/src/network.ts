@@ -53,7 +53,7 @@ export async function startNetwork(): Promise<NetworkSimulator> {
   await assertPortsFree([PORTS.client, PORTS.toxiproxyApi]);
   const exe = await ensureArtifact(TOXIPROXY);
   await mkdir(RUNTIME_DIR, { recursive: true });
-  const logPath = join(RUNTIME_DIR, "toxiproxy.log");
+  const logPath = join(RUNTIME_DIR, `toxiproxy-${PORTS.toxiproxyApi}.log`);
   const proxy = launch(exe, ["-host", HOST, "-port", String(PORTS.toxiproxyApi)], RUNTIME_DIR, logPath);
   const stop = async () => { proxy.child.kill(); await waitForExit(proxy, 5_000); };
   try {

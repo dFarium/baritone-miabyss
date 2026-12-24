@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.benchclient.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["ConnectionMixin", "GameModeAccess", "MinecraftMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

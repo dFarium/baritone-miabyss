@@ -14,8 +14,8 @@ const ORE_SEED = 20261223;
 
 export interface Terrain { readonly name: string; readonly box: Box; readonly ores: boolean }
 
-const arena = (x: number, size: number): Box => ({
-  min: { x, y: TOP_Y - LAYER_HEIGHT + 1, z: 0 },
+const arena = (x: number, size: number, height = LAYER_HEIGHT): Box => ({
+  min: { x, y: TOP_Y - height + 1, z: 0 },
   max: { x: x + size - 1, y: TOP_Y, z: size - 1 },
 });
 
@@ -23,6 +23,8 @@ export const TERRAINS = {
   piedra: { name: "piedra", box: arena(0, 48), ores: false },
   sector: { name: "sector", box: arena(96, 16), ores: false },
   mineral: { name: "mineral", box: arena(160, 48), ores: true },
+  /** Varias pasadas: 5 de 3 o 3 de 5. Con 17 de lado queda un carril de 2, como en los 128 reales. */
+  profundo: { name: "profundo", box: arena(240, 17, 15), ores: false },
 } as const satisfies Record<string, Terrain>;
 
 export const volume = ({ min, max }: Box): number =>

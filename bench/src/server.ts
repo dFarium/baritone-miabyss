@@ -70,8 +70,9 @@ export async function startServer(): Promise<BenchServer> {
   // El usuario aceptó el EULA de Minecraft el 2026-12-23.
   await writeFile(join(SERVER_DIR, "eula.txt"), "eula=true\n");
 
+  // El mundo es mínimo: 1 GB basta y permite abrir varias instancias a la vez.
   const logPath = join(SERVER_DIR, "console.log");
-  const server = launch(java, ["-Xms4G", "-Xmx4G", "-jar", jar, "--nogui"], SERVER_DIR, logPath);
+  const server = launch(java, ["-Xms1G", "-Xmx1G", "-jar", jar, "--nogui"], SERVER_DIR, logPath);
   try {
     const rcon = await waitUntilReady(
       "Paper", server, () => Rcon.connect(HOST, PORTS.rcon, password), 180_000, logPath);

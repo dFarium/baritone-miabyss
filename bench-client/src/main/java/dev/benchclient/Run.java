@@ -1,0 +1,129 @@
+package dev.benchclient;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.level.block.Blocks;
+
+/** Una corrida: espera a que las condiciones sean las pedidas, mide durante la ventana y entrega los ticks. */
+final class Run {
+	private static final int READY_TIMEOUT_TICKS = 300;
+	/** El jugador debe llevar un momento quieto en el suelo: al aterrizar, cliente y servidor pueden discrepar. */
+	private static final int SETTLED_TICKS = 10;
+
+	private final Control control;
+	private final Controller controller;
+	private final Path output;
+	/** Identifica la corrida: un aviso tardío de otra no debe confundirse con el de esta. */
+	private final String id;
+	private final long durationNanos;
+	private final boolean haste;
+	private final List<String> ticks = new ArrayList<>();
+	private int waited;
+	private int settled;
+	private long startNanos;
+	private boolean started;
+	private boolean finished;
+
+	Run(JsonObject message, Control control) {
+		this.control = control;
+		JsonArray b = message.getAsJsonArray("box");
+		Area area = new Area(b.get(0).getAsInt(), b.get(1).getAsInt(), b.get(2).getAsInt(),
+			b.get(3).getAsInt(), b.get(4).getAsInt(), b.get(5).getAsInt());
+		haste = message.get("haste").getAsBoolean();
+		id = message.get("id").getAsString();
+		output = Path.of(message.get("output").getAsString());
+		durationNanos = (long) (message.get("seconds").getAsDouble() * 1e9);
+		String name = message.get("controller").getAsString();
+		controller = switch (name) {
+			case "rafaga" -> new BurstController(area, control);
+			case "propio" -> new LaneController(area, message.get("width").getAsInt(), message.get("height").getAsInt());
+			case "baritone-base" -> new BaritoneController(area, false);
+			case "baritone-ajustado" -> new BaritoneController(area, true);
+			default -> throw new IllegalArgumentException("Controlador desconocido: " + name);
+		};
+	}
+
+	void before(Minecraft mc) {
+		if (mc.player == null || mc.level == null || mc.gameMode == null) throw new IllegalStateException("Fuera del servidor");
+		if (mc.getCurrentServer() == null || !mc.getCurrentServer().ip.startsWith("127.0.0.1:")) {
+			throw new IllegalStateException("Solo se permite 127.0.0.1");
+		}
+		if (!started) {
+			if (!settled(mc.player)) return;
+			started = true;
+			BenchClient.SENT.set(0);
+			startNanos = System.nanoTime();
+			controller.start(mc);
+		}
+		controller.tick(mc);
+	}
+
+	private boolean settled(LocalPlayer player) {
+		if (++waited > READY_TIMEOUT_TICKS) throw new IllegalStateException("Las condiciones de inicio no se cumplieron");
+		BlockPos below = player.blockPosition().below();
+		float progress = Blocks.STONE.defaultBlockState().getDestroyProgress(player, player.level(), below);
+		boolean expected = player.level().getBlockState(below).is(Blocks.STONE) && player.onGround()
+			&& hasteLevel(player) == (haste ? 2 : 0) && (haste ? progress >= 1 : progress > 0.7 && progress < 1);
+		settled = expected ? settled + 1 : 0;
+		return settled >= SETTLED_TICKS;
+	}
+
+	void after(Minecraft mc) {
+		if (!started || mc.player == null || mc.gameMode == null) return;
+		long now = System.nanoTime();
+		LocalPlayer player = mc.player;
+		JsonObject tick = new JsonObject();
+		tick.addProperty("tNanos", now);
+		JsonArray pos = new JsonArray();
+		pos.add(player.getX());
+		pos.add(player.getY());
+		pos.add(player.getZ());
+		tick.add("pos", pos);
+		tick.addProperty("onGround", player.onGround());
+		tick.addProperty("haste", hasteLevel(player));
+		tick.addProperty("destroying", mc.gameMode.isDestroying());
+		tick.addProperty("sent", BenchClient.SENT.getAndSet(0));
+		tick.addProperty("activity", controller.activity(mc));
+		ticks.add(tick.toString());
+		boolean complete = controller.finished();
+		if (now - startNanos < durationNanos && !complete) return;
+
+		controller.stop(mc);
+		finished = true;
+		try {
+			Files.write(output, ticks);
+		} catch (IOException error) {
+			throw new UncheckedIOException(error);
+		}
+		JsonObject done = Control.message("done");
+		done.addProperty("id", id);
+		done.addProperty("complete", complete);
+		done.addProperty("startNanos", startNanos);
+		done.addProperty("endNanos", now);
+		control.send(done);
+	}
+
+	private static int hasteLevel(LocalPlayer player) {
+		var effect = player.getEffect(MobEffects.HASTE);
+		return effect == null ? 0 : effect.getAmplifier() + 1;
+	}
+
+	void abort(Minecraft mc) {
+		if (started && !finished) controller.stop(mc);
+	}
+
+	boolean finished() {
+		return finished;
+	}
+}
