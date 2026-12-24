@@ -45,6 +45,19 @@ class WorkerTest {
 	}
 
 	@Test
+	void haltSueltaAunqueLaTareaNoPuedaYNoQuedaOciosoHastaQueFrena() {
+		worker.add(mining);
+		tick();
+		mining.canYield = false;
+		mining.released = false;
+		worker.halt();
+		assertEquals(false, worker.idle());
+		assertEquals(null, worker.current());
+		mining.released = true;
+		assertEquals(true, worker.idle());
+	}
+
+	@Test
 	void esperaAQuePuedaSoltarse() {
 		worker.add(mining);
 		assertEquals(List.of("toma excava", "excava"), tick());

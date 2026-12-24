@@ -30,6 +30,13 @@ final class MineTask implements Task {
 		z = saved.z();
 	}
 
+	/** Antes de empezar: hasta dónde ir andando. */
+	void startAt(double x, double y, double z) {
+		this.x = x;
+		this.y = y;
+		this.z = z;
+	}
+
 	SavedState save(String deposit) {
 		return lanes.save(x, y, z, deposit);
 	}

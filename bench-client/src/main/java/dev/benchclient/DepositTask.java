@@ -6,7 +6,10 @@ import dev.benchclient.core.Task;
 import dev.benchclient.core.Transfer;
 import dev.benchclient.core.Worker;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
@@ -30,8 +33,12 @@ final class DepositTask implements Task, Transfer.Chest {
 	record Depot(BlockPos chest, double x, double y, double z) {}
 
 	private final Minecraft mc;
-	private final LaneController lanes;
+	/** La excavación en curso, o null: acota el último paso del camino. */
+	private LaneController lanes;
 	private final Depot depot;
+	/** Lo entregado en cada viaje, por nombre de objeto. */
+	private Consumer<Map<String, Integer>> onDelivered = items -> {};
+	private Map<String, Integer> before;
 	/** Motivo del depósito pendiente, o null. */
 	private String reason;
 	private Travel travel;
@@ -45,6 +52,14 @@ final class DepositTask implements Task, Transfer.Chest {
 		this.mc = mc;
 		this.lanes = lanes;
 		this.depot = depot;
+	}
+
+	void lanes(LaneController lanes) {
+		this.lanes = lanes;
+	}
+
+	void onDelivered(Consumer<Map<String, Integer>> action) {
+		onDelivered = action;
 	}
 
 	/** Pide un depósito; si ya hay uno pendiente, vale ese. */
@@ -111,6 +126,7 @@ final class DepositTask implements Task, Transfer.Chest {
 			if (!travel.tick(mc, lanes)) return;
 			travel = null;
 			transfer = new Transfer(this);
+			before = counts();
 			return;
 		}
 		Walker.stop(mc);
@@ -122,6 +138,10 @@ final class DepositTask implements Task, Transfer.Chest {
 		}
 		note = new JsonObject();
 		note.addProperty("stacks", transfer.delivered());
+		Map<String, Integer> delivered = new LinkedHashMap<>(before);
+		counts().forEach((item, count) -> delivered.merge(item, -count, Integer::sum));
+		delivered.values().removeIf(count -> count <= 0);
+		onDelivered.accept(delivered);
 		transfer = null;
 		reason = null;
 		announced = false;
@@ -179,6 +199,14 @@ final class DepositTask implements Task, Transfer.Chest {
 		var items = mc.player.getInventory().getNonEquipmentItems();
 		for (int slot = 0; slot < items.size(); slot++) add(stacks, slot, items.get(slot));
 		return stacks;
+	}
+
+	private Map<String, Integer> counts() {
+		Map<String, Integer> counts = new LinkedHashMap<>();
+		for (ItemStack item : mc.player.getInventory().getNonEquipmentItems()) {
+			if (!item.isEmpty()) counts.merge(item.typeHolder().getRegisteredName(), item.getCount(), Integer::sum);
+		}
+		return counts;
 	}
 
 	private int free() {
