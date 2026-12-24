@@ -1,6 +1,7 @@
 package dev.miningprobe;
 
 import com.google.gson.JsonObject;
+import java.util.concurrent.atomic.AtomicInteger;
 import dev.miningprobe.mixin.GameModeAccess;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.SharedConstants;
@@ -19,6 +20,8 @@ public final class Sampler {
 	/** Se sigue muestreando un poco después de minar, para ver el final de cada secuencia. */
 	private static final int ACTIVE_TICKS = 100;
 
+	/** Paquetes que el juego envió desde el tick anterior. Solo se cuentan. */
+	static final AtomicInteger SENT = new AtomicInteger();
 	static volatile int ownId = Integer.MIN_VALUE;
 	private static volatile Vec3 position;
 	private static volatile long lastBreakTick = Long.MIN_VALUE / 2;
@@ -33,6 +36,7 @@ public final class Sampler {
 
 	public static void endTick(Minecraft mc) {
 		ProbeLog.clientTick++;
+		int sent = SENT.getAndSet(0);
 		LocalPlayer player = mc.player;
 		if (player == null || mc.level == null) {
 			position = null;
@@ -47,7 +51,7 @@ public final class Sampler {
 				Compat.showLocalMessage(player, Component.literal("[mining-probe] registrando en esta PC"));
 			}
 			EntityScout.tick(mc.level, player);
-			if (ProbeLog.clientTick - lastBreakTick <= ACTIVE_TICKS || mc.options.keyAttack.isDown()) tick(mc, player);
+			if (ProbeLog.clientTick - lastBreakTick <= ACTIVE_TICKS || mc.options.keyAttack.isDown()) tick(mc, player, sent);
 		});
 	}
 
@@ -65,7 +69,7 @@ public final class Sampler {
 		ProbeLog.write(e);
 	}
 
-	private static void tick(Minecraft mc, LocalPlayer player) {
+	private static void tick(Minecraft mc, LocalPlayer player, int sent) {
 		JsonObject e = ProbeLog.event("tick");
 		e.add("pos", Describe.vec(player.position()));
 		e.addProperty("onGround", player.onGround());
@@ -73,6 +77,7 @@ public final class Sampler {
 		e.addProperty("attack", mc.options.keyAttack.isDown());
 		e.addProperty("screen", Compat.screenOpen(mc));
 		e.addProperty("fps", mc.getFps());
+		e.addProperty("sent", sent);
 		haste(e, player);
 		if (mc.gameMode != null) {
 			GameModeAccess mode = (GameModeAccess) mc.gameMode;

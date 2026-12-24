@@ -124,7 +124,7 @@ await installPlugin(true);
 const ownHashes = Object.fromEntries(await Promise.all([
   join(SERVER_DIR, "plugins", "bench-probe.jar"),
   join(CLIENT_DIR, "build", "libs", "bench-client-0.1.0.jar"),
-  join(PROBE_DIR, "build", "26.3", "libs", "mining-probe-mc26.3-0.1.1.jar"),
+  join(PROBE_DIR, "build", "26.3", "libs", "mining-probe-mc26.3-0.1.2.jar"),
 ].map(async (path) => [basename(path), createHash("sha256").update(await readFile(path)).digest("hex")] as const)));
 
 const probe = new ProbeTail();

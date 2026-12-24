@@ -51,7 +51,8 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 
 - [x] 0 roturas fuera del área.
 - [x] Paquetes frente a Baritone: 73,6 por segundo contra 51,9, pero 3,8 por bloque contra 6,0.
-- [ ] Comparar con los paquetes de un jugador a mano. Es el requisito real: ninguno envía más que un jugador normal.
+- [x] Paquetes frente al usuario minando a mano: 70,3 por segundo en el peor tramo contra 77,0. Muestra corta, de 16 s.
+- [ ] Ampliar esa muestra a 1 o 2 minutos.
 - [x] **Varias pasadas seguidas**, con 0 restos en 4.335 bloques. Probado, en un terreno de más de 3 de alto. El área real son 49 pasadas de 3, o 30 de 5.
 - [~] **Pasadas de 5 de alto**: funcionan y ahorran un 36 % de camino; faltan 2 repeticiones (pedido del usuario): 147 son 29 pasadas de 5 y una de 2. Se comparan con las de 3 en 17 × 17 × 15 (fase `H`).
 - [x] Área cuyo ancho no es múltiplo de 3: en 128 queda un carril de 2. El terreno de 17 lo cubre.

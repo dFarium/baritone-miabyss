@@ -26,7 +26,20 @@ Todas las corridas son válidas, 3 por escenario, con 4 instancias a la vez. Dat
 | `propio` | 73,6 | 3,8 |
 | `baritone-ajustado` | 51,9 | 6,0 |
 
-El controlador propio envía un 42 % más por segundo, porque rompe más del doble, pero un 37 % menos por bloque. **No está comprobado que envíe menos que un jugador normal**: falta medir a una persona minando.
+El controlador propio envía un 42 % más por segundo, porque rompe más del doble, pero un 37 % menos por bloque. 
+
+### Frente a una persona
+
+El usuario minó a mano 16 s seguidos con Haste II en el servidor real (1.21.11, con su modpack). `mining-probe` 0.1.2 solo contó los paquetes. Registro: `2026-12-23_22-20-03.jsonl`, en su instancia.
+
+| | Paquetes por segundo | Por tick: mediana, p95, máximo | Roturas/s |
+|---|---:|---:|---:|
+| Usuario a mano, 16 s | **77,0** | 4, 5, 7 | 13,1 |
+| `propio` 3 × 5, peor tramo de 16 s | **70,3** | 3, 4, 6 | — |
+| `propio` 3 × 5, corrida completa | 67,6 | | 18,9 |
+| `propio` 3 × 3, peor tramo de 16 s | 75,0 | 4, 4, 6 | — |
+
+En esta muestra, un worker envía menos paquetes que el usuario minando a mano. Es una sola muestra corta, con otra versión del juego y otros mods. Se comparan cantidades, no tipos ni tamaños. El requisito vale por worker: 8 a la vez suman 8 veces esa cifra.
 
 ## La ventana importa con Baritone
 

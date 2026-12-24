@@ -154,6 +154,7 @@ public final class PacketTap {
 	}
 
 	public static void outbound(Packet<?> packet) {
+		Sampler.SENT.incrementAndGet();
 		ProbeLog.guard(() -> handleOutbound(packet));
 	}
 
