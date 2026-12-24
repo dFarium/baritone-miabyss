@@ -7,7 +7,7 @@ Fecha: 2026-12-24. Programado y probado con workers simulados; sin conectar toda
 - **PostgreSQL guarda el estado de todo.** Solo el orquestador se conecta a él.
 - **Los workers hablan con el orquestador** por WebSocket, nunca con la base de datos.
 - El worker trabaja solo dentro de su sector: no recibe órdenes por bloque.
-- .NET 10, ASP.NET Core Minimal API y Npgsql, sin ORM. El orquestador escucha solo en 127.0.0.1.
+- .NET 10, ASP.NET Core Minimal API y **Entity Framework Core** (decisión del usuario, 2026-12-24, por seguridad; antes era SQL directo con Npgsql). Todo acceso va por EF. Donde EF no puede expresar un bloqueo de fila (`FOR UPDATE`), se usa su SQL interpolado, que convierte cada valor en parámetro. Las variantes que aceptan texto suelto (`FromSqlRaw`, `ExecuteSqlRaw`) quedan prohibidas y una prueba lo comprueba. *Cambio en curso.* El orquestador escucha solo en 127.0.0.1.
 
 ## Unidad de trabajo
 

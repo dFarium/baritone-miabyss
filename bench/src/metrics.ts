@@ -22,6 +22,8 @@ export interface ClientTick {
 export interface ServerEvent { readonly type: string; readonly pos: readonly [number, number, number]; readonly cancelled?: boolean; readonly state?: string; readonly player?: string;
   /** Reloj monótono del equipo, el mismo que usan los ticks del cliente. */
   readonly tNanos?: number;
+  /** Reloj de pared en milisegundos, para cruzar con la base del orquestador. */
+  readonly ms?: number;
   /** En `pickup` y `deposit`. */
   readonly item?: string; readonly amount?: number }
 

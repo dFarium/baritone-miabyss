@@ -16,7 +16,7 @@ export const PASS_HEIGHT = 5;
 
 export interface Terrain { readonly name: string; readonly box: Box; readonly ores: boolean }
 
-const arena = (x: number, size: number, height = LAYER_HEIGHT, depth = size): Box => ({
+export const arena = (x: number, size: number, height = LAYER_HEIGHT, depth = size): Box => ({
   min: { x, y: TOP_Y - height + 1, z: 0 },
   max: { x: x + size - 1, y: TOP_Y, z: depth - 1 },
 });

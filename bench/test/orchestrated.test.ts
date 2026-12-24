@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ServerEvent } from "../src/metrics.ts";
+import { evaluateOrchestrated, orchestratedTerrain, parseSectors, type AssignmentRow, type OrchestratedData, type SectorRow } from "../src/orchestrated.ts";
+
+/** Dos pisos de un sector: caja x 448..463, y 56..62, z 0..15. */
+const { box } = orchestratedTerrain(1, 1, 7);
+const row = (id: number, layer: number, kind: "mine" | "verify", from: number, to: number, extra: Partial<AssignmentRow> = {}): AssignmentRow =>
+  ({ id, worker: "W1", layer, ix: 0, iz: 0, generation: id, kind, from, to, end: "completed", ...extra });
+const broke = (ms: number, y: number, player = "W1", x = 450): ServerEvent => ({ type: "break", pos: [x, y, 3], player, ms, cancelled: false });
+const sectors: SectorRow[] = [0, 1].map((layer) => ({ layer, ix: 0, iz: 0, status: "verified", reworkCount: 0 }));
+const good: OrchestratedData = {
+  box, test: "ninguna", cutWorker: null, interrupted: false, projectStatus: "completed", sectors,
+  assignments: [row(1, 0, "mine", 1_000, 5_000), row(2, 0, "verify", 5_000, 6_000), row(3, 1, "mine", 6_000, 9_000), row(4, 1, "verify", 9_000, 9_500)],
+  server: [broke(2_000, 62), broke(5_300, 58), broke(7_000, 57)],
+  drops: { "minecraft:cobblestone": 3 }, collected: { "minecraft:cobblestone": 3 }, ground: {}, despawned: {}, left: 0,
+  workers: [{ name: "W1", ticks: [{ tNanos: 0, onGround: true, haste: 2, destroying: false, activity: "", sent: 2, state: "WAITING" }] }],
+};
+
+test("la caja se alinea con los sectores de 16 y el alto se reparte hacia abajo", () => {
+  assert.deepEqual(orchestratedTerrain(2, 1, 7).box, { min: { x: 448, y: 56, z: 0 }, max: { x: 479, y: 62, z: 15 } });
+  assert.deepEqual(parseSectors("2x2"), { columns: 2, rows: 2 });
+  assert.throws(() => parseSectors("2"));
+});
+
+test("una corrida limpia es válida; la rotura que llega tarde entra en la tolerancia", () => {
+  const result = evaluateOrchestrated(good);
+  assert.deepEqual(result.motivos, []);
+  assert.equal(result.repasos, 2);
+  assert.deepEqual(result.workers, [{ nombre: "W1", roturas: 3, paquetesPorSegundo: 40, segundosEsperando: 0.05 }]);
+});
+
+test("rotura sin asignación: de otro worker, en un repaso, fuera de plazo o fuera del área", () => {
+  const result = evaluateOrchestrated({ ...good, server: [broke(2_000, 62, "W2"), broke(5_600, 62), broke(800, 62), broke(2_000, 62, "W1", 440)] });
+  assert.equal(result.sinAsignacion, 3);
+  assert.equal(result.fueraDelArea, 1);
+});
+
+test("piso adelantado: romper o recibir el de abajo antes de cerrar el de arriba", () => {
+  const result = evaluateOrchestrated({
+    ...good, assignments: [...good.assignments.slice(0, 2), row(3, 1, "mine", 5_500, 9_000), good.assignments[3]!], server: [broke(5_700, 57)],
+  });
+  assert.equal(result.pisoAdelantado, 1);
+  assert.ok(result.motivos.some((m) => m.includes("antes de cerrar el piso anterior")));
+});
+
+test("sector doble y reasignaciones; con corte se admite una sola, la del worker cortado", () => {
+  const twice = evaluateOrchestrated({ ...good, assignments: [...good.assignments, row(5, 0, "mine", 2_000, 3_000, { worker: "W2", end: "stopped" })] });
+  assert.ok(twice.motivos.some((m) => m.includes("en dos manos")));
+  assert.ok(twice.motivos.some((m) => m.includes("reasignación inesperada")));
+  const assignments = [row(9, 0, "mine", 200, 900, { end: "expired" }), ...good.assignments];
+  assert.deepEqual(evaluateOrchestrated({ ...good, test: "corte", cutWorker: "W1", interrupted: true, assignments }).motivos, []);
+  assert.equal(evaluateOrchestrated({ ...good, test: "corte", cutWorker: "W2", interrupted: true, assignments }).motivos.length, 1);
+});
+
+test("restos, objetos perdidos, sector sin verificar y prueba sin hacer", () => {
+  const result = evaluateOrchestrated({
+    ...good, test: "corte", left: 4, collected: { "minecraft:cobblestone": 2 }, projectStatus: "running",
+    sectors: [sectors[0]!, { ...sectors[1]!, status: "mined" }],
+  });
+  for (const text of ["quedan 4 bloques", "recogidos 2 de 3", "sin verificar", "no se llegó a hacer", "quedó \"running\""]) {
+    assert.ok(result.motivos.some((m) => m.includes(text)), `${text}: ${result.motivos.join("; ")}`);
+  }
+});

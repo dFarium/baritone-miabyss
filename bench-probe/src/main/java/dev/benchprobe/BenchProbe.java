@@ -279,6 +279,7 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 		json.addProperty("type", type);
 		json.addProperty("tick", getServer().getCurrentTick() - run.startTick);
 		json.addProperty("tNanos", System.nanoTime());
+		json.addProperty("ms", System.currentTimeMillis());
 		JsonArray pos = new JsonArray();
 		pos.add(location.getBlockX());
 		pos.add(location.getBlockY());

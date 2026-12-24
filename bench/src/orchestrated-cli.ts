@@ -1,0 +1,424 @@
+import { createHash } from "node:crypto";
+import { rmSync } from "node:fs";
+import { appendFile, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { ensureArtifact } from "./artifacts.ts";
+import { ClientChannel } from "./channel.ts";
+import { BARITONE, BENCH_DIR, flag, PORTS } from "./config.ts";
+import { buildAll, CLIENT_DIR, clientCommand, configureClient, gradle, installPlugin } from "./gradle.ts";
+import { countItems, DRAINED, PICKAXE } from "./kit.ts";
+import { watchMemory } from "./memory.ts";
+import { parseClear, type ClientTick, type ItemCounts, type PluginSummary, type ServerEvent } from "./metrics.ts";
+import { PROFILES, startNetwork } from "./network.ts";
+import { evaluateOrchestrated, LAYER, ORCHESTRATED_TESTS, orchestratedTerrain, parseSectors, SECTOR, TOLERANCE_AFTER_MS, TOLERANCE_BEFORE_MS,
+  type AssignmentRow, type OrchestratedTest, type SectorRow } from "./orchestrated.ts";
+import { buildOrchestrator, launchSim, startStack, type Stack } from "./orchestrator-stack.ts";
+import { launch, waitForExit, type ManagedProcess } from "./process.ts";
+import { findJava, startServer, type BenchServer } from "./server.ts";
+import { gameCommand, MAX_WORKERS } from "./team.ts";
+import { countSolid, prepareTerrain, prepareWorld, volume } from "./terrain.ts";
+import { parseVariant, variantDir } from "./variants.ts";
+
+/**
+ * Workers con el controlador `orquestado` contra el orquestador real (docs/12).
+ * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador] [--rep=1] [--segundos=tope].
+ * Con --ensayo no abre Minecraft: usa `SimMain` como cliente, para probar el montaje.
+ */
+const count = Number(flag("workers") ?? 1);
+if (!Number.isInteger(count) || count < 1 || count > MAX_WORKERS) throw new Error(`--workers debe estar entre 1 y ${MAX_WORKERS}`);
+const { columns, rows } = parseSectors(flag("sectores") ?? "2x1");
+const height = Number(flag("alto") ?? LAYER);
+if (!Number.isInteger(height) || height < 1 || height > 40) throw new Error("--alto debe estar entre 1 y 40");
+const test = (flag("prueba") ?? "ninguna") as OrchestratedTest;
+if (!ORCHESTRATED_TESTS.includes(test)) throw new Error(`--prueba debe ser ${ORCHESTRATED_TESTS.join(", ")}`);
+const repeats = Number(flag("rep") ?? 1);
+const rehearsal = process.argv.includes("--ensayo");
+const layers = Math.ceil(height / LAYER);
+const seconds = Number(flag("segundos") ?? 300 + Math.ceil(150 * columns * rows * layers / count));
+const terrain = orchestratedTerrain(columns, rows, height);
+const variant = parseVariant(flag("variante") ?? "cartridge-orey");
+if (!variant.probe) throw new Error(`bench:orq necesita bench-probe, que ${variant.id} no admite`);
+const serverDir = variantDir(variant);
+const PROFILE = PROFILES["245"];
+/** Sin que avance nada en este tiempo, la corrida se da por atascada. */
+const STALL_SECONDS = 120;
+/** Cada cuánto se vacían los inventarios por RCON: dos sectores no caben en uno. */
+const DRAIN_SECONDS = 5;
+/** En el ensayo, lo que tarda el simulador en un sector y lo que tarda en "reabrirse el juego". */
+const SIM_SECTOR_SECONDS = 6;
+const SIM_REOPEN_SECONDS = 16;
+
+const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
+const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${test !== "ninguna" ? `-${test}` : ""}`);
+const tokens = join(session, "tokens");
+await mkdir(tokens, { recursive: true });
+const removeTokens = () => rmSync(tokens, { recursive: true, force: true });
+process.once("exit", removeTokens);
+
+/** Ctrl+C cancela la corrida y deja que el cierre normal haga lo suyo; a la segunda, se sale ya. */
+let cancel: (error: Error) => void;
+const interrupted = new Promise<never>((_, reject) => { cancel = reject; });
+interrupted.catch(() => undefined);
+let signals = 0;
+for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"] as const) {
+  process.on(signal, () => {
+    if (++signals > 1) process.exit(130);
+    console.error("Cancelado: cerrando todo. Otra vez para salir sin esperar.");
+    cancel(new Error("cancelado por el usuario"));
+  });
+}
+
+interface Worker {
+  readonly name: string;
+  readonly token: string;
+  readonly channel: ClientChannel;
+  readonly gameDir: string;
+  port: number;
+  game: ManagedProcess | null;
+  sim: ReturnType<typeof launchSim> | null;
+  logs: string[];
+}
+
+const workers: Worker[] = Array.from({ length: count }, (_, i) => ({
+  name: `W${i + 1}`, token: join(tokens, `W${i + 1}.token`), channel: new ClientChannel(), gameDir: join(CLIENT_DIR, `run-team-W${i + 1}`),
+  port: 0, game: null, sim: null, logs: [],
+}));
+
+const baritone = await ensureArtifact(BARITONE);
+const orchestratorDll = await buildOrchestrator();
+const java = await findJava();
+let template: string[] = [];
+let classpath = "";
+const hashes: Record<string, string> = {};
+if (rehearsal) {
+  const build = await gradle(CLIENT_DIR, "simClasspath", `-PbaritoneJar=${baritone}`);
+  if (await build.exit !== 0) throw new Error(`No compila bench-client:\n${build.output().slice(-4_000)}`);
+  classpath = await readFile(join(CLIENT_DIR, "build", "sim-classpath.txt"), "utf8");
+} else {
+  await buildAll(baritone);
+  await installPlugin(serverDir, true);
+  template = await clientCommand(baritone, join(session, "client-command.json"),
+    "-PcontrolPort=0", `-PserverPort=${PORTS.client}`, "-PrunDir=run-team-template");
+  for (const path of [join(serverDir, "plugins", "bench-probe.jar"), join(CLIENT_DIR, "build", "libs", "bench-client-0.1.0.jar")]) {
+    hashes[basename(path)] = createHash("sha256").update(await readFile(path)).digest("hex");
+  }
+}
+
+let server: BenchServer | null = null;
+let network: Awaited<ReturnType<typeof startNetwork>> | null = null;
+let stack: Stack | null = null;
+let memory: ReturnType<typeof watchMemory> | null = null;
+/** Comando del servidor; en el ensayo no hay servidor y no se llama. */
+const rcon = (command: string) => server!.rcon.command(command);
+
+async function startGame(w: Worker): Promise<void> {
+  const ready = w.channel.expect("ready", 600_000);
+  const [program, ...args] = gameCommand(template, w.port, w.gameDir, w.name);
+  const log = join(w.gameDir, w.logs.length ? `console-${w.logs.length + 1}.log` : "console.log");
+  w.logs.push(log);
+  const game = launch(program!, args, w.gameDir, log);
+  w.game = game;
+  void game.exited.then(() => { if (w.game === game) w.channel.fail(`el juego de ${w.name} se cerró; ver ${log}`); });
+  await ready;
+}
+
+interface View {
+  readonly status: string;
+  readonly layers: readonly { readonly number: number; readonly sectors: readonly { readonly ix: number; readonly iz: number; readonly status: string; readonly reworkCount: number; readonly blocksCleared: number }[] }[];
+}
+
+const sectorRows = (view: View): SectorRow[] => view.layers.flatMap((l) => l.sectors.map((s) => ({ layer: l.number, ...s })));
+
+const assignmentsSql = (project: number) => `
+SELECT coalesce(json_agg(json_build_object('id', a.id, 'worker', w.name, 'layer', l.number, 'ix', s.ix, 'iz', s.iz,
+  'generation', a.generation, 'kind', a.kind, 'from', extract(epoch from a.created_at) * 1000,
+  'to', extract(epoch from a.ended_at) * 1000, 'end', a.end_reason) ORDER BY a.id), '[]')
+FROM assignments a JOIN sectors s ON s.id = a.sector_id JOIN layers l ON l.id = s.layer_id JOIN workers w ON w.id = a.worker_id
+WHERE l.project_id = ${Number(project)}`;
+
+/** Los ticks escritos; un juego matado puede dejar la última línea a medias. */
+async function readTicks(path: string): Promise<ClientTick[]> {
+  const lines = (await readFile(path, "utf8").catch(() => "")).split("\n");
+  lines.pop();
+  return lines.map((l) => JSON.parse(l) as ClientTick);
+}
+
+async function runOnce(name: string): Promise<boolean> {
+  const dir = join(session, name);
+  await mkdir(dir, { recursive: true });
+  const { box } = terrain;
+  const top = box.max.y + 1;
+  const orchestrator = stack!;
+
+  if (!rehearsal) {
+    for (const w of workers) {
+      for (const command of [`tp ${w.name} ${box.min.x + 8} ${top} -40 0 0`, `effect clear ${w.name}`, `clear ${w.name}`]) await rcon(command);
+    }
+    await sleep(500);
+    await prepareTerrain(server!.rcon, terrain);
+    await rcon("gamerule block_drops true");
+    for (const [i, w] of workers.entries()) {
+      // Repartidos por las esquinas de la caja, arriba: desde ahí se puede empezar cualquier sector.
+      const x = i % 2 === 0 ? box.min.x + 2.5 : box.max.x - 1.5;
+      const z = i % 4 < 2 ? box.min.z + 1.5 : box.max.z - 0.5;
+      for (const command of [
+        `gamemode survival ${w.name}`, `tp ${w.name} ${x} ${top} ${z} 0 0`, `item replace entity ${w.name} hotbar.0 with ${PICKAXE}`,
+        `effect give ${w.name} minecraft:saturation infinite 0 true`, `effect give ${w.name} minecraft:haste ${seconds + 600} 1`,
+      ]) await rcon(command);
+    }
+    await rcon("bench stop");
+    const started = await rcon(`bench start ${name}`);
+    if (!started.startsWith("ok")) throw new Error(`bench start: ${started}`);
+  }
+
+  const { id: project } = await orchestrator.api<{ id: number }>("POST", "/projects", {
+    name, box: { min: box.min, max: box.max }, sectorSize: SECTOR, layerHeight: LAYER, activeWorkers: count,
+  });
+
+  /** Fallos de los clientes: su aviso de error o su cierre. */
+  let clientFail: (error: Error) => void;
+  const clientFailed = new Promise<never>((_, reject) => { clientFail = reject; });
+  clientFailed.catch(() => undefined);
+  const tickFiles = workers.map((w) => [join(dir, `client-ticks-${w.name}.jsonl`)]);
+  const openSim = (w: Worker) => {
+    w.sim = launchSim(java, classpath, [orchestrator.address, w.token, join(dir, `pendientes-${w.name}.json`), join(dir, "terreno"), String(SIM_SECTOR_SECONDS)],
+      () => clientFail(new Error(`${w.name}: el simulador se cerró`)));
+  };
+  const order = (w: Worker, i: number) => w.channel.send({
+    type: "run", id: name, controller: "orquestado", server: orchestrator.address, tokenFile: w.token,
+    state: join(dir, `pendientes-${w.name}.json`), haste: true, seconds: seconds + 300, output: tickFiles[i]!.at(-1)!, resume: true,
+  });
+  for (const [i, w] of workers.entries()) {
+    if (rehearsal) openSim(w);
+    else {
+      // El cliente no envía `done` hasta agotar su tiempo: esta espera solo sirve para enterarse si falla.
+      w.channel.expect("done", (seconds + 600) * 1_000, name)
+        .then(() => clientFail(new Error(`${w.name}: el cliente dio la corrida por terminada`)), (error: Error) => clientFail(new Error(`${w.name}: ${error.message}`)));
+      order(w, i);
+    }
+  }
+
+  let failure: Error | null = null;
+  let done = false;
+  let interruptedDone = false;
+  let cutWorker: string | null = null;
+  const removed = workers.map((): Record<string, number> => ({}));
+  const drain = async () => {
+    for (const [i, w] of workers.entries()) {
+      for (const type of DRAINED) removed[i]![type] = (removed[i]![type] ?? 0) + parseClear(await rcon(`clear ${w.name} ${type}`));
+    }
+  };
+
+  /** Mata el juego a mitad de su sector y lo vuelve a abrir con los mismos pendientes. */
+  const cut = async (w: Worker, i: number) => {
+    cutWorker = w.name;
+    if (rehearsal) {
+      await w.sim!.kill();
+      await appendFile(join(dir, `client-${w.name}.log`), w.sim!.output());
+      await sleep(SIM_REOPEN_SECONDS * 1_000);
+      openSim(w);
+      return;
+    }
+    const game = w.game!;
+    w.game = null;
+    w.channel.detach();
+    game.child.kill();
+    await game.exited;
+    tickFiles[i]!.push(join(dir, `client-ticks-${w.name}-2.jsonl`));
+    await startGame(w);
+    order(w, i);
+  };
+
+  const drive = async () => {
+    // Con todos conectados antes de empezar, cada uno recibe su sector y nadie se queda arriba para repasar.
+    for (const deadline = performance.now() + 60_000; ;) {
+      if (done) return;
+      const connected = await orchestrator.api<{ name: string; connected: boolean }[]>("GET", "/workers");
+      if (workers.every((w) => connected.some((c) => c.name === w.name && c.connected))) break;
+      if (performance.now() > deadline) throw new Error("no se conectaron todos los workers en 60 s");
+      await sleep(500);
+    }
+    await sleep(3_000);
+    await orchestrator.api("POST", `/projects/${project}/start`);
+    const start = performance.now();
+    let last = "";
+    let lastChange = start;
+    let drained = start;
+    let interruption: Promise<void> | null = null;
+    let interruptionError: unknown = null;
+    for (;;) {
+      if (interruptionError) throw interruptionError;
+      // Mientras el orquestador se reinicia, la API no responde.
+      const view = await orchestrator.api<View>("GET", `/projects/${project}`).catch(() => null);
+      const status = rehearsal ? null : JSON.parse(await rcon("bench status")) as { players: Record<string, { breaks: number; picked: number }>; msptP95: number };
+      const elapsed = Math.round((performance.now() - start) / 1e3);
+      if (view) {
+        const sectors = sectorRows(view);
+        if (view.status === "completed" && (interruption !== null) === (test !== "ninguna")) break;
+        if (view.status === "completed") throw new Error(`el proyecto terminó sin llegar a hacer la prueba "${test}"`);
+        const signature = JSON.stringify([status?.players, view.layers.map((l) => l.sectors.map((s) => [s.status, s.blocksCleared]))]);
+        if (signature !== last) {
+          last = signature;
+          lastChange = performance.now();
+          const line = { segundos: elapsed, sectores: sectors.map((s) => s.status), ...status };
+          await appendFile(join(dir, "progreso.jsonl"), JSON.stringify(line) + "\n");
+        }
+        // A mitad del segundo sector con un solo worker, para que haya entrado por un vecino; si no, del primero.
+        const half = volume(box) / (columns * rows * layers) * (count === 1 && columns * rows * layers > 1 ? 1.5 : 0.5);
+        const due = rehearsal ? sectors.some((s) => s.status === "mining") && elapsed >= 2 : (status!.players[workers[0]!.name]?.breaks ?? 0) >= half;
+        if (test !== "ninguna" && !interruption && due) {
+          console.log(`  ${test} a los ${elapsed} s`);
+          interruption = (test === "corte" ? cut(workers[0]!, 0) : orchestrator.restart())
+            .then(() => { interruptedDone = true; }, (error: unknown) => { interruptionError = error; });
+        }
+        if (elapsed % 20 === 0) console.log(`  ${elapsed} s | ${sectors.filter((s) => s.status === "verified").length}/${sectors.length} verificados, ${sectors.filter((s) => s.status === "mining" || s.status === "verifying").length} en curso | roturas ${Object.values(status?.players ?? {}).reduce((sum, p) => sum + p.breaks, 0)}`);
+      }
+      if (elapsed > seconds) throw new Error(`agotó el tope de ${seconds} s sin completar el proyecto`);
+      if (performance.now() - lastChange > STALL_SECONDS * 1_000) throw new Error(`atascado: ${STALL_SECONDS} s sin que avance nada`);
+      if (!rehearsal && performance.now() - drained >= DRAIN_SECONDS * 1_000) {
+        drained = performance.now();
+        await drain();
+      }
+      await sleep(1_000);
+      if (done) return;
+    }
+    await interruption;
+    if (interruptionError) throw interruptionError;
+    // Las últimas roturas y objetos siguen en camino.
+    await sleep(2_000);
+  };
+
+  try {
+    await Promise.race([drive(), clientFailed, orchestrator.failed, interrupted]);
+  } catch (error) {
+    failure = error as Error;
+  }
+  done = true;
+
+  const attempt = async (step: () => Promise<unknown>) => {
+    try { await step(); } catch (error) {
+      console.warn(`No se pudo guardar parte de la corrida: ${(error as Error).message}`);
+      failure ??= error as Error;
+    }
+  };
+  // `abort` detiene al worker, que guarda sus ticks, y deja el juego abierto para la repetición siguiente.
+  for (const w of workers) {
+    w.channel.send({ type: "abort" });
+    if (w.sim) {
+      await w.sim.kill();
+      await attempt(() => appendFile(join(dir, `client-${w.name}.log`), w.sim!.output()));
+      w.sim = null;
+    }
+  }
+  await sleep(1_000);
+
+  let sectors: SectorRow[] = [];
+  let assignments: AssignmentRow[] = [];
+  let projectStatus = "desconocido";
+  await attempt(async () => {
+    const view = await orchestrator.api<View>("GET", `/projects/${project}`);
+    projectStatus = view.status;
+    sectors = sectorRows(view);
+    assignments = JSON.parse(await orchestrator.query(assignmentsSql(project))) as AssignmentRow[];
+    await writeFile(join(dir, "assignments.json"), JSON.stringify(assignments, null, 2));
+    // El siguiente proyecto no puede empezar con este en marcha.
+    if (view.status !== "completed") await orchestrator.api("POST", `/projects/${project}/stop`);
+  });
+
+  let plugin: PluginSummary | null = null;
+  let events: ServerEvent[] = [];
+  let left = 0;
+  const collected: Record<string, number> = {};
+  if (!rehearsal) {
+    await attempt(async () => {
+      await drain();
+      plugin = JSON.parse(await rcon("bench stop")) as PluginSummary;
+      const path = join(serverDir, "plugins", "BenchProbe", `${name}.jsonl`);
+      events = (await readFile(path, "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l) as ServerEvent);
+      await copyFile(path, join(dir, "server-events.jsonl"));
+      left = await countSolid(server!.rcon, box);
+      for (const type of new Set([...DRAINED, ...Object.keys(plugin.drops)])) {
+        let total = 0;
+        for (const [i, w] of workers.entries()) total += (removed[i]![type] ?? 0) + await countItems(server!.rcon, type, w.name);
+        if (total > 0) collected[type] = total;
+      }
+    });
+    for (const w of workers) {
+      for (const [i, log] of w.logs.entries()) await attempt(() => copyFile(log, join(dir, `client-${w.name}${i ? `-${i + 1}` : ""}.log`)));
+    }
+  }
+
+  const summary = plugin as PluginSummary | null;
+  const data = {
+    box, test, cutWorker, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
+    drops: summary?.drops ?? {}, collected: collected as ItemCounts, ground: summary?.ground ?? {}, despawned: summary?.despawned ?? {},
+    workers: await Promise.all(workers.map(async (w, i) => ({ name: w.name, ticks: (await Promise.all(tickFiles[i]!.map(readTicks))).flat() }))),
+  };
+  let metrics;
+  try {
+    metrics = evaluateOrchestrated(data);
+  } catch (error) {
+    failure ??= error as Error;
+    metrics = { valida: false, motivos: [] as string[] };
+  }
+  const motivos = [...failure ? [failure.message] : [], ...metrics.motivos, ...memory && memory.lowest() < 1.5 * 2 ** 30 ? ["faltó memoria"] : []];
+  const result = { ...metrics, valida: motivos.length === 0, motivos, msptP95: summary?.msptP95 ?? null, msptMax: summary?.msptMax ?? null };
+  if (failure) await writeFile(join(dir, "fallo.txt"), `${failure.stack ?? failure.message}\n`);
+  await writeFile(join(dir, "summary.json"), JSON.stringify(result, null, 2));
+  await writeFile(join(dir, "manifest.json"), JSON.stringify({
+    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, box, variante: variant.id, inicio: new Date().toISOString(),
+    topeSegundos: seconds, toleranciaMs: { antes: TOLERANCE_BEFORE_MS, despues: TOLERANCE_AFTER_MS }, artefactos: hashes,
+  }, null, 2));
+  const line = `${name}: ${result.valida ? "válida" : `DESCARTADA: ${motivos.join("; ")}`}`;
+  console.log(line);
+  console.log(JSON.stringify(result));
+  await appendFile(join(session, "sesion.log"), line + "\n");
+  return result.valida;
+}
+
+let failures = 0;
+try {
+  stack = await startStack(orchestratorDll, session);
+  for (const w of workers) {
+    const created = await stack.api<{ token: string }>("POST", "/workers", { name: w.name });
+    await writeFile(w.token, created.token);
+  }
+  if (!rehearsal) {
+    [server, network] = await Promise.all([startServer(variant, { maxPlayers: MAX_WORKERS + 2, heap: "2G" }), startNetwork()]);
+    memory = watchMemory((free) => {
+      for (const w of workers) w.game?.child.kill();
+      cancel(new Error(`freno de memoria: quedan ${(free / 2 ** 30).toFixed(1)} GB libres`));
+    });
+    await network.apply(PROFILE);
+    await prepareWorld(server.rcon, [terrain]);
+    await rcon(`setworldspawn ${terrain.box.min.x + 8} ${terrain.box.max.y + 1} -40`);
+    await Promise.race([Promise.all(workers.map(async (w) => {
+      await configureClient(w.gameDir);
+      w.port = await w.channel.listen();
+      await startGame(w);
+      console.log(`${w.name} listo`);
+    })), interrupted]);
+    await sleep(3_000);
+  }
+  console.log(`${repeats} corrida(s): ${count} workers, ${columns}x${rows} sectores, alto ${height}, prueba ${test}; datos en ${session}`);
+  for (let r = 1; r <= repeats && signals === 0; r++) {
+    if (!await runOnce(`orq-x${count}-r${r}`)) failures++;
+  }
+} catch (error) {
+  failures++;
+  console.error(error);
+  await writeFile(join(session, "fallo.txt"), `${(error as Error).stack ?? String(error)}\n`);
+  await writeFile(join(session, "summary.json"), JSON.stringify({ valida: false, motivos: [(error as Error).message] }, null, 2));
+} finally {
+  memory?.stop();
+  for (const w of workers) w.channel.send({ type: "quit" });
+  await Promise.all(workers.map((w) => w.game && waitForExit(w.game, 60_000)));
+  for (const w of workers) {
+    await w.sim?.kill();
+    w.channel.close();
+  }
+  await Promise.all([server?.stop(), network?.stop(), stack?.stop()]);
+  removeTokens();
+}
+process.exit(failures === 0 && signals === 0 ? 0 : 1);

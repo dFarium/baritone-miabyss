@@ -22,9 +22,9 @@ export async function assertPortsFree(ports: readonly number[]): Promise<void> {
 
 export interface ManagedProcess { readonly child: ChildProcess; readonly exited: Promise<void> }
 
-export function launch(command: string, args: readonly string[], cwd: string, logPath: string): ManagedProcess {
+export function launch(command: string, args: readonly string[], cwd: string, logPath: string, env?: NodeJS.ProcessEnv): ManagedProcess {
   const log = openSync(logPath, "w");
-  const child = spawn(command, args, { cwd, stdio: ["ignore", log, log], windowsHide: true });
+  const child = spawn(command, args, { cwd, stdio: ["ignore", log, log], windowsHide: true, ...env && { env } });
   closeSync(log);
   // Si este proceso muere sin apagado ordenado, el hijo no debe quedar huérfano.
   const killChild = () => { child.kill(); };

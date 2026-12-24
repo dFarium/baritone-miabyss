@@ -12,6 +12,7 @@
     "bench": "node src/bench-cli.ts --ports=100",
     "bench:par": "node src/parallel-cli.ts",
     "bench:team": "node src/team-cli.ts --ports=100",
+    "bench:orq": "node src/orchestrated-cli.ts --ports=100",
     "test": "node --test \"test/*.test.ts\"",
     "check": "tsc --noEmit"
   },

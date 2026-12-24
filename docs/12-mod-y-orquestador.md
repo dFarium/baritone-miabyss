@@ -49,3 +49,17 @@ Al excavar un sector, el worker queda en un pozo de 5 de hondo. No puede subir s
 **Sin probar en el juego:** todo `OrchestratedController`; la entrada por `Travel` al pozo o al vecino; empezar los carriles desde los lados en X y desde +Z; el repaso de un sector; el tope de cadencia; el recuento de lo depositado; `blocksCleared` contra el mundo.
 
 **Con el juego**, cuando el PC esté libre: un worker en 2 sectores, después 4 workers en 2 × 2 y dos pisos, y por último un worker que se cierra a mitad. La primera corrida debe confirmar la entrada por arriba y por un vecino en X y en Z, y el repaso; la segunda, el paso de piso; la tercera, que `Outbox` entrega al volver.
+
+## Cómo se lanzan las corridas
+
+Desde `bench/`. Cada una levanta un PostgreSQL temporal, el orquestador compilado, el servidor y los juegos, y lo cierra todo al terminar.
+
+```powershell
+npm run bench:orq -- --workers=1 --sectores=2x1
+npm run bench:orq -- --workers=4 --sectores=2x2 --alto=7
+npm run bench:orq -- --workers=1 --sectores=2x1 --prueba=corte
+```
+
+`--prueba=orquestador` lo reinicia a mitad. `--ensayo` no abre Minecraft y usa `SimMain` como cliente: prueba el montaje, no la excavación. La corrida se juzga con `bench-probe` y la base del orquestador (`bench/src/orchestrated.ts`); una rotura vale si su worker tenía asignado ese sector para excavar entre 100 ms antes y 500 ms después.
+
+Las tres corridas no asignan un repaso a quien está arriba: el runner no arranca el proyecto hasta tener a todos conectados y hay al menos tantos sectores como workers, así que cada uno excava y baja en cada piso. Podría pasar con más workers que sectores, con uno que se incorpora a mitad o con `corte` y varios workers. `2x1` solo prueba la entrada por un vecino en X; para Z, `--sectores=1x2`.

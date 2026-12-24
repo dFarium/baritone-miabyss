@@ -1,0 +1,198 @@
+/**
+ * Parte pura de `bench:orq`: el área y la validez de una corrida con el orquestador. Se juzga con lo que registró el
+ * servidor (`bench-probe`) y la base del orquestador, nunca con lo que diga el cliente.
+ */
+import type { ClientTick, ItemCounts, ServerEvent } from "./metrics.ts";
+import { arena, PASS_HEIGHT, type Box, type Terrain } from "./terrain.ts";
+
+/** Lado de los sectores y alto de los pisos del orquestador. */
+export const SECTOR = 16;
+export const LAYER = PASS_HEIGHT;
+/**
+ * Margen entre el reloj de una rotura (servidor de Minecraft) y la vida de su asignación (orquestador); los dos son
+ * el reloj de pared de este equipo. Antes: la asignación se guarda antes de enviarse, así que solo cubre la
+ * resolución del reloj. Después: el cliente deja de picar antes de entregar, pero sus roturas cruzan la latencia
+ * simulada (unos 125 ms de ida) y el orquestador no.
+ */
+export const TOLERANCE_BEFORE_MS = 100;
+export const TOLERANCE_AFTER_MS = 500;
+
+export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador"] as const;
+export type OrchestratedTest = typeof ORCHESTRATED_TESTS[number];
+
+/** `AxB` sectores a lo largo de X y de Z. */
+export function parseSectors(value: string): { readonly columns: number; readonly rows: number } {
+  const match = /^([1-8])x([1-4])$/.exec(value);
+  if (!match) throw new Error("--sectores debe ser AxB, con A entre 1 y 8 y B entre 1 y 4");
+  return { columns: Number(match[1]), rows: Number(match[2]) };
+}
+
+/** En la misma zona que el área del equipo; los sectores empiezan en la esquina de la caja. */
+export const orchestratedTerrain = (columns: number, rows: number, height: number): Terrain =>
+  ({ name: "orquestado", box: arena(448, columns * SECTOR, height, rows * SECTOR), ores: false });
+
+export interface AssignmentRow {
+  readonly id: number;
+  readonly worker: string;
+  readonly layer: number;
+  readonly ix: number;
+  readonly iz: number;
+  readonly generation: number;
+  readonly kind: "mine" | "verify";
+  /** Milisegundos de reloj de pared; `to` es null si sigue abierta. */
+  readonly from: number;
+  readonly to: number | null;
+  readonly end: "completed" | "stopped" | "expired" | null;
+}
+
+export interface SectorRow {
+  readonly layer: number;
+  readonly ix: number;
+  readonly iz: number;
+  readonly status: string;
+  readonly reworkCount: number;
+}
+
+export interface OrchestratedData {
+  readonly box: Box;
+  readonly test: OrchestratedTest;
+  /** Worker cuyo juego se mató, con `corte`. */
+  readonly cutWorker: string | null;
+  /** La interrupción pedida llegó a hacerse. */
+  readonly interrupted: boolean;
+  readonly projectStatus: string;
+  readonly assignments: readonly AssignmentRow[];
+  readonly sectors: readonly SectorRow[];
+  readonly server: readonly ServerEvent[];
+  /** Objetos soltados, en manos de los jugadores, en el suelo y desaparecidos, por tipo. */
+  readonly drops: ItemCounts;
+  readonly collected: ItemCounts;
+  readonly ground: ItemCounts;
+  readonly despawned: ItemCounts;
+  /** Bloques que quedan en la caja según el mundo. */
+  readonly left: number;
+  readonly workers: readonly { readonly name: string; readonly ticks: readonly ClientTick[] }[];
+}
+
+export interface OrchestratedMetrics {
+  readonly valida: boolean;
+  readonly motivos: string[];
+  readonly segundos: number;
+  readonly roturas: number;
+  readonly bloquesPorSegundo: number;
+  readonly restos: number;
+  readonly fueraDelArea: number;
+  readonly sinAsignacion: number;
+  readonly pisoAdelantado: number;
+  readonly asignaciones: number;
+  readonly repasos: number;
+  readonly retrabajos: number;
+  readonly sinTerminar: number;
+  readonly workers: readonly { readonly nombre: string; readonly roturas: number; readonly paquetesPorSegundo: number; readonly segundosEsperando: number }[];
+}
+
+const inside = ({ min, max }: Box, [x, y, z]: readonly [number, number, number]): boolean =>
+  x >= min.x && x <= max.x && y >= min.y && y <= max.y && z >= min.z && z <= max.z;
+
+const sectorName = (s: { layer: number; ix: number; iz: number }) => `piso ${s.layer + 1} sector ${s.ix},${s.iz}`;
+const key = (s: { layer: number; ix: number; iz: number }) => `${s.layer}/${s.ix}/${s.iz}`;
+const round = (value: number) => Number(value.toFixed(2));
+
+export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetrics {
+  const { box, assignments, sectors } = data;
+  const motivos: string[] = [];
+  if (data.projectStatus !== "completed") motivos.push(`el proyecto quedó "${data.projectStatus}"`);
+  if (data.test !== "ninguna" && !data.interrupted) motivos.push(`no se llegó a hacer la prueba "${data.test}"`);
+  if (data.left > 0) motivos.push(`quedan ${data.left} bloques`);
+
+  const unverified = sectors.filter((s) => s.status !== "verified");
+  if (unverified.length > 0) motivos.push(`${unverified.length} sectores sin verificar (${sectorName(unverified[0]!)}: ${unverified[0]!.status})`);
+
+  /** Cuándo quedó cerrado cada piso: la última entrega de repaso, si todos sus sectores están verificados. */
+  const closed = new Map<number, number>();
+  for (const layer of new Set(sectors.map((s) => s.layer))) {
+    if (sectors.some((s) => s.layer === layer && s.status !== "verified")) continue;
+    const ends = assignments.filter((a) => a.layer === layer && a.kind === "verify" && a.end === "completed").map((a) => a.to!);
+    if (ends.length > 0) closed.set(layer, Math.max(...ends));
+  }
+  const early = (layer: number, at: number) => layer > 0 && !(at >= (closed.get(layer - 1) ?? Infinity) - TOLERANCE_BEFORE_MS);
+
+  const breaks = data.server.filter((e) => e.type === "break" && !e.cancelled);
+  let outside = 0;
+  let unassigned = 0;
+  let ahead = 0;
+  let firstUnassigned = "";
+  for (const event of breaks) {
+    if (!inside(box, event.pos)) {
+      outside++;
+      continue;
+    }
+    if (event.ms === undefined) throw new Error("bench-probe no anotó la hora de las roturas; ¿plugin antiguo?");
+    const [x, y, z] = event.pos;
+    const at = { layer: Math.floor((box.max.y - y) / LAYER), ix: Math.floor((x - box.min.x) / SECTOR), iz: Math.floor((z - box.min.z) / SECTOR) };
+    // Un repaso solo mira: únicamente una asignación de excavar permite romper.
+    const allowed = assignments.some((a) => a.kind === "mine" && a.worker === event.player && key(a) === key(at)
+      && event.ms! >= a.from - TOLERANCE_BEFORE_MS && event.ms! <= (a.to ?? Infinity) + TOLERANCE_AFTER_MS);
+    if (!allowed) {
+      if (unassigned++ === 0) firstUnassigned = `${event.player} en ${event.pos.join(" ")} (${sectorName(at)})`;
+    }
+    if (early(at.layer, event.ms)) ahead++;
+  }
+  if (outside > 0) motivos.push(`${outside} roturas fuera del área`);
+  if (unassigned > 0) motivos.push(`${unassigned} roturas sin asignación vigente; la primera, ${firstUnassigned}`);
+  if (ahead > 0) motivos.push(`${ahead} roturas en un piso antes de cerrar el anterior`);
+  for (const a of assignments.filter((a) => early(a.layer, a.from))) {
+    motivos.push(`${a.worker} recibió el ${sectorName(a)} antes de cerrar el piso anterior`);
+  }
+
+  let extra = 0;
+  for (const sector of sectors) {
+    const own = assignments.filter((a) => key(a) === key(sector)).sort((a, b) => a.from - b.from);
+    for (let i = 1; i < own.length; i++) {
+      if (own[i]!.from < (own[i - 1]!.to ?? Infinity)) motivos.push(`${sectorName(sector)} en dos manos a la vez (${own[i - 1]!.worker} y ${own[i]!.worker})`);
+    }
+    for (const kind of ["mine", "verify"] as const) {
+      const done = own.filter((a) => a.kind === kind && a.end === "completed").length;
+      if (done !== 1) motivos.push(`${sectorName(sector)}: ${done} entregas de ${kind === "mine" ? "excavación" : "repaso"} en vez de 1`);
+    }
+    for (const a of own.filter((a) => a.end !== "completed")) {
+      // Al matar un juego su plazo vence y el sector se reparte otra vez: una sola vez y solo el suyo.
+      if (data.test === "corte" && a.worker === data.cutWorker && extra === 0) extra++;
+      else motivos.push(`reasignación inesperada: ${sectorName(sector)} de ${a.worker} acabó como "${a.end ?? "abierta"}"`);
+    }
+  }
+  const retrabajos = sectors.reduce((sum, s) => sum + s.reworkCount, 0);
+  if (retrabajos > 0) motivos.push(`${retrabajos} repasos encontraron algo y obligaron a excavar otra vez`);
+
+  for (const type of new Set([...Object.keys(data.drops), ...Object.keys(data.collected)])) {
+    const dropped = data.drops[type] ?? 0;
+    const collected = data.collected[type] ?? 0;
+    if (dropped !== collected) motivos.push(`${type}: recogidos ${collected} de ${dropped} (suelo ${data.ground[type] ?? 0}, desaparecidos ${data.despawned[type] ?? 0})`);
+  }
+
+  const starts = assignments.map((a) => a.from);
+  const times = breaks.map((e) => e.ms ?? 0);
+  const seconds = starts.length && times.length ? (Math.max(...times) - Math.min(...starts)) / 1e3 : 0;
+  return {
+    valida: motivos.length === 0,
+    motivos,
+    segundos: round(seconds),
+    roturas: breaks.length,
+    bloquesPorSegundo: seconds > 0 ? round(breaks.length / seconds) : 0,
+    restos: data.left,
+    fueraDelArea: outside,
+    sinAsignacion: unassigned,
+    pisoAdelantado: ahead,
+    asignaciones: assignments.length,
+    repasos: assignments.filter((a) => a.kind === "verify").length,
+    retrabajos,
+    sinTerminar: assignments.filter((a) => a.end !== "completed").length,
+    workers: data.workers.map(({ name, ticks }) => ({
+      nombre: name,
+      roturas: breaks.filter((e) => e.player === name).length,
+      // Un tick son 50 ms; con el juego cerrado no hay ticks.
+      paquetesPorSegundo: ticks.length ? round(ticks.reduce((sum, t) => sum + t.sent, 0) / (ticks.length / 20)) : 0,
+      segundosEsperando: round(ticks.filter((t) => t.state === "WAITING").length / 20),
+    })),
+  };
+}
