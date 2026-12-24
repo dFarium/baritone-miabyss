@@ -1,13 +1,13 @@
 import { loadReasons, lostTicks, rttReason, wrongHaste, type ClientTick, type ItemCounts, type PluginSummary, type RunData, type ServerEvent } from "./metrics.ts";
-import { TEAM_TERRAIN, volume, type Box } from "./terrain.ts";
+import { TEAM_TERRAIN, teamTerrain, volume, type Box } from "./terrain.ts";
 
 /** Ancho de la franja de cada worker y fondo de sus sectores. */
 const STRIP = 16;
 export const MAX_WORKERS = (TEAM_TERRAIN.box.max.x - TEAM_TERRAIN.box.min.x + 1) / STRIP;
 
 /** Las primeras `count` franjas del área del equipo. */
-export function strips(count: number): Box[] {
-  const { min, max } = TEAM_TERRAIN.box;
+export function strips(count: number, passes = 1): Box[] {
+  const { min, max } = teamTerrain(passes).box;
   return Array.from({ length: count }, (_, i) => ({
     min: { ...min, x: min.x + STRIP * i }, max: { ...max, x: min.x + STRIP * (i + 1) - 1 },
   }));
@@ -16,6 +16,13 @@ export function strips(count: number): Box[] {
 export const sectorsOf = ({ min, max }: Box): Box[] => Array.from({ length: (max.z - min.z + 1) / STRIP }, (_, i) => ({
   min: { ...min, z: min.z + STRIP * i }, max: { ...max, z: min.z + STRIP * (i + 1) - 1 },
 }));
+
+/**
+ * ¿Puede `worker` empezar la pasada `pass` (desde 1)? Sus vecinos inmediatos deben haber terminado la `pass - 2`:
+ * nadie va más de una pasada por detrás. `done` son las pasadas terminadas por cada uno.
+ */
+export const mayStart = (pass: number, done: readonly number[], worker: number): boolean =>
+  [done[worker - 1], done[worker + 1]].every((neighbour) => neighbour === undefined || neighbour >= pass - 2);
 
 export const teamBox = (boxes: readonly Box[]): Box => ({ min: boxes[0]!.min, max: boxes.at(-1)!.max });
 
@@ -44,7 +51,11 @@ export interface WorkerData {
   /** Retirado por RCON al acabar cada sector más lo que tiene al final. */
   readonly collected: ItemCounts;
   readonly freeSlots: number;
+  /** Cuándo empezó y terminó cada pasada, en segundos desde el arranque de la corrida. */
+  readonly passes: readonly PassTimes[];
 }
+
+export interface PassTimes { readonly inicio: number; readonly fin: number | null }
 
 export interface TeamData {
   readonly workers: readonly WorkerData[];
@@ -65,6 +76,9 @@ export interface WorkerMetrics {
   readonly recogidos: number;
   readonly abandonos: number;
   readonly restos: number;
+  readonly segundosEspera: number;
+  readonly bloquesPorSegundoSinEspera: number;
+  readonly pasadas: readonly PassTimes[];
 }
 
 export interface TeamMetrics {
@@ -88,6 +102,10 @@ const inside = ({ min, max }: Box, [x, y, z]: readonly [number, number, number])
 
 const round = (value: number, digits = 2): number => Number(value.toFixed(digits));
 
+/** Segundos en que la actividad registrada fue "espera". */
+const waiting = (ticks: readonly ClientTick[]): number =>
+  ticks.reduce((sum, t, i) => i > 0 && t.activity === "espera" ? sum + (t.tNanos - ticks[i - 1]!.tNanos) / 1e9 : sum, 0);
+
 export function evaluateTeam(run: TeamData): TeamMetrics {
   const breaks = run.server.filter((e) => e.type === "break" && !e.cancelled);
   const area = teamBox(run.workers.map((w) => w.strip));
@@ -101,6 +119,7 @@ export function evaluateTeam(run: TeamData): TeamMetrics {
     const cleared = volume(w.strip) - w.left;
     const lost = lostTicks(w.ticks.length, seconds);
     const haste = wrongHaste(w.ticks, true);
+    const waited = waiting(w.ticks);
     reasons.push(
       lost && `${w.name}: ${lost}`,
       haste && `${w.name}: ${haste}`,
@@ -120,6 +139,9 @@ export function evaluateTeam(run: TeamData): TeamMetrics {
       recogidos: Object.values(w.collected).reduce((sum, n) => sum + n, 0),
       abandonos: w.abandoned,
       restos: w.left,
+      segundosEspera: round(waited),
+      bloquesPorSegundoSinEspera: round(cleared / (seconds - waited)),
+      pasadas: w.passes,
     };
   });
 

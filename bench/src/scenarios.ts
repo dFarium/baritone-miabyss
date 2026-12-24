@@ -67,6 +67,8 @@ export const PHASES: Record<string, readonly Scenario[]> = {
   D: [deep(3, 5)],
   // Recogida en cada servidor: la prueba de la fase B con el carril elegido.
   R: [pickup(3)],
+  // Jitter con vetas: el mineral tarda más de un tick, y la separación entre empezar y acabar puede llegar cambiada.
+  J: (["245j20", "245j60"] as const).map((profile) => ({ ...pickup(3), id: `propio3x5-recogida-haste2-${profile}ms`, profile })),
   // Objetos que esperan minutos en el suelo y pueden desaparecer a los 5. Se esperan unos 680 s.
   G: [{ ...pickup(3), id: "propio3x5-grande-haste2-245ms", terrain: "grande", seconds: 900, drainSeconds: 20 }],
 };

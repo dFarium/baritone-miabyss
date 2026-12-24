@@ -11,6 +11,8 @@ const MARGIN = 8;
 const MAX_FILL = 32_768;
 const ORE_SHARE = 0.09;
 const ORE_SEED = 20261223;
+/** Alto de cada pasada de `bench:team`. */
+export const PASS_HEIGHT = 5;
 
 export interface Terrain { readonly name: string; readonly box: Box; readonly ores: boolean }
 
@@ -33,7 +35,8 @@ export const TERRAINS = {
 } as const satisfies Record<string, Terrain>;
 
 /** Área de `bench:team`: 8 x 2 chunks alineados, una franja de 16 x 32 por worker. No se precarga en el resto. */
-export const TEAM_TERRAIN: Terrain = { name: "equipo", box: arena(448, 128, 5, 32), ores: false };
+export const teamTerrain = (passes: number): Terrain => ({ name: "equipo", box: arena(448, 128, PASS_HEIGHT * passes, 32), ores: false });
+export const TEAM_TERRAIN: Terrain = teamTerrain(1);
 
 export const volume = ({ min, max }: Box): number =>
   (max.x - min.x + 1) * (max.y - min.y + 1) * (max.z - min.z + 1);

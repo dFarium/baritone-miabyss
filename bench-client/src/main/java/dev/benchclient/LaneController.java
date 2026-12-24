@@ -3,12 +3,14 @@ package dev.benchclient;
 import java.util.ArrayDeque;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 import java.util.stream.StreamSupport;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -54,6 +56,13 @@ final class LaneController implements Controller {
 	private static final int SECTOR_MARGIN = 3;
 	/** Tope del repaso de un sector: pasado esto se sigue, aunque quede algo. */
 	private static final int SECTOR_END_TICKS = 1200;
+	/** Distancia mínima al borde de la franja donde el vecino ya bajó. */
+	private static final double EDGE = 0.4;
+	/** Cuánto se mira dentro de la franja vecina, y a lo largo del borde, para saber si ya está bajando ahí. */
+	private static final int DROP_DEPTH = 6;
+	private static final int DROP_ALONG = 4;
+	/** Una espera más larga que esto (10 minutos) es que el permiso del runner no va a llegar. */
+	private static final int MAX_WAIT_TICKS = 12_000;
 
 	private record Broken(BlockPos pos, int tick) {}
 
@@ -70,6 +79,7 @@ final class LaneController implements Controller {
 	/** Carril terminado: solo falta recoger lo que quedó en el suelo. */
 	private boolean cleaning;
 	private String activity = "sin objetivo";
+	private String lastActivity = "sin objetivo";
 	private boolean finished;
 	private int abandoned;
 	/** Caja de todo el equipo: fuera de ella no se busca nada. */
@@ -78,18 +88,45 @@ final class LaneController implements Controller {
 	private final IntConsumer onSector;
 	/** Tick en que empezó el repaso del sector actual, o −1. */
 	private int sectorEnd = -1;
+	/** En equipo hay vecinos que pueden ir por otro nivel, y el final de cada pasada lo coordina el runner. */
+	private final boolean byTeam;
+	private final int passes;
+	private final int perPass;
+	/** Aviso de pasada terminada, con su índice. */
+	private final IntConsumer onPass;
+	/** Última pasada que el runner permite empezar. */
+	private int allowed;
+	private boolean reviewAllowed;
+	/** Tick en que empezó el repaso final de la franja, o −1. */
+	private int review = -1;
+	private final ArrayDeque<Vec3> tour = new ArrayDeque<>();
+	private int waiting;
 
 	LaneController(Area area, int width, int height) {
-		this(area, LanePlan.of(area, width, height), area, index -> {});
+		this(area, LanePlan.of(area, width, height), area, 1, index -> {}, index -> {});
 	}
 
 	/** Por sectores: `area` es la franja propia, fuera de la cual nunca se rompe. */
-	LaneController(Area area, List<LanePlan.Slice> slices, Area team, IntConsumer onSector) {
+	LaneController(Area area, List<LanePlan.Slice> slices, Area team, int passes, IntConsumer onSector, IntConsumer onPass) {
+		this.byTeam = team != area;
+		this.passes = passes;
+		this.perPass = slices.size() / passes;
+		this.onPass = onPass;
 		this.area = area;
 		this.slices = slices;
 		this.team = team;
 		this.onSector = onSector;
 		miner = new Miner(area);
+	}
+
+	/** El runner permite empezar la pasada `pass`, contada desde 0. */
+	void allow(int pass) {
+		allowed = Math.max(allowed, pass);
+	}
+
+	/** Todo el equipo terminó sus pasadas: se puede repasar la franja entera. */
+	void allowReview() {
+		reviewAllowed = true;
 	}
 
 	@Override
@@ -100,13 +137,32 @@ final class LaneController implements Controller {
 
 	@Override
 	public void tick(Minecraft mc) {
+		try {
+			step(mc);
+		} catch (RuntimeException error) {
+			// El runner solo recibe este texto: debe bastar para saber dónde y haciendo qué falló.
+			throw new IllegalStateException(error.getMessage() + " | " + state(mc.player), error);
+		}
+	}
+
+	private String state(LocalPlayer player) {
+		return String.format(Locale.ROOT, "posición %.2f %.2f %.2f, pasada %d de %d, sector %d, tramo %d, actividad %s (antes %s), tick %d",
+			player.getX(), player.getY(), player.getZ(), Math.min(slice / perPass, passes - 1) + 1, passes,
+			slice % perPass + 1, segment, activity, lastActivity, tick);
+	}
+
+	private void step(Minecraft mc) {
 		LocalPlayer player = mc.player;
 		tick++;
+		lastActivity = activity;
 		grounded = player.onGround() ? grounded + 1 : 0;
 		activity = "sin objetivo";
 		Walker.stop(mc);
 		remember(mc);
+		if (byTeam) requireLevel(player);
 		if (grounded < GROUNDED_TICKS) return;
+		double back = safeX(mc, player.getX(), player.getZ());
+		if (back != player.getX()) Walker.towards(mc, back, player.getZ());
 		while (!recent.isEmpty() && tick - recent.peek().tick > WATCH_TICKS) recent.poll();
 
 		if (miner.busy()) {
@@ -122,14 +178,128 @@ final class LaneController implements Controller {
 			return;
 		}
 		if (slice >= slices.size()) {
+			if (byTeam) {
+				review(mc);
+				return;
+			}
 			// Solo termina cuando ya no puede llegar ningún rechazo.
 			activity = "comprueba";
 			if (!sweep(mc)) finished = recent.isEmpty();
 			return;
 		}
+		if (byTeam && segment < 0 && slice / perPass > allowed) {
+			await("adelante");
+			return;
+		}
+		waiting = 0;
 		if (sectorEnd >= 0) finishSector(mc, slices.get(slice).sector());
 		else if (segment < 0) descend(mc, slices.get(slice));
 		else advance(mc, slices.get(slice).segments().get(segment));
+	}
+
+	private void await(String order) {
+		activity = "espera";
+		if (++waiting > MAX_WAIT_TICKS) {
+			throw new IllegalStateException("El runner no envió \"" + order + "\" tras " + MAX_WAIT_TICKS / 20 + " s de espera");
+		}
+	}
+
+	/** Solo puede estar bajo el suelo de la pasada anterior quien baja por su pozo; bajo el de la actual, nadie. */
+	private void requireLevel(LocalPlayer player) {
+		int level = floor();
+		if (slice > 0 && slice < slices.size() && segment < 0) {
+			LanePlan.Slice target = slices.get(slice);
+			boolean inPit = slice / perPass <= allowed
+				&& Math.abs(player.getX() - target.entryX()) < 0.8 && Math.abs(player.getZ() - target.entryZ()) < 0.8;
+			if (!inPit) level = slices.get(slice - 1).floorY();
+		}
+		if (player.getY() < level - 0.01) throw new IllegalStateException("Cayó bajo el suelo de su pasada (y = " + level + ")");
+	}
+
+	/**
+	 * Hay hueco al nivel del suelo del jugador en la franja vecina, cerca del tramo de borde entre él y `z`. Se mira
+	 * más allá de la primera columna porque el vecino puede estar cavando hacia el borde.
+	 */
+	private boolean lowered(Minecraft mc, int side, double z) {
+		int y = Mth.floor(mc.player.getY() - 0.5);
+		int edge = side < 0 ? area.minX() - 1 : area.maxX() + 1;
+		int from = Math.max(team.minZ(), Mth.floor(Math.min(mc.player.getZ(), z)) - DROP_ALONG);
+		int to = Math.min(team.maxZ(), Mth.floor(Math.max(mc.player.getZ(), z)) + DROP_ALONG);
+		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+		for (int x = edge, i = 0; i < DROP_DEPTH && x >= team.minX() && x <= team.maxX(); x += side, i++) {
+			for (int at = from; at <= to; at++) {
+				pos.set(x, y, at);
+				if (mc.level.getBlockState(pos).getCollisionShape(mc.level, pos).isEmpty()) return true;
+			}
+		}
+		return false;
+	}
+
+	/** El objetivo en X de cualquier movimiento, recortado a la franja propia donde el vecino ya bajó. */
+	private double safeX(Minecraft mc, double x, double z) {
+		if (!byTeam) return x;
+		// Se anticipa la inercia: soltar las teclas no frena en seco.
+		double next = mc.player.getX() + mc.player.getDeltaMovement().x * 3;
+		double min = area.minX() + EDGE;
+		double max = area.maxX() + 1 - EDGE;
+		if ((x < min + 0.1 || next < min) && lowered(mc, -1, z)) x = Math.max(x, next < min ? min + 1 : min + 0.1);
+		if ((x > max - 0.1 || next > max) && lowered(mc, 1, z)) x = Math.min(x, next > max ? max - 1 : max - 0.1);
+		return x;
+	}
+
+	/** El sector en curso; en el repaso final, la franja entera. */
+	private Area sector() {
+		if (slice >= slices.size() && byTeam) return area;
+		return slices.get(Math.min(slice, slices.size() - 1)).sector();
+	}
+
+	/** Objetos y bloques de la franja completa, cuando ya nadie del equipo puede soltar nada más por su cuenta. */
+	private void review(Minecraft mc) {
+		if (!reviewAllowed) {
+			await("final");
+			return;
+		}
+		if (review < 0) {
+			review = tick;
+			items.newPass();
+			if (passes > 1) {
+				// Lo que cayó lejos puede no haberse visto nunca: se pasa por los dos sectores antes de repasar.
+				double x = (area.minX() + area.maxX() + 1) / 2.0;
+				double quarter = (area.maxZ() - area.minZ() + 1) / 4.0;
+				double near = area.minZ() + quarter;
+				double far = area.maxZ() + 1 - quarter;
+				boolean low = Math.abs(mc.player.getZ() - near) < Math.abs(mc.player.getZ() - far);
+				tour.add(new Vec3(x, 0, low ? near : far));
+				tour.add(new Vec3(x, 0, low ? far : near));
+			}
+		}
+		boolean expired = tick - review > SECTOR_END_TICKS;
+		activity = "comprueba";
+		if (!expired && !tour.isEmpty()) {
+			Vec3 point = tour.peek();
+			if (Math.hypot(point.x - mc.player.getX(), point.z - mc.player.getZ()) < 1) tour.poll();
+			else moveTo(mc, point.x, point.z);
+			return;
+		}
+		if (!expired && sweep(mc)) return;
+		List<BlockPos> left = solid(mc, area);
+		if (!expired && !left.isEmpty()) {
+			clear(mc, left);
+			return;
+		}
+		if (expired) BenchClient.LOGGER.warn("Repaso final sin terminar tras {} ticks: quedan {} bloques", SECTOR_END_TICKS, left.size());
+		finished = expired || recent.isEmpty();
+	}
+
+	/** Rompe el primero que se alcance o camina hacia el más cercano. */
+	private void clear(Minecraft mc, List<BlockPos> left) {
+		for (BlockPos pos : left) {
+			BlockHitResult hit = Miner.aim(mc.player, pos);
+			if (hit == null) continue;
+			strike(mc, hit);
+			return;
+		}
+		moveTo(mc, left.getFirst().getX() + 0.5, left.getFirst().getZ() + 0.5);
 	}
 
 	/** Algo que se rompió hace poco y vuelve a estar: el servidor lo rechazó o puso un mineral. */
@@ -275,8 +445,12 @@ final class LaneController implements Controller {
 	private boolean reachable(Minecraft mc, ItemMemory.Item item) {
 		int floor = floor();
 		BlockPos pos = BlockPos.containing(item.x, floor, item.z);
-		Area sector = slices.get(Math.min(slice, slices.size() - 1)).sector();
+		Area sector = sector();
 		if (sector == null) return area.contains(pos);
+		// Lo que no se alcanza sin asomarse donde el vecino ya bajó es de quien trabaje en ese nivel.
+		double reach = PICKUP - EDGE - 0.1;
+		if (byTeam && (item.x < area.minX() - reach && lowered(mc, -1, item.z)
+			|| item.x > area.maxX() + 1 + reach && lowered(mc, 1, item.z))) return false;
 		if (!team.contains(pos) || pos.getX() < sector.minX() - SECTOR_MARGIN || pos.getX() > sector.maxX() + SECTOR_MARGIN
 			|| pos.getZ() < sector.minZ() - SECTOR_MARGIN || pos.getZ() > sector.maxZ() + SECTOR_MARGIN) return false;
 		BlockPos below = pos.below();
@@ -292,13 +466,7 @@ final class LaneController implements Controller {
 		if (!expired && sweep(mc)) return;
 		List<BlockPos> left = solid(mc, sector);
 		if (!expired && !left.isEmpty()) {
-			for (BlockPos pos : left) {
-				BlockHitResult hit = Miner.aim(mc.player, pos);
-				if (hit == null) continue;
-				strike(mc, hit);
-				return;
-			}
-			moveTo(mc, left.getFirst().getX() + 0.5, left.getFirst().getZ() + 0.5);
+			clear(mc, left);
 			return;
 		}
 		if (expired) {
@@ -330,7 +498,7 @@ final class LaneController implements Controller {
 	 */
 	private void moveTo(Minecraft mc, double x, double z) {
 		LocalPlayer player = mc.player;
-		Area sector = slices.get(Math.min(slice, slices.size() - 1)).sector();
+		Area sector = sector();
 		if (sector != null) {
 			double min = sector.minX() + 0.5;
 			double max = sector.maxX() + 0.5;
@@ -345,6 +513,7 @@ final class LaneController implements Controller {
 				z = row;
 			}
 		}
+		x = safeX(mc, x, z);
 		requireFloorTowards(mc, x, z);
 		if (activity.equals("sin objetivo")) activity = "avanza";
 		if (Math.hypot(x - player.getX(), z - player.getZ()) > 1.5) Walker.sprintTowards(mc, x, z);
@@ -407,7 +576,7 @@ final class LaneController implements Controller {
 	private void collect(Minecraft mc, ItemMemory.Item item) {
 		item.collected++;
 		chasing();
-		Walker.towards(mc, item.x, item.z);
+		Walker.towards(mc, safeX(mc, item.x, item.z), item.z);
 	}
 
 	/** Va a por un objeto sin nada que romper, cruzando solo lo ya despejado. */
@@ -419,7 +588,7 @@ final class LaneController implements Controller {
 			return;
 		}
 		chasing();
-		if (slices.get(Math.min(slice, slices.size() - 1)).sector() != null) {
+		if (sector() != null) {
 			moveTo(mc, item.x, item.z);
 			return;
 		}
@@ -435,8 +604,8 @@ final class LaneController implements Controller {
 	/** Tras un desvío, vuelve al punto donde termina el carril. */
 	private void goBack(Minecraft mc, LanePlan.Segment lane) {
 		double end = lane.dir() * lane.endCenter();
-		double x = lane.alongX() ? end : lane.axisCenter();
 		double z = lane.alongX() ? lane.axisCenter() : end;
+		double x = safeX(mc, lane.alongX() ? end : lane.axisCenter(), z);
 		requireFloorTowards(mc, x, z);
 		if (Math.hypot(x - mc.player.getX(), z - mc.player.getZ()) > 1.5) {
 			if (activity.equals("sin objetivo")) activity = "avanza";
@@ -490,6 +659,7 @@ final class LaneController implements Controller {
 		segment = -1;
 		slice++;
 		items.newPass();
+		if (byTeam && slice % perPass == 0) onPass.accept(slice / perPass - 1);
 	}
 
 	private void strike(Minecraft mc, BlockHitResult hit) {
@@ -500,7 +670,7 @@ final class LaneController implements Controller {
 
 	private void walk(Minecraft mc, double x, double z) {
 		if (activity.equals("sin objetivo")) activity = "avanza";
-		Walker.towards(mc, x, z);
+		Walker.towards(mc, safeX(mc, x, z), z);
 	}
 
 	@Override

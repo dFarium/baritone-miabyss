@@ -52,6 +52,9 @@ public final class BenchClient implements ClientModInitializer {
 					if (run != null) run.abort(mc);
 					run = null;
 				}
+				case "adelante", "final" -> {
+					if (run != null) run.order(message);
+				}
 				case "quit" -> {
 					if (run != null) run.abort(mc);
 					run = null;

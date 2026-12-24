@@ -39,14 +39,32 @@ final class LanePlan {
 	private LanePlan() {}
 
 	/**
-	 * Sectores contiguos en +Z, de una sola pasada. Cada uno se reparte en un número impar de carriles para acabar
-	 * en el extremo pegado al siguiente, que empieza por el lado en que terminó este.
+	 * Sectores contiguos en +Z hechos en `passes` pasadas de arriba abajo. Las pares van hacia +Z; las impares
+	 * recorren los sectores al revés y hacia −Z, así cada una empieza donde terminó la anterior.
 	 */
-	static List<Slice> sectors(List<Area> sectors, int width, int height) {
+	static List<Slice> passes(List<Area> sectors, int width, int height, int passes) {
+		List<Slice> slices = new ArrayList<>();
+		for (int p = 0; p < passes; p++) {
+			List<Area> layer = new ArrayList<>();
+			for (Area sector : sectors) {
+				int top = sector.maxY() - p * height;
+				if (top - height + 1 < sector.minY()) throw new IllegalArgumentException("El sector no da para " + passes + " pasadas");
+				layer.add(new Area(sector.minX(), top - height + 1, sector.minZ(), sector.maxX(), top, sector.maxZ()));
+			}
+			if (p % 2 == 1) Collections.reverse(layer);
+			slices.addAll(sectors(layer, width, p % 2 == 0 ? 1 : -1));
+		}
+		return slices;
+	}
+
+	/**
+	 * Una pasada por sectores contiguos, avanzando en `forward` por Z. Cada uno se reparte en un número impar de
+	 * carriles para acabar en el extremo pegado al siguiente, que empieza por el lado en que terminó este.
+	 */
+	private static List<Slice> sectors(List<Area> sectors, int width, int forward) {
 		List<Slice> slices = new ArrayList<>();
 		for (int s = 0; s < sectors.size(); s++) {
 			Area sector = sectors.get(s);
-			if (sector.maxY() - sector.minY() + 1 > height) throw new IllegalArgumentException("Un sector debe caber en una pasada");
 			int size = sector.maxX() - sector.minX() + 1;
 			int count = size / width;
 			if (count % 2 == 0) throw new IllegalArgumentException("El sector de " + size + " no da un número impar de carriles");
@@ -60,7 +78,7 @@ final class LanePlan {
 			boolean leftToRight = s % 2 == 0;
 			if (!leftToRight) Collections.reverse(columns);
 			List<Segment> segments = new ArrayList<>();
-			int dir = 1;
+			int dir = forward;
 			int turn = TURN;
 			for (int i = 0; i < count; i++) {
 				Area column = columns.get(i);
@@ -76,7 +94,9 @@ final class LanePlan {
 			}
 			Area first = columns.getFirst();
 			double entryX = Math.floor((first.minX() + first.maxX() + 1) / 2.0) + 0.5;
-			double entryZ = s == 0 ? sector.minZ() + turn / 2 + 0.5 : sector.minZ() - turn / 2.0;
+			// El primero se abre con un pozo dentro del sector; a los demás se entra caminando desde el anterior.
+			double inset = s == 0 ? turn / 2 + 0.5 : -turn / 2.0;
+			double entryZ = forward > 0 ? sector.minZ() + inset : sector.maxZ() + 1 - inset;
 			slices.add(new Slice(entryX, entryZ, sector.minY(), segments, sector));
 		}
 		return slices;

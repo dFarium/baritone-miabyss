@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -20,6 +21,7 @@ final class Run {
 	private static final int READY_TIMEOUT_TICKS = 300;
 	/** El jugador debe llevar un momento quieto en el suelo: al aterrizar, cliente y servidor pueden discrepar. */
 	private static final int SETTLED_TICKS = 10;
+	private static final int FLUSH_TICKS = 100;
 
 	private final Control control;
 	private final Controller controller;
@@ -28,7 +30,9 @@ final class Run {
 	private final String id;
 	private final long durationNanos;
 	private final boolean haste;
+	/** Ticks aún sin escribir: se vuelcan cada poco para que un fallo no los pierda. */
 	private final List<String> ticks = new ArrayList<>();
+	private boolean written;
 	private int waited;
 	private int settled;
 	private long startNanos;
@@ -55,13 +59,23 @@ final class Run {
 
 	private Controller bySectors(Area area, JsonObject message) {
 		List<Area> sectors = message.getAsJsonArray("sectors").asList().stream().map(box -> area(box.getAsJsonArray())).toList();
-		return new LaneController(area, LanePlan.sectors(sectors, message.get("width").getAsInt(), message.get("height").getAsInt()),
-			area(message.getAsJsonArray("team")), index -> {
-				JsonObject done = Control.message("sector");
-				done.addProperty("id", id);
-				done.addProperty("index", index);
-				control.send(done);
-			});
+		int passes = message.get("passes").getAsInt();
+		return new LaneController(area, LanePlan.passes(sectors, message.get("width").getAsInt(), message.get("height").getAsInt(), passes),
+			area(message.getAsJsonArray("team")), passes, index -> notice("sector", index), index -> notice("pasada", index));
+	}
+
+	private void notice(String type, int index) {
+		JsonObject message = Control.message(type);
+		message.addProperty("id", id);
+		message.addProperty("index", index);
+		control.send(message);
+	}
+
+	/** Órdenes del runner a los workers de un equipo. */
+	void order(JsonObject message) {
+		if (!(controller instanceof LaneController lanes)) return;
+		if (message.get("type").getAsString().equals("final")) lanes.allowReview();
+		else lanes.allow(message.get("pass").getAsInt());
 	}
 
 	private static Area area(JsonArray b) {
@@ -112,15 +126,14 @@ final class Run {
 		tick.addProperty("activity", controller.activity(mc));
 		ticks.add(tick.toString());
 		boolean complete = controller.finished();
-		if (now - startNanos < durationNanos && !complete) return;
+		if (now - startNanos < durationNanos && !complete) {
+			if (ticks.size() >= FLUSH_TICKS) flush();
+			return;
+		}
 
 		controller.stop(mc);
 		finished = true;
-		try {
-			Files.write(output, ticks);
-		} catch (IOException error) {
-			throw new UncheckedIOException(error);
-		}
+		flush();
 		JsonObject done = Control.message("done");
 		done.addProperty("id", id);
 		done.addProperty("complete", complete);
@@ -130,13 +143,30 @@ final class Run {
 		control.send(done);
 	}
 
+	private void flush() {
+		try {
+			Files.write(output, ticks, written ? StandardOpenOption.APPEND : StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.CREATE);
+		} catch (IOException error) {
+			throw new UncheckedIOException(error);
+		}
+		written = true;
+		ticks.clear();
+	}
+
 	private static int hasteLevel(LocalPlayer player) {
 		var effect = player.getEffect(MobEffects.HASTE);
 		return effect == null ? 0 : effect.getAmplifier() + 1;
 	}
 
 	void abort(Minecraft mc) {
-		if (started && !finished) controller.stop(mc);
+		if (!started || finished) return;
+		finished = true;
+		controller.stop(mc);
+		try {
+			flush();
+		} catch (UncheckedIOException error) {
+			BenchClient.LOGGER.warn("No se pudieron guardar los ticks", error);
+		}
 	}
 
 	boolean finished() {

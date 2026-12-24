@@ -25,10 +25,8 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 
 **Lo siguiente, en orden:**
 
-1. **Zona grande con Orey:** repetirla con la corrección de los objetos perdidos. [Parcial](docs/resultados/2026-12-24-zona-grande.md).
-2. **Simulación acelerada** (`--velocidad`), para iterar más rápido; en prueba, en una copia aparte.
-3. **Equipo de 8 con 2 o 3 pasadas**, para probar el desnivel entre vecinos.
-4. **ADR** de la parte 5.
+1. **ADR** de la parte 5.
+2. Última pasada de 2 de alto y regla de espera con un worker lento, antes de la parte 7.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -58,7 +56,7 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [x] **Pasadas de 5 de alto**: funcionan y ahorran un 36 % de camino, con 3 corridas por forma (pedido del usuario): 147 son 29 pasadas de 5 y una de 2. Se comparan con las de 3 en 17 × 17 × 15 (fase `H`).
 - [x] Área cuyo ancho no es múltiplo de 3: en 128 queda un carril de 2. El terreno de 17 lo cubre.
 - [ ] Última pasada de menos de 3 de alto (§5).
-- [ ] Revisar las pocas roturas rechazadas con minerales (0,1–0,2 %).
+- [x] Roturas rechazadas con minerales: el controlador los pica con un tick de margen y el jitter las hace subir (hasta el 18 % de los minerales con ±60 ms). Cuesta cerca de un 3 % y no pierde nada.
 - [x] [Resultados escritos](docs/resultados/2026-12-23-controlador-propio.md).
 - [x] Corrida de 180 s: 19,07 bloques/s; no baja de ritmo como Baritone.
 
@@ -66,12 +64,14 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [x] 4 instancias a la vez (`npm run bench:par`), cada una con sus puertos y carpetas. Las cifras coinciden con las de una sola.
 - [x] docs/02 actualizado: decía que las corridas iban de una en una.
 - [x] 8 workers en un solo servidor (`npm run bench:team`), sin Gradle por juego: 118 bloques/s sumados, 0 restos y 20.644 de 20.644 objetos. [Resultados](docs/resultados/2026-12-24-equipo.md).
+- [x] 8 workers con 3 pasadas: 115 bloques/s, 0 restos, 0 caídas y 61.839 de 61.839 objetos.
+- [ ] Regla de espera entre pasadas con un worker lento: no llegó a actuar porque van parejos.
 - [x] Freno de memoria: cierra las instancias si quedan menos de 1,5 GB libres.
 
 ### Fase B: patrones (§5) — [docs/04](docs/04-fases-b-y-d.md)
 - [x] Anchos 1, 3, 5 y 7. [Resultados](docs/resultados/2026-12-24-fase-b.md).
 - [x] Recogida de objetos: 100 % con 0 restos, a 16,49 bloques/s. Se elige el carril de 3 × 5.
-- [ ] Probar en una zona grande la regla de los objetos con más de 3 minutos en el suelo.
+- [x] Zona de 32 × 64: 61.752 de 61.754 objetos tras corregir el controlador. [Resultados](docs/resultados/2026-12-24-zona-grande.md).
 - [x] Terreno con minerales, varias pasadas: 17,41 bloques/s y 0 restos.
 
 ### Fase C: red (§15)
@@ -90,6 +90,9 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [x] P3: ¿qué causa el parpadeo? Con latencia estable, las vetas de Orey (97 % de los casos); sin Orey no aparece, tampoco con jitter de ±60 ms.
 - [x] P4: ¿qué ancho rinde más? De 3 a 7 casi igual (18,91 a 19,20); decide la recogida.
 - [x] P5: ¿cuánto rinde una poción de verdad? 3.433 bloques, sin contar el tiempo de beber.
+
+### Simulación acelerada
+- [x] Probada y aparcada (2026-12-24). A 3× solo cuadra la piedra; con vetas se rechaza el 40 % de los minerales ya a 2×. Se sigue a velocidad normal.
 
 ## Parte 5: decisión
 - [ ] ADR con los datos: controlador propio dentro del carril, Baritone para ir de un sitio a otro.
@@ -218,8 +221,8 @@ Son cálculos, no mediciones, salvo donde se indica. Las filas de tiempo suponen
 | Dato | Valor |
 |---|---|
 | Área | 128 × 128 × 147 = 2.408.448 bloques: 49 pasadas de 3, o 29 de 5 y una de 2 |
-| A 118 bloques/s entre 8 (medido: sectores de 16 × 16, vetas y recogida) | 5,7 h, unas 45 h de worker |
-| Pociones a ese ritmo | Unas 907 |
+| A 115 bloques/s entre 8 (medido: 3 pasadas, sectores de 16 × 16, vetas y recogida) | 5,8 h, unas 47 h de worker |
+| Pociones a ese ritmo | Unas 931 |
 | A 8,29 bloques/s (Baritone, medido) | 80,7 h de worker, unas 1.614 pociones |
 | Si se guarda todo | Unos 1.394 shulkers |
 

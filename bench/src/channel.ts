@@ -18,6 +18,7 @@ export class ClientChannel {
   onMove: (message: Message) => void = () => undefined;
   /** Avisos de sector terminado: llegan mientras se espera el fin de la corrida. */
   onSector: (message: Message) => void = () => undefined;
+  onPass: (message: Message) => void = () => undefined;
 
   async listen(): Promise<number> {
     await new Promise<void>((resolve) => this.#server.listen(0, HOST, resolve));
@@ -26,6 +27,7 @@ export class ClientChannel {
   #receive(message: Message): void {
     if (message.type === "move") this.onMove(message);
     else if (message.type === "sector") this.onSector(message);
+    else if (message.type === "pasada") this.onPass(message);
     else if (message.type === "error") this.fail(String(message.message));
     else if (this.#waiting?.type === message.type && this.#waiting.id === message.id) { this.#waiting.resolve(message); this.#waiting = null; }
   }
