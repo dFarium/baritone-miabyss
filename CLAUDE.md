@@ -18,6 +18,7 @@
 - `docs/resultados/`: mediciones y sesiones analizadas.
 - `bench-client/`: mod que ejecuta los controladores del benchmark, incluido el propio. Solo actúa en 127.0.0.1.
 - `orchestrator/`: orquestador en .NET 10 con PostgreSQL. Pruebas desde esa carpeta: `dotnet test --solution Orchestrator.slnx`.
+- `dashboard/`: página en Vue 3 que sirve el orquestador. Recorrido en navegador: `npm run recorrido`.
 - `bench-probe/`: plugin de Paper que registra roturas y MSPT desde el servidor (`/bench start <nombre>`, `/bench stop`).
 - `mining-probe/`: mod pasivo de registro para la instancia 1.21.11 del usuario. En el servidor real el usuario juega a mano; el mod nunca debe actuar, enviar paquetes ni mostrar lo que detecta.
 

@@ -28,3 +28,10 @@ Salud, hambre, durabilidad, Haste, pociones, inventario, amenazas y saturación 
 - Pruebas del servidor: hub, origen propio y ajeno, y estado enviado tras cada cambio.
 - Un simulador que se lanza aparte conecta workers falsos por WebSocket, para ver el dashboard funcionando sin Minecraft.
 - Recorrido en un navegador real, con capturas: crear, iniciar, bajar de 8 a 3 workers, pausar, desconectar uno y reiniciar el orquestador.
+
+## Resultado
+
+- Recorrido completo en Edge, sin errores en la consola: `npm run recorrido` ([README](../dashboard/README.md)).
+- Con el área real simulada (1.920 sectores y 600.000 muestras de avance), llega un envío cada 1,1 s, de 193 KB. Al ser dentro del mismo PC, no hace falta reducirlo.
+- El tiempo restante no cuenta los repasos.
+- Sin probar: el modo de desarrollo de Vite y un lector de pantalla.

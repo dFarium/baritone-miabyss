@@ -18,8 +18,8 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 | **4** | **Benchmark** | 3 | **En curso** |
 | 5 | Decisión de controlador ([ADR](docs/06-adr-controlador.md)) | 3 | Hecha |
 | 6 | Worker individual | 4 | Pendiente |
-| 7 | Orquestador | 5 | En curso: servidor hecho, falta conectar el mod |
-| 8 | Dashboard | 6 | Pendiente |
+| 7 | Orquestador | 5 | En curso: servidor y conexión del mod hechos; falta probarlos en el juego |
+| 8 | Dashboard | 6 | Primera versión hecha, con workers simulados |
 | 9 | Validación | 7 | Pendiente |
 | 10 | Uso real | — | Bloqueada: faltan condiciones del staff y el mapa nuevo |
 
@@ -185,15 +185,18 @@ Diseño: [docs/10](docs/10-orquestador.md). Se adelanta a la parte 6 mientras no
 - [x] Autenticación de workers. **Los workers no se conectan directamente a PostgreSQL.**
 - [x] Registro, sesiones y heartbeats (§6).
 - [x] Leases y generaciones de asignación: una asignación vieja no puede cambiar el estado de una nueva.
-- [ ] Al perder la conexión o vencer el lease, el worker se detiene, con margen y reloj monótono.
+- [x] Al perder la conexión o vencer el lease, el worker se detiene, con margen y reloj monótono. Falta verlo en el juego.
 - [ ] Antes de reasignar un sector, confirmar que el worker anterior paró y revisar el terreno real.
 - [x] Reparto: sectores de 16 × 16 (un chunk), pedidos por el usuario; 64 por pasada. Cada worker hace sectores vecinos. **Nadie baja hasta que el piso completo esté terminado y verificado** (regla del usuario, 2026-12-24).
 - [ ] Coordinar depósitos compartidos y minerales en los límites entre workers.
 - [x] Órdenes idempotentes de pausa, reanudación y detención.
 - [x] Repartir solo sectores alcanzables: quien ya bajó no puede subir 5 bloques para ir a otro.
-- [x] 45 pruebas automáticas con workers simulados, que pueden guardarse en PostgreSQL como evidencia ([README](orchestrator/README.md)).
+- [x] 60 pruebas automáticas (8 con la conexión real del mod y una excavación simulada), que pueden guardarse en PostgreSQL como evidencia ([README](orchestrator/README.md)).
 - [ ] Lugar de espera seguro: quien espera encima de un sector ajeno caería al excavarlo.
-- [ ] Cliente del orquestador en el mod ([docs/12](docs/12-mod-y-orquestador.md)): conectar, latir, detenerse solo a los 7 s y trabajar por sector asignado.
+- [x] Cliente del orquestador en el mod ([docs/12](docs/12-mod-y-orquestador.md)): conectar, latir, detenerse solo a los 7 s y trabajar por sector asignado. **Compilado, sin probar en el juego.**
+- [ ] Que el runner de `bench/` sepa lanzar el controlador `orquestado` contra el orquestador.
+- [ ] Corridas en el juego de docs/12: un worker en 2 sectores, 4 workers en 2 × 2 con dos pisos, y un worker que se cierra a mitad.
+- [ ] Bajar a un piso ya abierto: hoy falla quien llega de arriba a repasar o a retomar un sector a medias.
 - [x] Esquema de la base de datos (§18). Métricas agregadas, sin una escritura por bloque.
 - [ ] Docker Compose para orquestador, PostgreSQL y dashboard. Sin Redis, RabbitMQ ni Kafka.
 
@@ -201,13 +204,18 @@ Diseño: [docs/10](docs/10-orquestador.md). Se adelanta a la parte 6 mientras no
 
 ## Parte 8: dashboard (Vue 3, SignalR) — §20
 
-- [ ] Proyectos: crear, coordenadas, tamaño de pasada y sector; pausar, reanudar y detener.
-- [ ] Progreso global, por capas y por sectores: volumen despejado, no bloques minados.
-- [ ] Cambiar en marcha cuántos workers trabajan y su cadencia, por si el staff pide bajarla (pedido del usuario, 2026-12-24).
-- [ ] Workers: estado, posición, sector, salud, hambre, durabilidad, Haste, inventario y conexión.
+Diseño: [docs/13](docs/13-dashboard.md). Lo sirve el orquestador en `http://127.0.0.1:5280`. Las casillas abiertas esperan datos que el worker aún no envía (parte 6).
+
+- [x] Proyectos: crear, coordenadas, tamaño de pasada y sector; pausar, reanudar y detener.
+- [x] Progreso global, por capas y por sectores: volumen despejado, no bloques minados.
+- [x] Cambiar en marcha cuántos workers trabajan y su cadencia, por si el staff pide bajarla (pedido del usuario, 2026-12-24).
+- [x] Workers: estado, sector, avance y conexión.
+- [ ] Workers: posición, salud, hambre, durabilidad, Haste e inventario.
 - [ ] Logística: depósitos, estación de espera, zonas seguras y saturación.
-- [ ] Métricas: ritmo, bloques por poción, tiempos, latencia y tiempo restante.
-- [ ] Alertas: ataques, muertes, falta de pociones o comida, herramientas, saturación, desconexiones y tareas estancadas.
+- [x] Métricas: ritmo y tiempo restante estimado.
+- [ ] Métricas: bloques por poción, tiempos y latencia.
+- [x] Alertas: cuota llena, sectores que se rehacen, plazos vencidos y desconexiones.
+- [ ] Alertas: ataques, muertes, falta de pociones o comida, herramientas, saturación y tareas estancadas.
 
 ## Parte 9: validación — §22, fase 7
 
