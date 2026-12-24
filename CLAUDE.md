@@ -14,6 +14,7 @@
 - `docs/10-orquestador.md`: diseño del orquestador (parte 7), adelantado con permiso del usuario el 2026-12-24.
 - `docs/11-paredes.md`: diseño del mineral de las paredes y el parchado (parte 6).
 - `docs/12-mod-y-orquestador.md`: conexión del mod con el orquestador.
+- `docs/13-dashboard.md`: diseño del dashboard (parte 8).
 - `docs/resultados/`: mediciones y sesiones analizadas.
 - `bench-client/`: mod que ejecuta los controladores del benchmark, incluido el propio. Solo actúa en 127.0.0.1.
 - `orchestrator/`: orquestador en .NET 10 con PostgreSQL. Pruebas desde esa carpeta: `dotnet test --solution Orchestrator.slnx`.
