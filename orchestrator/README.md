@@ -72,6 +72,20 @@ dotnet test --solution Orchestrator.slnx
 
 Las pruebas crean con `initdb` un PostgreSQL temporal en el directorio temporal del sistema, en un puerto libre, y lo borran al terminar; no tocan ninguna base existente. Buscan los programas en `C:\Program Files\PostgreSQL\19\bin`; otra ruta se indica con `ORCHESTRATOR_TEST_PGBIN`. Si se mata el proceso de pruebas a la fuerza, puede quedar un servidor y una carpeta `orch-pg-*` en `%TEMP%`.
 
+### Con el mod de verdad
+
+`ModTests.cs` lanza como procesos Java la conexión y las decisiones de `bench-client` con una excavación simulada (`src/test/java/.../sim/SimMain.java`), sin Minecraft. Sin la variable `ORCHESTRATOR_MOD_CLASSPATH` esas pruebas se omiten:
+
+```powershell
+# En ../bench-client, con el jar de Baritone que descarga el runner
+./gradlew simClasspath -PbaritoneJar=<ruta absoluta>
+# En esta carpeta
+$env:ORCHESTRATOR_MOD_CLASSPATH = Get-Content ../bench-client/build/sim-classpath.txt
+dotnet test --solution Orchestrator.slnx
+```
+
+Usa el `java` de `JAVA_HOME` (Java 25). Usan el reloj real, así que tardan lo que tarden sus plazos.
+
 ### Guardar las pruebas como evidencia
 
 ```powershell

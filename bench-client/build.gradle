@@ -56,3 +56,13 @@ tasks.register('benchClientCommand', ClientCommandTask) {
 	// El archivo es @Internal: sin esto, Gradle da la tarea por hecha y no lo escribe en la corrida siguiente.
 	outputs.upToDateWhen { false }
 }
+
+// Classpath del worker sin juego, para las pruebas del orquestador (ORCHESTRATOR_MOD_CLASSPATH).
+tasks.register('simClasspath') {
+	dependsOn 'testClasses'
+	def classpath = sourceSets.test.runtimeClasspath
+	def output = layout.buildDirectory.file('sim-classpath.txt')
+	doLast {
+		output.get().asFile.text = classpath.files.findAll { it.isDirectory() || it.name.startsWith('gson-') }.join(File.pathSeparator)
+	}
+}

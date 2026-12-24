@@ -44,6 +44,27 @@ public final class Worker {
 		return current;
 	}
 
+	/** Suelta ya la tarea actual, pueda o no: se perdió el permiso de hacerla. */
+	public void halt() {
+		if (current != null) {
+			current.release();
+			if (!current.released()) releasing = current;
+			current = null;
+		}
+		state = paused ? State.PAUSED : State.WAITING;
+	}
+
+	public void remove(Task task) {
+		if (current == task) halt();
+		tasks.remove(task);
+	}
+
+	/** Ninguna tarea tiene el control ni está todavía frenando. */
+	public boolean idle() {
+		if (releasing != null && releasing.released()) releasing = null;
+		return current == null && releasing == null;
+	}
+
 	public void observe() {
 		tasks.forEach(Task::observe);
 	}

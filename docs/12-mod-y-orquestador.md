@@ -1,6 +1,6 @@
 # Conexión del mod con el orquestador
 
-Fecha: 2026-12-24. Diseño; sin programar. Une la parte 6 (worker) con la 7 ([docs/10](10-orquestador.md)).
+Fecha: 2026-12-24. Programado; probado sin el juego, **sin probar dentro de Minecraft**. Une la parte 6 (worker) con la 7 ([docs/10](10-orquestador.md)).
 
 ## Un sector tiene que ser alcanzable
 
@@ -36,4 +36,16 @@ Al excavar un sector, el worker queda en un pozo de 5 de hondo. No puede subir s
 
 **Sin el juego**, contra el orquestador real y una excavación simulada: recorrido completo, conexión cortada, orquestador reiniciado, mensaje repetido, cierre del proceso con mensajes sin confirmar, orden de pausa y cambio de configuración.
 
-**Con el juego**, cuando el PC esté libre: un worker en 2 sectores, después 4 workers en 2 × 2 y dos pisos, y por último un worker que se cierra a mitad.
+## Qué quedó hecho
+
+- `dev.benchclient.core` (sin Minecraft): `Link`, `Outbox`, `AssignedWork` y `Pace` (tope `maxBlocksPerSecond`, al empezar cada bloque). `Worker` suelta en seco con `halt`.
+- `OrchestratedController`: controlador `orquestado` del mensaje `run`. Además de `haste`, `id`, `output` y `seconds` lleva `server` (`127.0.0.1:puerto`), `tokenFile` y `state` (archivo de pendientes, uno por worker); `box` no hace falta, y conviene `resume: true` para no exigir piedra bajo los pies. El token va en un archivo y su ruta llega en este mensaje, no en una propiedad de Java. **El runner de `bench/` todavía no envía este mensaje.**
+- Soltar por plazo, rechazo, orden de detener o bienvenida distinta: se deja de picar en ese mismo tick y `WorkerStopped` sale cuando el jugador está parado. Lo soltado no se retoma aunque vuelva la conexión.
+- `DepositMade` con lo que falta en el inventario tras cada entrega.
+- Entrada a un sector: por arriba, por su pozo; estando abajo, desde el vecino despejado más cercano de los cuatro.
+
+**Límites conocidos:** un repaso asignado a quien está arriba falla (no baja los 5 bloques). Volver desde arriba a un sector a medias cuyo pozo ya existe no está resuelto. Sin paredes, lava ni pociones.
+
+**Sin probar en el juego:** todo `OrchestratedController`; la entrada por `Travel` al pozo o al vecino; empezar los carriles desde los lados en X y desde +Z; el repaso de un sector; el tope de cadencia; el recuento de lo depositado; `blocksCleared` contra el mundo.
+
+**Con el juego**, cuando el PC esté libre: un worker en 2 sectores, después 4 workers en 2 × 2 y dos pisos, y por último un worker que se cierra a mitad. La primera corrida debe confirmar la entrada por arriba y por un vecino en X y en Z, y el repaso; la segunda, el paso de piso; la tercera, que `Outbox` entrega al volver.

@@ -69,38 +69,51 @@ final class LanePlan {
 			int size = sector.maxX() - sector.minX() + 1;
 			int count = size / width;
 			if (count % 2 == 0) throw new IllegalArgumentException("El sector de " + size + " no da un número impar de carriles");
-			List<Area> columns = new ArrayList<>();
-			for (int i = 0, x = sector.minX(); i < count; i++) {
-				// Los sobrantes ensanchan los primeros carriles.
-				int w = width + (size - count * width + count - 1 - i) / count;
-				columns.add(new Area(x, sector.minY(), sector.minZ(), x + w - 1, sector.maxY(), sector.maxZ()));
-				x += w;
-			}
-			boolean leftToRight = s % 2 == 0;
-			if (!leftToRight) Collections.reverse(columns);
-			List<Segment> segments = new ArrayList<>();
-			int dir = forward;
-			int turn = TURN;
-			for (int i = 0; i < count; i++) {
-				Area column = columns.get(i);
-				double center = (column.minX() + column.maxX() + 1) / 2.0;
-				if (i > 0) {
-					int z1 = dir > 0 ? column.minZ() : column.maxZ() - turn + 1;
-					Area box = new Area(column.minX(), column.minY(), z1, column.maxX(), column.maxY(), z1 + turn - 1);
-					segments.add(new Segment(box, true, leftToRight ? 1 : -1, z1 + turn / 2.0, (leftToRight ? 1 : -1) * center));
-				}
-				double end = dir > 0 ? column.maxZ() + 1 - turn / 2.0 : -(column.minZ() + turn / 2.0);
-				segments.add(new Segment(column, false, dir, center, end));
-				dir = -dir;
-			}
-			Area first = columns.getFirst();
-			double entryX = Math.floor((first.minX() + first.maxX() + 1) / 2.0) + 0.5;
 			// El primero se abre con un pozo dentro del sector; a los demás se entra caminando desde el anterior.
-			double inset = s == 0 ? turn / 2 + 0.5 : -turn / 2.0;
-			double entryZ = forward > 0 ? sector.minZ() + inset : sector.maxZ() + 1 - inset;
-			slices.add(new Slice(entryX, entryZ, sector.minY(), segments, sector));
+			double inset = s == 0 ? TURN / 2 + 0.5 : -TURN / 2.0;
+			slices.add(slice(sector, width, forward, s % 2 == 0, inset));
 		}
 		return slices;
+	}
+
+	/**
+	 * Un sector suelto, con carriles a lo largo de Z avanzando en `forward` y ordenados en X según `leftToRight`.
+	 * El punto de entrada queda dentro, junto al extremo por el que se empieza.
+	 */
+	static Slice single(Area sector, int width, int forward, boolean leftToRight) {
+		return slice(sector, width, forward, leftToRight, TURN / 2 + 0.5);
+	}
+
+	private static Slice slice(Area sector, int width, int forward, boolean leftToRight, double inset) {
+		int size = sector.maxX() - sector.minX() + 1;
+		int count = Math.max(1, size / width);
+		List<Area> columns = new ArrayList<>();
+		for (int i = 0, x = sector.minX(); i < count; i++) {
+			// Los sobrantes ensanchan los primeros carriles.
+			int w = Math.min(size, width + Math.max(0, size - count * width + count - 1 - i) / count);
+			columns.add(new Area(x, sector.minY(), sector.minZ(), x + w - 1, sector.maxY(), sector.maxZ()));
+			x += w;
+		}
+		if (!leftToRight) Collections.reverse(columns);
+		List<Segment> segments = new ArrayList<>();
+		int dir = forward;
+		int turn = TURN;
+		for (int i = 0; i < count; i++) {
+			Area column = columns.get(i);
+			double center = (column.minX() + column.maxX() + 1) / 2.0;
+			if (i > 0) {
+				int z1 = dir > 0 ? column.minZ() : column.maxZ() - turn + 1;
+				Area box = new Area(column.minX(), column.minY(), z1, column.maxX(), column.maxY(), z1 + turn - 1);
+				segments.add(new Segment(box, true, leftToRight ? 1 : -1, z1 + turn / 2.0, (leftToRight ? 1 : -1) * center));
+			}
+			double end = dir > 0 ? column.maxZ() + 1 - turn / 2.0 : -(column.minZ() + turn / 2.0);
+			segments.add(new Segment(column, false, dir, center, end));
+			dir = -dir;
+		}
+		Area first = columns.getFirst();
+		double entryX = Math.floor((first.minX() + first.maxX() + 1) / 2.0) + 0.5;
+		double entryZ = forward > 0 ? sector.minZ() + inset : sector.maxZ() + 1 - inset;
+		return new Slice(entryX, entryZ, sector.minY(), segments, sector);
 	}
 
 	static List<Slice> of(Area area, int width, int height) {

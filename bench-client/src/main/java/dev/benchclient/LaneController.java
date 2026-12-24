@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 import java.util.stream.StreamSupport;
@@ -116,6 +117,12 @@ final class LaneController implements Controller {
 	private List<BlockPos> openings = List.of();
 	/** Aviso interno de sector terminado, antes del que va al runner. */
 	private Runnable onSectorEnd = () -> {};
+	/** Sector suelto del orquestador: el piso lo cierra él, aquí se termina con el sector. */
+	private boolean assigned;
+	/** Repaso de un sector ya excavado: solo mira y recoge. */
+	private boolean inspect;
+	/** Permiso para empezar otro bloque: el tope de cadencia. */
+	private BooleanSupplier mayStrike = () -> true;
 
 	LaneController(Area area, int width, int height) {
 		this(area, LanePlan.of(area, width, height), area, 1, 0, index -> {}, index -> {}, index -> {});
@@ -135,6 +142,18 @@ final class LaneController implements Controller {
 		this.team = team;
 		this.onSector = onSector;
 		miner = new Miner(area);
+	}
+
+	/** El único sector de la lista viene del orquestador. */
+	void assigned(boolean onlyInspect, BooleanSupplier pace) {
+		assigned = true;
+		inspect = onlyInspect;
+		mayStrike = pace;
+	}
+
+	/** Bloques que quedan en el sector. */
+	int remaining(Minecraft mc) {
+		return solid(mc, slices.getFirst().sector()).size();
 	}
 
 	void openings(List<BlockPos> openings) {
@@ -232,6 +251,10 @@ final class LaneController implements Controller {
 		activity = "sin objetivo";
 		Walker.stop(mc);
 		if (grounded < GROUNDED_TICKS) return;
+		if (inspect) {
+			inspectSector(mc);
+			return;
+		}
 		double back = safeX(mc, player.getX(), player.getZ());
 		if (back != player.getX()) Walker.towards(mc, back, player.getZ());
 		while (!recent.isEmpty() && tick - recent.peek().tick > WATCH_TICKS) recent.poll();
@@ -258,7 +281,7 @@ final class LaneController implements Controller {
 			return;
 		}
 		if (slice >= slices.size()) {
-			if (byTeam) return;
+			if (byTeam && !assigned) return;
 			// Solo termina cuando ya no puede llegar ningún rechazo.
 			activity = "comprueba";
 			if (!sweep(mc)) finished = recent.isEmpty();
@@ -276,7 +299,32 @@ final class LaneController implements Controller {
 
 	/** Terminó los sectores de una pasada y su piso aún no está dado por limpio. */
 	private boolean closing() {
-		return byTeam && closed < slice / perPass;
+		return byTeam && !assigned && closed < slice / perPass;
+	}
+
+	/** Pasa por los dos extremos, recoge lo que vea y termina; con bloques a la vista no hace falta seguir. */
+	private void inspectSector(Minecraft mc) {
+		Area sector = slices.getFirst().sector();
+		if (review < 0) {
+			review = tick;
+			items.newPass();
+			double x = (sector.minX() + sector.maxX() + 1) / 2.0;
+			double quarter = (sector.maxZ() - sector.minZ() + 1) / 4.0;
+			tour.add(new Vec3(x, 0, sector.minZ() + quarter));
+			tour.add(new Vec3(x, 0, sector.maxZ() + 1 - quarter));
+		}
+		activity = "repaso";
+		if (!solid(mc, sector).isEmpty() || tick - review > SECTOR_END_TICKS) {
+			finished = true;
+			return;
+		}
+		if (!tour.isEmpty()) {
+			Vec3 point = tour.peek();
+			if (Math.hypot(point.x - mc.player.getX(), point.z - mc.player.getZ()) < 1) tour.poll();
+			else moveTo(mc, point.x, point.z);
+			return;
+		}
+		if (!sweep(mc)) finished = true;
 	}
 
 	/** La franja entera en la altura del piso que se está cerrando. */
@@ -790,6 +838,7 @@ final class LaneController implements Controller {
 
 	private void strike(Minecraft mc, BlockHitResult hit) {
 		if (activity.equals("sin objetivo")) activity = "pica";
+		if (!mayStrike.getAsBoolean()) return;
 		miner.start(mc, hit);
 		recent.add(new Broken(hit.getBlockPos().immutable(), tick));
 	}

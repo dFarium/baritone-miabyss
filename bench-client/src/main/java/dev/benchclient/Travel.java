@@ -42,7 +42,7 @@ final class Travel {
 		this.z = z;
 	}
 
-	/** Un tick de camino; devuelve true al llegar, ya sin teclas pulsadas. El ajuste final en X pasa por `safeX`. */
+	/** Un tick de camino; devuelve true al llegar, ya sin teclas pulsadas. El ajuste final en X pasa por `safeX`, si hay excavación. */
 	boolean tick(Minecraft mc, LaneController lanes) {
 		LocalPlayer player = mc.player;
 		Walker.stop(mc);
@@ -63,7 +63,7 @@ final class Travel {
 			if (!adjusting) return false;
 		}
 		if (distance < ARRIVE) return true;
-		Walker.towards(mc, lanes.safeX(mc, x, z), z);
+		Walker.towards(mc, lanes == null ? x : lanes.safeX(mc, x, z), z);
 		return false;
 	}
 

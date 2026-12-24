@@ -43,7 +43,8 @@ final class Run {
 
 	Run(JsonObject message, Control control) {
 		this.control = control;
-		Area area = area(message.getAsJsonArray("box"));
+		// El área del modo orquestado la da la asignación.
+		Area area = message.has("box") ? area(message.getAsJsonArray("box")) : null;
 		haste = message.get("haste").getAsBoolean();
 		id = message.get("id").getAsString();
 		output = Path.of(message.get("output").getAsString());
@@ -53,6 +54,7 @@ final class Run {
 		controller = switch (name) {
 			case "rafaga" -> new BurstController(area, control);
 			case "propio" -> worker(area, message);
+			case "orquestado" -> new OrchestratedController(message);
 			case "baritone-base" -> new BaritoneController(area, false);
 			case "baritone-ajustado" -> new BaritoneController(area, true);
 			default -> throw new IllegalArgumentException("Controlador desconocido: " + name);
