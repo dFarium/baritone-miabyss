@@ -11,6 +11,7 @@ final class VisitTask implements Task {
 	private final Minecraft mc;
 	private final LaneController lanes;
 	private final double x;
+	private final double y;
 	private final double z;
 	private final Runnable onDone;
 	/** Camino en curso; se pide de nuevo cada vez que la tarea toma el control. */
@@ -18,7 +19,8 @@ final class VisitTask implements Task {
 	private boolean arrived;
 	private int stayed;
 
-	VisitTask(Minecraft mc, LaneController lanes, double x, double z, Runnable onDone) {
+	VisitTask(Minecraft mc, LaneController lanes, double x, double y, double z, Runnable onDone) {
+		this.y = y;
 		this.mc = mc;
 		this.lanes = lanes;
 		this.x = x;
@@ -59,7 +61,7 @@ final class VisitTask implements Task {
 	@Override
 	public void take() {
 		Walker.stop(mc);
-		travel = new Travel(x, z);
+		travel = new Travel(x, y, z);
 	}
 
 	@Override

@@ -2,6 +2,7 @@ package dev.benchclient;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -51,13 +52,29 @@ final class Run {
 		String name = message.get("controller").getAsString();
 		controller = switch (name) {
 			case "rafaga" -> new BurstController(area, control);
-			case "propio" -> new WorkerController(message.has("sectors") ? bySectors(area, message)
-				: new LaneController(area, message.get("width").getAsInt(), message.get("height").getAsInt()),
-				message.has("saved") ? Path.of(message.get("saved").getAsString()) : null, resume, this::reply);
+			case "propio" -> worker(area, message);
 			case "baritone-base" -> new BaritoneController(area, false);
 			case "baritone-ajustado" -> new BaritoneController(area, true);
 			default -> throw new IllegalArgumentException("Controlador desconocido: " + name);
 		};
+	}
+
+	private WorkerController worker(Area area, JsonObject message) {
+		LaneController lanes = message.has("sectors") ? bySectors(area, message)
+			: new LaneController(area, message.get("width").getAsInt(), message.get("height").getAsInt());
+		if (message.has("openings")) {
+			lanes.openings(message.getAsJsonArray("openings").asList().stream().map(JsonElement::getAsJsonArray)
+				.map(o -> new BlockPos(o.get(0).getAsInt(), area.minY(), o.get(1).getAsInt())).toList());
+		}
+		DepositTask.Depot depot = null;
+		if (message.has("depot")) {
+			JsonArray chest = message.getAsJsonObject("depot").getAsJsonArray("chest");
+			JsonArray stand = message.getAsJsonObject("depot").getAsJsonArray("stand");
+			depot = new DepositTask.Depot(new BlockPos(chest.get(0).getAsInt(), chest.get(1).getAsInt(), chest.get(2).getAsInt()),
+				stand.get(0).getAsDouble(), stand.get(1).getAsDouble(), stand.get(2).getAsDouble());
+		}
+		Path saved = message.has("saved") ? Path.of(message.get("saved").getAsString()) : null;
+		return new WorkerController(lanes, depot, saved, resume, this::reply);
 	}
 
 	private LaneController bySectors(Area area, JsonObject message) {
@@ -142,6 +159,7 @@ final class Run {
 		String state = controller.state();
 		if (state != null) tick.addProperty("state", state);
 		if (ordered != null) tick.addProperty("order", ordered);
+		controller.annotate(tick);
 		ordered = null;
 		record(tick.toString());
 		boolean complete = controller.finished();

@@ -102,7 +102,7 @@ export interface WorkerMetrics {
   readonly pasadas: readonly PassTimes[];
 }
 
-export const TESTS = ["ninguna", "pausa", "visita", "corte", "visita-pausa", "visita-corte"] as const;
+export const TESTS = ["ninguna", "pausa", "visita", "corte", "visita-pausa", "visita-corte", "rampa", "lleno", "deposito-corte"] as const;
 export type Test = typeof TESTS[number];
 
 /** Un traslado: los ticks seguidos en estado `NAVIGATING`. */
@@ -129,11 +129,11 @@ export interface InterruptionData {
   readonly server: readonly ServerEvent[];
   /** `pausa`: instante del cliente en que confirmó y roturas que contó el servidor desde entonces. */
   readonly pause?: { readonly confirmedNanos: number; readonly breaks: number };
-  /** `visita`: destino en (x, z). */
-  readonly target?: readonly [number, number];
+  /** `visita` y `rampa`: destino en (x, z) y, si está a otra altura, y. */
+  readonly target?: readonly [number, number, number?];
   /** `corte`: cuántos ticks dejó escritos el juego que se mató. */
   readonly cutAt?: number;
-  /** `visita-corte`: punto de trabajo (x, z) del estado guardado, leído tras matar el juego. */
+  /** `visita-corte` y `deposito-corte`: punto de trabajo (x, z) del estado guardado, leído tras matar el juego. */
   readonly saved?: readonly [number, number];
 }
 
@@ -180,13 +180,15 @@ export function evaluateInterruption(data: InterruptionData): { readonly prueba:
   const { tipo, ticks, startNanos } = data;
   const moved = travels(ticks, data.server, data.cutAt);
   const none = { tipo, pedida: null, tardoEnSoltarse: null, duracion: null, distanciaAlRetomar: null, traslados: moved.traslados };
-  if (tipo === "ninguna") return { prueba: none, motivos: moved.motivos };
+  // `lleno` no interrumpe nada desde fuera: sus viajes los juzga `evaluateDeposit`.
+  if (tipo === "ninguna" || tipo === "lleno") return { prueba: none, motivos: moved.motivos };
   const reasons = [...moved.motivos];
   const from = (index: number, match: (t: ClientTick) => boolean) => index < 0 ? -1 : ticks.findIndex((t, i) => i >= index && match(t));
-  const visit = tipo.startsWith("visita");
-  const asked = tipo === "corte" ? data.cutAt! - 1 : ticks.findIndex((t) => t.order === (visit ? "visita" : "pausar"));
+  const visit = tipo.startsWith("visita") || tipo === "rampa";
+  const killed = tipo === "corte" || tipo === "deposito-corte";
+  const asked = killed ? data.cutAt! - 1 : ticks.findIndex((t) => t.order === (visit ? "visita" : "pausar"));
   // Tras un corte no hay nada que soltar: el último tick escrito hace de punto de trabajo.
-  const released = tipo === "corte" ? data.cutAt! : from(asked, (t) => visit ? t.activity === "visita" : t.state === "PAUSED");
+  const released = killed ? data.cutAt! : from(asked, (t) => visit ? t.activity === "visita" : t.state === "PAUSED");
   // Con la visita cortada, lo que hay que retomar es lo del juego nuevo.
   const resumed = from(tipo === "visita-corte" ? data.cutAt! : released, (t) => t.state === "MINING");
   const seconds = (a: number, b: number) => round((ticks[b]!.tNanos - ticks[a]!.tNanos) / 1e9);
@@ -203,6 +205,10 @@ export function evaluateInterruption(data: InterruptionData): { readonly prueba:
     if (drift > MAX_DRIFT) reasons.push(`se movió ${round(drift)} bloques en pausa`);
     if (data.pause.breaks > 0) reasons.push(`rompió ${data.pause.breaks} bloques en pausa`);
   }
+  if (tipo === "deposito-corte") {
+    if (ticks[data.cutAt! - 1]!.state !== "DEPOSITING") reasons.push("el corte no cayó en un traspaso");
+    if (!ticks.slice(data.cutAt!).some((t) => t.state === "DEPOSITING")) reasons.push("no terminó de depositar al volver");
+  }
   if (tipo === "visita-corte") {
     // La visita se pierde: no se exige llegar, sino que el corte fuera en la ida y volver andando desde allí.
     const cut = ticks[data.cutAt! - 1]!;
@@ -210,8 +216,10 @@ export function evaluateInterruption(data: InterruptionData): { readonly prueba:
     if (work && flat(work, ...data.saved!) >= MAX_RESUME) reasons.push("el punto guardado no era el de trabajo");
     if (flat(cut, ...data.saved!) < MIN_AWAY) reasons.push("el punto guardado era el lugar del corte");
     if (!ticks.slice(data.cutAt!, resumed).some((t) => t.activity === "regresa")) reasons.push("no volvió andando al punto de trabajo");
-  } else if (data.target && !ticks.slice(Math.max(0, released), resumed).some((t) => flat(t, ...data.target!) < MAX_RESUME / 2)) {
-    reasons.push("no llegó al destino de la visita");
+  } else if (data.target) {
+    const [x, z, y] = data.target;
+    const there = (t: ClientTick) => flat(t, x, z) < MAX_RESUME / 2 && (y === undefined || Math.abs(t.pos![1] - y) < 0.6);
+    if (!ticks.slice(Math.max(0, released), resumed).some(there)) reasons.push("no llegó al destino de la visita");
   }
   if (tipo === "visita-pausa" && ticks[ticks.findIndex((t) => t.order === "pausar") - 1]?.state !== "NAVIGATING") {
     reasons.push("la pausa no cayó en un traslado");
@@ -220,9 +228,9 @@ export function evaluateInterruption(data: InterruptionData): { readonly prueba:
     prueba: {
       ...none,
       pedida: asked < 0 ? null : round((ticks[asked]!.tNanos - startNanos) / 1e9),
-      tardoEnSoltarse: tipo === "corte" || released < 0 ? null : seconds(asked, released),
+      tardoEnSoltarse: killed || released < 0 ? null : seconds(asked, released),
       // `duracion` va de soltar la excavación a retomarla, con la pausa o el corte incluidos.
-      duracion: resumed < 0 ? null : seconds(released - (tipo === "corte" ? 1 : 0), resumed),
+      duracion: resumed < 0 ? null : seconds(released - (killed ? 1 : 0), resumed),
       distanciaAlRetomar: distance,
     },
     motivos: reasons,

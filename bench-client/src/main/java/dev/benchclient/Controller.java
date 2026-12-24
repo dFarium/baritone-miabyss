@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 
 /** Una forma de minar. Todos los métodos se llaman desde el hilo del juego. */
@@ -23,6 +24,9 @@ interface Controller {
 	}
 
 	void stop(Minecraft mc);
+
+	/** Añade al tick registrado lo propio del controlador. */
+	default void annotate(JsonObject tick) {}
 
 	/** Estado del worker, o null si el controlador no lo usa. */
 	default String state() {

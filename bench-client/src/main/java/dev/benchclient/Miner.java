@@ -109,7 +109,7 @@ final class Miner {
 		player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
 	}
 
-	private static void look(LocalPlayer player, Vec3 point) {
+	static void look(LocalPlayer player, Vec3 point) {
 		Vec3 d = point.subtract(player.getEyePosition());
 		player.setYRot((float) Math.toDegrees(Math.atan2(-d.x, d.z)));
 		player.setXRot((float) -Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z))));

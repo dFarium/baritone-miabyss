@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { ensureArtifact } from "./artifacts.ts";
 import { ClientChannel } from "./channel.ts";
 import { BARITONE, BENCH_DIR, flag, PORTS } from "./config.ts";
+import { collectedFrom, depotSite, evaluateDeposit, PICK, type DepositMetrics } from "./depot.ts";
 import { buildAll, CLIENT_DIR, clientCommand, configureClient, installPlugin } from "./gradle.ts";
 import { countFreeSlots, countItems, DRAINED, PICKAXE } from "./kit.ts";
 import { watchMemory } from "./memory.ts";
@@ -18,14 +19,15 @@ import { measureRtt } from "./rtt.ts";
 import { startServer } from "./server.ts";
 import { completeness, corners, evaluateInterruption, evaluateTeam, floors, gameCommand, mayStart, MAX_WORKERS, parsePosition, parseSlow, sectorsOf, strips, teamBox, TESTS,
   type FloorClose, type Interruption, type InterruptionData, type PassTimes, type TeamMetrics, type Test, type WorkerData } from "./team.ts";
-import { countSolid, PASS_HEIGHT, prepareTerrain, prepareWorld, teamTerrain, volume, type Box } from "./terrain.ts";
+import { countSolid, fill, PASS_HEIGHT, prepareTerrain, prepareWorld, teamTerrain, volume, type Box, type Vec3 } from "./terrain.ts";
 import { parseVariant, variantDir } from "./variants.ts";
 
 /**
  * Varios workers en un solo servidor, cada uno en una franja contigua de 16 x 32 hecha en dos sectores.
  * Uso: --workers=2 --rep=1, y opcionalmente --pasadas o --alto, --lento=Wn:segundos, --variante y --segundos.
  * Con un solo worker, --prueba=pausa|visita|corte interrumpe la excavación a mitad del segundo sector, y
- * visita-pausa|visita-corte además pausan o matan el juego a mitad de la ida.
+ * visita-pausa|visita-corte además pausan o matan el juego a mitad de la ida. --prueba=rampa visita el depósito de la
+ * superficie sin depositar. --deposito deposita en un cofre en vez de vaciar por RCON, con --prueba=lleno|deposito-corte.
  */
 const count = Number(flag("workers") ?? 2);
 if (!Number.isInteger(count) || count < 1 || count > MAX_WORKERS) throw new Error(`--workers debe estar entre 1 y ${MAX_WORKERS}`);
@@ -40,11 +42,21 @@ const seconds = Number(flag("segundos") ?? 600 * passes);
 const test = (flag("prueba") ?? "ninguna") as Test;
 if (!TESTS.includes(test)) throw new Error(`--prueba debe ser ${TESTS.join(", ")}`);
 if (test !== "ninguna" && count !== 1) throw new Error("--prueba solo se admite con --workers=1");
+const useDeposit = process.argv.includes("--deposito");
+if (useDeposit && count !== 1) throw new Error("--deposito solo se admite con --workers=1");
+if (useDeposit && !["ninguna", "lleno", "deposito-corte"].includes(test)) throw new Error("--deposito solo admite --prueba=ninguna, lleno o deposito-corte");
+if (!useDeposit && (test === "lleno" || test === "deposito-corte")) throw new Error(`--prueba=${test} necesita --deposito`);
+/** Con `lleno`: casillas que el runner llena de tierra, para que falte sitio a mitad del primer sector. */
+const DIRT_SLOTS = 22;
+/** Con `deposito-corte`: montones ya recibidos por el cofre cuando se mata el juego. */
+const CUT_AFTER_STACKS = 5;
 const PAUSE_SECONDS = 15;
 const TRAVEL_PAUSE_SECONDS = 10;
 /** Bloques que el jugador lleva andados en la ida cuando se le interrumpe. */
 const TRAVEL_BLOCKS = 10;
 const terrain = teamTerrain(height);
+/** La rampa y el cofre, o null si la corrida no los usa. */
+const site = useDeposit || test === "rampa" ? depotSite(strips(1, height)[0]!) : null;
 const variant = parseVariant(flag("variante") ?? "cartridge-orey");
 if (!variant.probe) throw new Error(`bench:team necesita bench-probe, que ${variant.id} no admite`);
 const serverDir = variantDir(variant);
@@ -54,7 +66,7 @@ const PROGRESS_SECONDS = 20;
 const STALL_SAMPLES = 6;
 
 const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-");
-const session = join(BENCH_DIR, "runs", `${stamp}-equipo-${variant.id}-x${count}${height !== PASS_HEIGHT ? `-h${height}` : ""}${test !== "ninguna" ? `-${test}` : ""}`);
+const session = join(BENCH_DIR, "runs", `${stamp}-equipo-${variant.id}-x${count}${height !== PASS_HEIGHT ? `-h${height}` : ""}${useDeposit ? "-deposito" : ""}${test !== "ninguna" ? `-${test}` : ""}`);
 await mkdir(session, { recursive: true });
 
 // Se compila y se prepara la línea de comandos una sola vez, antes de abrir ningún juego.
@@ -121,7 +133,9 @@ const gameMemory = () => Promise.all(workers.map(async ({ game }) => {
   return kb ? Math.round(Number(kb) / 1024) : null;
 }));
 
-async function runOnce(name: string): Promise<TeamMetrics & { readonly prueba: Interruption }> {
+const xyz = ({ x, y, z }: Vec3) => [x, y, z];
+
+async function runOnce(name: string): Promise<TeamMetrics & { readonly prueba: Interruption; readonly deposito?: DepositMetrics }> {
   const dir = join(session, name);
   await mkdir(dir, { recursive: true });
   const box = teamBox(workers.map((w) => w.strip));
@@ -136,6 +150,13 @@ async function runOnce(name: string): Promise<TeamMetrics & { readonly prueba: I
   await sleep(500);
   await prepareTerrain(rcon, terrain);
   await rcon.command("gamerule block_drops true");
+  if (site) {
+    for (const part of site.carve) await fill(rcon, part, "minecraft:air");
+    for (const command of site.setup) {
+      const reply = await rcon.command(command);
+      if (!reply.startsWith("Changed the block")) throw new Error(`No se pudo colocar el cofre: ${reply}`);
+    }
+  }
   for (const w of workers) {
     for (const command of [
       `gamemode survival ${w.name}`, `tp ${w.name} ${w.strip.min.x + 2.5} ${y} ${w.strip.min.z + 1.5} 0 0`,
@@ -143,10 +164,22 @@ async function runOnce(name: string): Promise<TeamMetrics & { readonly prueba: I
       `effect give ${w.name} minecraft:haste ${seconds + 30} 1`,
     ]) await rcon.command(command);
   }
+  const given: Record<string, number> = {};
+  if (test === "lleno") {
+    for (let slot = 0; slot < DIRT_SLOTS; slot++) await rcon.command(`item replace entity ${workers[0]!.name} container.${9 + slot} with minecraft:dirt 64`);
+    given["minecraft:dirt"] = 64 * DIRT_SLOTS;
+    const got = await countItems(rcon, "minecraft:dirt", workers[0]!.name);
+    if (got !== given["minecraft:dirt"]) throw new Error(`El inventario tiene ${got} de tierra y no ${given["minecraft:dirt"]}`);
+  }
   const rttBefore = await measureRtt(PORTS.client, 10);
   await rcon.command("bench stop");
   const started = await rcon.command(`bench start ${name}`);
   if (!started.startsWith("ok")) throw new Error(`bench start: ${started}`);
+  if (useDeposit) {
+    const { x, y, z } = site!.chest;
+    const reply = await rcon.command(`bench sink ${x} ${y} ${z}`);
+    if (!reply.startsWith("ok")) throw new Error(`bench sink: ${reply}`);
+  }
 
   const removed = workers.map((): Record<string, number> => ({}));
   const sectorsDone = workers.map(() => 0);
@@ -156,6 +189,8 @@ async function runOnce(name: string): Promise<TeamMetrics & { readonly prueba: I
   workers.forEach((w, i) => {
     w.channel.onSector = () => {
       sectorsDone[i]!++;
+      // Con depósito el worker entrega él mismo.
+      if (useDeposit) return;
       // Simula el depósito: lo que este jugador lleva al acabar el sector.
       drains = drains.then(async () => {
         for (const type of DRAINED) removed[i]![type] = (removed[i]![type] ?? 0) + parseClear(await rcon.command(`clear ${w.name} ${type}`));
@@ -237,6 +272,8 @@ async function runOnce(name: string): Promise<TeamMetrics & { readonly prueba: I
   const order = (w: Worker, i: number, resume: boolean) => w.channel.send({
     type: "run", id: name, controller: "propio", width: 3, height: PASS_HEIGHT, passes, pause: pauseOf(i), haste: true, seconds, output: tickFiles[i]!.at(-1)!,
     box: corners(w.strip), sectors: sectorsOf(w.strip).map(corners), team: corners(box), saved: savedFile(w), resume,
+    ...site && { openings: site.openings },
+    ...useDeposit && { depot: { chest: xyz(site!.chest), stand: xyz(site!.stand) } },
   });
   for (const [i, w] of workers.entries()) order(w, i, false);
 
@@ -303,7 +340,7 @@ async function runOnce(name: string): Promise<TeamMetrics & { readonly prueba: I
     await game.exited;
     extra.cutAt = (await readTicks(tickFiles[0]!.at(-1)!)).length;
     const { x, z } = JSON.parse(await readFile(savedFile(w), "utf8")) as { x: number; z: number };
-    if (test === "visita-corte") extra.saved = [x, z];
+    if (test === "visita-corte" || test === "deposito-corte") extra.saved = [x, z];
     tickFiles[0]!.push(join(dir, `client-ticks-${w.name}-2.jsonl`));
     await startGame(w);
     order(w, 0, true);
@@ -319,10 +356,24 @@ async function runOnce(name: string): Promise<TeamMetrics & { readonly prueba: I
       await sleep(100);
     }
   };
-  /** A mitad del segundo sector, dentro de un carril, se interrumpe la excavación según la prueba. */
+  /**
+   * A mitad del segundo sector, dentro de un carril, se interrumpe la excavación según la prueba. `deposito-corte`
+   * no mira los bloques: espera a que el cofre haya recibido unos montones.
+   */
   const interrupt = async () => {
-    if (test === "ninguna") return;
+    if (test === "ninguna" || test === "lleno") return;
     const w = workers[0]!;
+    if (test === "deposito-corte") {
+      for (;;) {
+        const { deposits } = JSON.parse(await rcon.command("bench status")) as { deposits: number };
+        if (deposits >= CUT_AFTER_STACKS) break;
+        if (stopped) return;
+        await sleep(50);
+      }
+      console.log(`  ${test} a los ${elapsed()} s`);
+      await cut(w);
+      return;
+    }
     const half = 1.5 * volume(sectorsOf(w.strip)[0]!);
     while (await breaksOf(w) < half) {
       if (stopped) return;
@@ -332,14 +383,15 @@ async function runOnce(name: string): Promise<TeamMetrics & { readonly prueba: I
     if (test === "pausa") await pause(w, PAUSE_SECONDS);
     else if (test === "corte") await cut(w);
     else {
-      // La esquina de la entrada del primer sector: el punto despejado más alejado.
-      extra.target = [w.strip.min.x + 0.5, w.strip.min.z + 0.5];
+      // La esquina de la entrada del primer sector, el punto despejado más alejado; con `rampa`, junto al cofre.
+      extra.target = test === "rampa" ? [site!.stand.x, site!.stand.z, site!.stand.y] : [w.strip.min.x + 0.5, w.strip.min.z + 0.5];
       // Si se mata el juego, la visita se pierde con él y no se reenvía.
       const visited = test === "visita-corte" ? null : w.channel.expect("visitado", 90_000, name);
       // Si falla algo antes de esperarla, ese es el error que interesa.
       visited?.catch(() => undefined);
-      w.channel.send({ type: "visita", x: extra.target[0], z: extra.target[1] });
-      if (test !== "visita") await walked(w, TRAVEL_BLOCKS);
+      const [x, z, targetY] = extra.target;
+      w.channel.send({ type: "visita", x, z, ...targetY !== undefined && { y: targetY } });
+      if (test === "visita-pausa" || test === "visita-corte") await walked(w, TRAVEL_BLOCKS);
       if (test === "visita-pausa") await pause(w, TRAVEL_PAUSE_SECONDS);
       if (test === "visita-corte") await cut(w);
       await visited;
@@ -363,11 +415,18 @@ async function runOnce(name: string): Promise<TeamMetrics & { readonly prueba: I
   const gameMB = await gameMemory();
   const plugin = JSON.parse(await rcon.command("bench stop")) as PluginSummary;
   const data: WorkerData[] = [];
+  let inventory: ItemCounts = {};
   for (const [i, w] of workers.entries()) {
-    const collected: Record<string, number> = {};
-    for (const type of new Set([...DRAINED, ...Object.keys(plugin.drops)])) {
+    let collected: Record<string, number> = {};
+    const types = new Set([...DRAINED, ...Object.keys(plugin.drops), ...Object.keys(plugin.deposited ?? {}), ...Object.keys(given)]);
+    for (const type of types) {
       const total = (removed[i]![type] ?? 0) + await countItems(rcon, type, w.name);
       if (total > 0) collected[type] = total;
+    }
+    if (useDeposit) {
+      // Hasta aquí es el inventario final; con depósito lo recogido es eso más el cofre, menos lo que dio el runner.
+      inventory = { ...collected, [PICK]: await countItems(rcon, PICK, w.name) };
+      collected = { ...collectedFrom(collected, plugin.deposited ?? {}, given) };
     }
     const message = messages[i]!;
     const parts = await Promise.all(tickFiles[i]!.map(readTicks));
@@ -389,14 +448,20 @@ async function runOnce(name: string): Promise<TeamMetrics & { readonly prueba: I
     rtt: { expected: PROFILE.rtt, measured: [rttBefore.median, rttAfter.median] },
   });
   const interruption = evaluateInterruption({ tipo: test, ticks: data[0]!.ticks, startNanos: data[0]!.startNanos, server: events, ...extra });
-  const motivos = [...evaluated.motivos, ...count === 1 ? [...interruption.motivos, ...completeness(evaluated)] : []];
-  const metrics = { ...evaluated, valida: motivos.length === 0, motivos, prueba: interruption.prueba };
+  const deposit = useDeposit ? evaluateDeposit({
+    ticks: data[0]!.ticks, server: events, given, inventory, deposited: plugin.deposited ?? {},
+    sectors: sectorsOf(workers[0]!.strip).length * passes, full: test === "lleno", cutAt: extra.cutAt,
+  }) : null;
+  const motivos = [...evaluated.motivos, ...count === 1 ? [...interruption.motivos, ...completeness(evaluated)] : [], ...deposit?.motivos ?? []];
+  const metrics = { ...evaluated, valida: motivos.length === 0, motivos, prueba: interruption.prueba, ...deposit && { deposito: deposit.deposito } };
   await copyFile(serverPath, join(dir, "server-events.jsonl"));
   for (const w of workers) await copyLogs(w, dir);
   await writeFile(join(dir, "summary.json"), JSON.stringify(metrics, null, 2));
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
     prueba: test, workers: count, pasadas: passes, alto: height, lento: slow, variante: variant.id, inicio: new Date().toISOString(), topeSegundos: seconds, rttMs: [rttBefore, rttAfter],
-    deposito: { retirado: Object.fromEntries(workers.map((w, i) => [w.name, removed[i]])), nota: "vaciado por RCON al acabar cada sector" },
+    deposito: useDeposit
+      ? { ...site, dado: given, nota: "cofre sin fondo (bench sink)" }
+      : { retirado: Object.fromEntries(workers.map((w, i) => [w.name, removed[i]])), nota: "vaciado por RCON al acabar cada sector" },
     memoriaJuegosMB: gameMB, carga: plugin,
     artefactos: { ...Object.fromEntries([variant.jar, ...variant.plugins.map((p) => p.artifact), BARITONE].map((a) => [a.file, "sha1" in a ? `sha1:${a.sha1}` : a.sha256])), ...ownHashes },
   }, null, 2));
@@ -447,6 +512,7 @@ try {
     running = null;
     const objects = Object.entries(m.objetos).map(([type, o]) => `${type.replace("minecraft:", "")} ${o.soltados}/${o.recogidos}/${o.suelo}/${o.desaparecidos}${o.perdidos ? ` (descuadre ${o.perdidos})` : ""}`).join(", ");
     if (count === 1) console.log(JSON.stringify(m.prueba));
+    if (m.deposito) console.table(m.deposito.viajes);
     const line = `${name}: ${m.bloquesPorSegundoSumados} b/s sumados en ${m.segundos} s | restos ${m.restos} | fuera del área ${m.fueraDelArea} | objetos ${objects} (soltados/recogidos/suelo/desaparecidos) | TPS ${m.tps} | MSPT p95 ${m.msptP95}, máx ${m.msptMax} | libre mín ${m.memoriaLibreMinimaGB} GB${m.valida ? "" : ` | DESCARTADA: ${m.motivos.join("; ")}`}`;
     console.log(line);
     console.table(m.workers.map(({ pasadas, ...w }) => ({ ...w, pasadas: pasadas.map((t) => `${t.inicio}-${t.fin}/${t.piso}`).join(" ") })));

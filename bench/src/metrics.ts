@@ -15,15 +15,21 @@ export interface ClientTick {
   /** Estado del `Worker` y orden del runner recibida en este tick; solo con el controlador propio. */
   readonly state?: string;
   readonly order?: string;
+  /** Un viaje al depósito empieza (motivo y casillas libres) o termina el traspaso (montones). */
+  readonly deposit?: { readonly reason?: string; readonly free?: number; readonly stacks?: number };
 }
 
 export interface ServerEvent { readonly type: string; readonly pos: readonly [number, number, number]; readonly cancelled?: boolean; readonly state?: string; readonly player?: string;
   /** Reloj monótono del equipo, el mismo que usan los ticks del cliente. */
-  readonly tNanos?: number }
+  readonly tNanos?: number;
+  /** En `pickup` y `deposit`. */
+  readonly item?: string; readonly amount?: number }
 
 export interface PluginSummary { readonly ticks: number; readonly seconds: number; readonly breaks: number; readonly msptP95: number; readonly msptMax?: number;
   /** Objeto -> cantidad que apareció durante la corrida, y que sigue en el suelo al parar. */
   readonly drops: ItemCounts; readonly ground: ItemCounts;
+  /** Lo que recibió el cofre sin fondo (`/bench sink`). */
+  readonly deposited?: ItemCounts;
   /** Objetos que el servidor hizo desaparecer, y edades al recogerlos (null si no se recogió ninguno). */
   readonly despawned: ItemCounts; readonly pickupAge: AgeSummary | null; readonly pickupTimer: AgeSummary | null }
 

@@ -7,10 +7,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
 /**
- * Lo mínimo para seguir tras un cierre del juego: el tramo, los permisos del runner y el punto de trabajo.
- * Lo que falta por picar se mira en el mundo.
+ * Lo mínimo para seguir tras un cierre del juego: el tramo, los permisos del runner, el punto de trabajo y el motivo
+ * del depósito a medias (o null). Lo que falta por picar o entregar se mira en el mundo y en el inventario.
  */
-record SavedState(int slice, int segment, int closed, int allowed, int reviewable, double x, double z) {
+record SavedState(int slice, int segment, int closed, int allowed, int reviewable, double x, double y, double z, String deposit) {
 	static SavedState read(Path path) throws IOException {
 		return new Gson().fromJson(Files.readString(path), SavedState.class);
 	}

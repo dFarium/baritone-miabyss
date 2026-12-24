@@ -52,6 +52,19 @@ test("la pausa de una visita tiene que caer en plena ida", () => {
   assert.deepEqual(evaluateInterruption({ ...data, ticks: ticks.map((t, i) => i === 2 ? { ...t, state: "WAITING" } : t) }).motivos, ["la pausa no cayó en un traslado"]);
 });
 
+test("la rampa exige llegar a la altura del cofre; el corte de un depósito, caer en el traspaso y terminarlo", () => {
+  const up = (y: number) => path(["MINING", 10], ["NAVIGATING", 9, { order: "visita", activity: "visita" }],
+    ["WAITING", 1, { activity: "visita", pos: [1, y, 0] }], ["MINING", 9.8]);
+  assert.deepEqual(evaluateInterruption({ ...base, tipo: "rampa", ticks: up(63), target: [1, 0, 63] }).motivos, []);
+  assert.deepEqual(evaluateInterruption({ ...base, tipo: "rampa", ticks: up(58), target: [1, 0, 63] }).motivos, ["no llegó al destino de la visita"]);
+
+  const ticks = path(["MINING", 10], ["DEPOSITING", 1], ["NAVIGATING", 1], ["DEPOSITING", 1], ["NAVIGATING", 5], ["MINING", 9.8]);
+  const data = { ...base, tipo: "deposito-corte" as const, cutAt: 2, saved: [10, 0] as const };
+  assert.deepEqual(evaluateInterruption({ ...data, ticks }).motivos, []);
+  assert.deepEqual(evaluateInterruption({ ...data, ticks: ticks.map((t, i) => i === 1 || i === 3 ? { ...t, state: "NAVIGATING" } : t) }).motivos,
+    ["el corte no cayó en un traspaso", "no terminó de depositar al volver"]);
+});
+
 test("la posición del servidor se lee de `data get`", () => {
   assert.deepEqual(parsePosition("W1 has the following entity data: [457.25d, 58.0d, -0.5d]"), [457.25, 58, -0.5]);
   assert.throws(() => parsePosition("No entity was found"));

@@ -1,7 +1,6 @@
 package dev.benchclient;
 
 import com.google.gson.JsonObject;
-import dev.benchclient.core.Task;
 import dev.benchclient.core.Worker;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -18,6 +17,10 @@ final class WorkerController implements Controller {
 	private final LaneController lanes;
 	private final MineTask mine;
 	private final Worker worker = new Worker();
+	/** Null sin depósito. */
+	private final DepositTask deposit;
+	/** La última visita pedida, o null. */
+	private VisitTask visit;
 	/** Archivo de estado, o null si no se guarda. */
 	private final Path saved;
 	private final boolean resume;
@@ -27,13 +30,18 @@ final class WorkerController implements Controller {
 	/** Falta confirmar `pausar`. */
 	private boolean confirmPause;
 
-	WorkerController(LaneController lanes, Path saved, boolean resume, Consumer<JsonObject> send) {
+	WorkerController(LaneController lanes, DepositTask.Depot depot, Path saved, boolean resume, Consumer<JsonObject> send) {
 		this.lanes = lanes;
 		this.saved = saved;
 		this.resume = resume;
 		this.send = send;
 		mine = new MineTask(mc, lanes);
 		worker.add(mine);
+		deposit = depot == null ? null : new DepositTask(mc, lanes, depot);
+		if (deposit != null) {
+			worker.add(deposit);
+			lanes.afterSector(() -> deposit.request("sector"));
+		}
 	}
 
 	/** Órdenes del runner; repetirlas no cambia nada. */
@@ -51,9 +59,12 @@ final class WorkerController implements Controller {
 				send.accept(Control.message("reanudado"));
 			}
 			case "visita" -> {
-				if (worker.has(Task.Priority.INVENTORY)) return;
-				worker.add(new VisitTask(mc, lanes, message.get("x").getAsDouble(), message.get("z").getAsDouble(),
-					() -> send.accept(Control.message("visitado"))));
+				if (visit != null && !visit.done()) return;
+				// Sin `y`, el destino está en el piso en que va el jugador.
+				double y = message.has("y") ? message.get("y").getAsDouble() : mc.player.getY();
+				visit = new VisitTask(mc, lanes, message.get("x").getAsDouble(), y, message.get("z").getAsDouble(),
+					() -> send.accept(Control.message("visitado")));
+				worker.add(visit);
 			}
 			default -> throw new IllegalArgumentException("Orden desconocida: " + message);
 		}
@@ -68,6 +79,7 @@ final class WorkerController implements Controller {
 				throw new UncheckedIOException("No se pudo leer el estado guardado", error);
 			}
 			mine.restore(written);
+			if (deposit != null && written.deposit() != null) deposit.request(written.deposit());
 		}
 		lanes.start(mc);
 	}
@@ -88,7 +100,7 @@ final class WorkerController implements Controller {
 
 	private void save() {
 		if (saved == null) return;
-		SavedState state = mine.save();
+		SavedState state = mine.save(deposit == null ? null : deposit.pending());
 		if (state.equals(written) || Double.isNaN(state.x())) return;
 		try {
 			state.write(saved);
@@ -107,6 +119,7 @@ final class WorkerController implements Controller {
 	@Override
 	public String activity(Minecraft mc) {
 		if (worker.current() == mine) return mine.activity();
+		if (deposit != null && worker.current() == deposit) return "deposito";
 		if (worker.current() != null) return "visita";
 		return worker.paused() ? "pausa" : "sin objetivo";
 	}
@@ -116,15 +129,25 @@ final class WorkerController implements Controller {
 		return lanes.abandoned();
 	}
 
+	/** Con un depósito pendiente la corrida no ha terminado, aunque no quede nada que picar. */
 	@Override
 	public boolean finished() {
-		return lanes.finished();
+		return lanes.finished() && (deposit == null || deposit.pending() == null);
+	}
+
+	@Override
+	public void annotate(JsonObject tick) {
+		JsonObject note = deposit == null ? null : deposit.takeNote();
+		if (note != null) tick.add("deposit", note);
 	}
 
 	@Override
 	public void stop(Minecraft mc) {
 		lanes.stop(mc);
 		// Si se corta a medio traslado, Baritone seguiría andando.
-		if (mc.player != null) Travel.halt(mc);
+		if (mc.player != null) {
+			Travel.halt(mc);
+			if (deposit != null) deposit.close();
+		}
 	}
 }

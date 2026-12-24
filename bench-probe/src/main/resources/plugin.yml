@@ -6,7 +6,7 @@ description: Registra roturas y duración de ticks desde el servidor durante una
 commands:
   bench:
     description: Inicia o detiene el registro
-    usage: /bench start <nombre> | /bench status | /bench stop
+    usage: /bench start <nombre> | /bench status | /bench sink x y z | /bench stop
     permission: benchprobe.admin
 permissions:
   benchprobe.admin:

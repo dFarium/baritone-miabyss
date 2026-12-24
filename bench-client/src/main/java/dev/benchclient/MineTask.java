@@ -13,6 +13,7 @@ final class MineTask implements Task {
 	private final LaneController lanes;
 	/** Punto de trabajo; NaN hasta el primer tick. */
 	private double x = Double.NaN;
+	private double y;
 	private double z;
 	/** Vuelta al punto de trabajo, o null. */
 	private Travel travel;
@@ -25,11 +26,12 @@ final class MineTask implements Task {
 	void restore(SavedState saved) {
 		lanes.restore(saved);
 		x = saved.x();
+		y = saved.y();
 		z = saved.z();
 	}
 
-	SavedState save() {
-		return lanes.save(x, z);
+	SavedState save(String deposit) {
+		return lanes.save(x, y, z, deposit);
 	}
 
 	String activity() {
@@ -76,7 +78,8 @@ final class MineTask implements Task {
 	@Override
 	public void take() {
 		Walker.stop(mc);
-		if (!Double.isNaN(x) && Math.hypot(mc.player.getX() - x, mc.player.getZ() - z) >= Travel.ARRIVE) travel = new Travel(x, z);
+		if (!Double.isNaN(x) && (Math.hypot(mc.player.getX() - x, mc.player.getZ() - z) >= Travel.ARRIVE
+			|| Math.abs(mc.player.getY() - y) >= Travel.LEVEL)) travel = new Travel(x, y, z);
 		else lanes.rewatch();
 	}
 
@@ -96,6 +99,7 @@ final class MineTask implements Task {
 
 	private void mark() {
 		x = mc.player.getX();
+		y = mc.player.getY();
 		z = mc.player.getZ();
 	}
 }

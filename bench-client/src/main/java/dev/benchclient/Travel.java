@@ -11,7 +11,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.util.Mth;
 
 /**
- * Lleva al jugador a un punto del mismo piso: Baritone hasta la casilla, sin romper ni colocar nada, y `Walker` el
+ * Lleva al jugador a un punto ya accesible, del mismo piso o de otra altura: Baritone hasta la casilla, sin romper ni colocar nada, y `Walker` el
  * último trecho. Baritone solo tiene objetivo mientras la tarea activa llama aquí; mientras lo tiene, sustituye la
  * entrada del jugador y las teclas de `Walker` no hacen nada.
  */
@@ -21,15 +21,23 @@ final class Travel {
 	/** Desde aquí sigue `Walker`: Baritone llega a una casilla, no a un punto exacto. */
 	private static final double NEAR = 1.2;
 	private static final int MAX_TICKS = 1200;
+	/** Tiempo de más por cada bloque de desnivel: subiendo se va más despacio. */
+	private static final int TICKS_PER_LEVEL = 20;
+	/** Diferencia de altura que aún cuenta como el mismo sitio. */
+	static final double LEVEL = 0.6;
 
 	private final double x;
+	private final double y;
 	private final double z;
+	/** Tope de ticks, fijado en el primero. */
+	private int limit;
 	private boolean asked;
 	/** Baritone ya soltó el control: solo queda el ajuste final. */
 	private boolean adjusting;
 	private int ticks;
 
-	Travel(double x, double z) {
+	Travel(double x, double y, double z) {
+		this.y = y;
 		this.x = x;
 		this.z = z;
 	}
@@ -38,16 +46,18 @@ final class Travel {
 	boolean tick(Minecraft mc, LaneController lanes) {
 		LocalPlayer player = mc.player;
 		Walker.stop(mc);
-		if (++ticks > MAX_TICKS) throw new IllegalStateException("No se llegó en 60 s a " + describe(player));
+		if (limit == 0) limit = MAX_TICKS + TICKS_PER_LEVEL * (int) Math.abs(y - player.getY());
+		if (++ticks > limit) throw new IllegalStateException("No se llegó en " + limit / 20 + " s a " + describe(player));
 		double distance = Math.hypot(x - player.getX(), z - player.getZ());
 		if (!adjusting) {
-			if (distance < NEAR) {
+			// Cerca en horizontal no basta: el destino puede estar justo encima o debajo.
+			if (distance < NEAR && player.onGround() && Math.abs(y - player.getY()) < LEVEL) {
 				adjusting = halt(mc);
 			} else if (!asked) {
 				configure();
-				baritone().getCustomGoalProcess().setGoalAndPath(new GoalBlock(Mth.floor(x), Mth.floor(player.getY() + 0.01), Mth.floor(z)));
+				baritone().getCustomGoalProcess().setGoalAndPath(new GoalBlock(Mth.floor(x), Mth.floor(y + 0.01), Mth.floor(z)));
 				asked = true;
-			} else if (!baritone().getCustomGoalProcess().isActive() && !baritone().getPathingBehavior().isPathing()) {
+			} else if (player.onGround() && !baritone().getCustomGoalProcess().isActive() && !baritone().getPathingBehavior().isPathing()) {
 				throw new IllegalStateException("Baritone no encontró camino a " + describe(player));
 			}
 			if (!adjusting) return false;
@@ -67,7 +77,7 @@ final class Travel {
 	}
 
 	private String describe(LocalPlayer player) {
-		return String.format(Locale.ROOT, "%.2f %.2f desde %.2f %.2f %.2f", x, z, player.getX(), player.getY(), player.getZ());
+		return String.format(Locale.ROOT, "%.2f %.2f %.2f desde %.2f %.2f %.2f", x, y, z, player.getX(), player.getY(), player.getZ());
 	}
 
 	private static void configure() {

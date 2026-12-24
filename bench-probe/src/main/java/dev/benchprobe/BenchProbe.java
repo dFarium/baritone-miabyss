@@ -17,6 +17,7 @@ import java.util.UUID;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.Chest;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Item;
@@ -30,6 +31,7 @@ import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.ItemDespawnEvent;
 import org.bukkit.event.entity.ItemSpawnEvent;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -39,10 +41,12 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 
 	/** Null cuando no hay una corrida en marcha. */
 	private Run run;
+	/** Cofre sin fondo de la corrida en marcha, o null. */
+	private Block sink;
 
 	private record Run(String name, int startTick, long startNanos, List<JsonObject> events, List<Double> mspt,
 		Map<String, Integer> drops, Set<UUID> spawned, Map<String, Integer> despawned, List<Integer> lived, List<Integer> timers,
-		Map<String, int[]> players) {}
+		Map<String, int[]> players, Map<String, Integer> deposited) {}
 
 	@Override
 	public void onEnable() {
@@ -57,8 +61,13 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 				return true;
 			}
 			run = new Run(args[1], getServer().getCurrentTick(), System.nanoTime(), new ArrayList<>(), new ArrayList<>(),
-				new TreeMap<>(), new HashSet<>(), new TreeMap<>(), new ArrayList<>(), new ArrayList<>(), new TreeMap<>());
+				new TreeMap<>(), new HashSet<>(), new TreeMap<>(), new ArrayList<>(), new ArrayList<>(), new TreeMap<>(), new TreeMap<>());
+			sink = null;
 			sender.sendPlainMessage("ok");
+			return true;
+		}
+		if (args.length == 4 && args[0].equals("sink")) {
+			sender.sendPlainMessage(setSink(args));
 			return true;
 		}
 		if (args.length == 1 && args[0].equals("stop")) {
@@ -83,8 +92,33 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 		});
 		JsonObject status = new JsonObject();
 		status.add("players", players);
+		status.addProperty("deposits", run.events.stream().filter(e -> e.get("type").getAsString().equals("deposit")).count());
 		status.addProperty("msptP95", percentile95(run.mspt.stream().sorted().toList()));
 		return GSON.toJson(status);
+	}
+
+	/** `/bench sink x y z`: ese cofre se vacía en cada tick y se cuenta lo recibido. */
+	private String setSink(String[] args) {
+		if (run == null) return "error: no hay ninguna corrida";
+		Block block = getServer().getWorlds().getFirst().getBlockAt(Integer.parseInt(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]));
+		if (!(block.getState(false) instanceof Chest)) return "error: ahí no hay un cofre";
+		sink = block;
+		return "ok";
+	}
+
+	private void drainSink() {
+		if (sink == null || !(sink.getState(false) instanceof Chest chest)) return;
+		Inventory inventory = chest.getInventory();
+		if (inventory.isEmpty()) return;
+		for (ItemStack stack : inventory.getContents()) {
+			if (stack == null || stack.isEmpty()) continue;
+			add(run.deposited, stack);
+			JsonObject json = event("deposit", sink.getLocation());
+			json.addProperty("item", stack.getType().getKey().toString());
+			json.addProperty("amount", stack.getAmount());
+			if (!inventory.getViewers().isEmpty()) json.addProperty("player", inventory.getViewers().getFirst().getName());
+		}
+		inventory.clear();
 	}
 
 	private static double percentile95(List<Double> sorted) {
@@ -113,6 +147,7 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 		summary.addProperty("msptMax", mspt.isEmpty() ? 0 : mspt.getLast());
 		summary.add("drops", GSON.toJsonTree(done.drops));
 		summary.add("ground", GSON.toJsonTree(ground));
+		summary.add("deposited", GSON.toJsonTree(done.deposited));
 		summary.add("despawned", GSON.toJsonTree(done.despawned));
 		summary.add("pickupAge", GSON.toJsonTree(ages(done.lived)));
 		summary.add("pickupTimer", GSON.toJsonTree(ages(done.timers)));
@@ -220,7 +255,9 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 
 	@EventHandler
 	public void onTickEnd(ServerTickEndEvent event) {
-		if (run != null) run.mspt.add(event.getTickDuration());
+		if (run == null) return;
+		run.mspt.add(event.getTickDuration());
+		drainSink();
 	}
 
 	private JsonObject blockEvent(String type, Block block) {

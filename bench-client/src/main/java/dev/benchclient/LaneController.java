@@ -107,6 +107,15 @@ final class LaneController implements Controller {
 	private int review = -1;
 	private final ArrayDeque<Vec3> tour = new ArrayDeque<>();
 	private int waiting;
+	/** Último tick en que la excavación tuvo el control. */
+	private int acted;
+	/**
+	 * Casillas (x, z) pegadas al área y abiertas hacia ella, como la puerta del depósito: ahí pueden caer objetos, que
+	 * se recogen asomándose desde dentro.
+	 */
+	private List<BlockPos> openings = List.of();
+	/** Aviso interno de sector terminado, antes del que va al runner. */
+	private Runnable onSectorEnd = () -> {};
 
 	LaneController(Area area, int width, int height) {
 		this(area, LanePlan.of(area, width, height), area, 1, 0, index -> {}, index -> {}, index -> {});
@@ -126,6 +135,14 @@ final class LaneController implements Controller {
 		this.team = team;
 		this.onSector = onSector;
 		miner = new Miner(area);
+	}
+
+	void openings(List<BlockPos> openings) {
+		this.openings = openings;
+	}
+
+	void afterSector(Runnable action) {
+		onSectorEnd = action;
 	}
 
 	/** El runner permite empezar la pasada `pass`, contada desde 0. */
@@ -177,17 +194,21 @@ final class LaneController implements Controller {
 
 	/**
 	 * Al recuperar el control, lo roto antes de soltarlo se vuelve a vigilar el tiempo completo: un rechazo llegado
-	 * entretanto no puede caducar sin mirarse.
+	 * entretanto no puede caducar sin mirarse. Los topes de los repasos tampoco cuentan el tiempo fuera.
 	 */
 	void rewatch() {
+		int away = tick - acted;
+		if (sectorEnd >= 0) sectorEnd += away;
+		if (review >= 0) review += away;
+		acted = tick;
 		List<Broken> watched = List.copyOf(recent);
 		recent.clear();
 		watched.forEach(broken -> recent.add(new Broken(broken.pos, tick)));
 	}
 
 	/** Lo que hay que guardar para seguir tras un cierre; el punto de trabajo lo pone quien guarda. */
-	SavedState save(double x, double z) {
-		return new SavedState(slice, segment, closed, allowed, reviewable, x, z);
+	SavedState save(double x, double y, double z, String deposit) {
+		return new SavedState(slice, segment, closed, allowed, reviewable, x, y, z, deposit);
 	}
 
 	void restore(SavedState saved) {
@@ -206,6 +227,7 @@ final class LaneController implements Controller {
 
 	private void step(Minecraft mc) {
 		LocalPlayer player = mc.player;
+		acted = tick;
 		lastActivity = activity;
 		activity = "sin objetivo";
 		Walker.stop(mc);
@@ -490,7 +512,9 @@ final class LaneController implements Controller {
 		for (ItemMemory.Item item : items.all()) {
 			if (mc.level.getEntity(item.id) instanceof ItemEntity e && e.isAlive()) {
 				items.see(e.getId(), e.getX(), e.getY(), e.getZ(), e.onGround(), tick);
-			} else if (distance(player, item) < FORGET_DISTANCE && mc.level.hasChunkAt(BlockPos.containing(item.x, item.y, item.z))) {
+			// Distancia real: desde el depósito, un objeto del fondo puede no verse y seguir ahí.
+			} else if (player.position().distanceTo(new Vec3(item.x, item.y, item.z)) < FORGET_DISTANCE
+				&& mc.level.hasChunkAt(BlockPos.containing(item.x, item.y, item.z))) {
 				items.forget(item.id);
 			}
 		}
@@ -499,9 +523,29 @@ final class LaneController implements Controller {
 		int margin = team == area ? 0 : SECTOR_MARGIN;
 		AABB zone = new AABB(Math.max(team.minX(), area.minX() - margin), floor - 0.5, Math.max(team.minZ(), area.minZ() - margin),
 			Math.min(team.maxX(), area.maxX() + margin) + 1, area.maxY() + 1, Math.min(team.maxZ(), area.maxZ() + margin) + 1);
+		see(mc, zone);
+		for (BlockPos opening : openings) {
+			see(mc, new AABB(opening.getX(), floor - 0.5, opening.getZ(), opening.getX() + 1, area.maxY() + 1, opening.getZ() + 1));
+		}
+	}
+
+	private void see(Minecraft mc, AABB zone) {
 		for (ItemEntity e : mc.level.getEntitiesOfClass(ItemEntity.class, zone)) {
 			items.see(e.getId(), e.getX(), e.getY(), e.getZ(), e.onGround(), tick);
 		}
+	}
+
+	private boolean inOpening(ItemMemory.Item item) {
+		return openings.stream().anyMatch(o -> o.getX() == Mth.floor(item.x) && o.getZ() == Mth.floor(item.z));
+	}
+
+	/** Hacia dónde ir a por un objeto: si cayó en una abertura, hasta el borde del área, sin entrar. */
+	private double targetX(ItemMemory.Item item) {
+		return inOpening(item) ? Math.clamp(item.x, area.minX() + 0.35, area.maxX() + 0.65) : item.x;
+	}
+
+	private double targetZ(ItemMemory.Item item) {
+		return inOpening(item) ? Math.clamp(item.z, area.minZ() + 0.35, area.maxZ() + 0.65) : item.z;
 	}
 
 	private int floor() {
@@ -523,6 +567,7 @@ final class LaneController implements Controller {
 		int floor = floor();
 		BlockPos pos = BlockPos.containing(item.x, floor, item.z);
 		Area sector = sector();
+		if (inOpening(item)) return !mc.level.getBlockState(pos.below()).getCollisionShape(mc.level, pos.below()).isEmpty();
 		if (sector == null) return area.contains(pos);
 		// Lo que no se alcanza sin asomarse donde el vecino ya bajó es de quien trabaje en ese nivel.
 		double reach = PICKUP - EDGE - 0.1;
@@ -553,6 +598,7 @@ final class LaneController implements Controller {
 		}
 		sectorEnd = -1;
 		cleaning = false;
+		onSectorEnd.run();
 		onSector.accept(slice);
 		// El sector acaba aquí aunque el último tramo no sea el actual.
 		segment = slices.get(slice).segments().size() - 1;
@@ -654,7 +700,7 @@ final class LaneController implements Controller {
 	private void collect(Minecraft mc, ItemMemory.Item item) {
 		item.collected++;
 		chasing();
-		Walker.towards(mc, safeX(mc, item.x, item.z), item.z);
+		Walker.towards(mc, safeX(mc, targetX(item), targetZ(item)), targetZ(item));
 	}
 
 	/** Va a por un objeto sin nada que romper, cruzando solo lo ya despejado. */
@@ -666,13 +712,15 @@ final class LaneController implements Controller {
 			return;
 		}
 		chasing();
+		double x = targetX(item);
+		double z = targetZ(item);
 		if (sector() != null) {
-			moveTo(mc, item.x, item.z);
+			moveTo(mc, x, z);
 			return;
 		}
-		requireFloorTowards(mc, item.x, item.z);
-		if (outOfPickup(mc.player, item)) Walker.sprintTowards(mc, item.x, item.z);
-		else Walker.towards(mc, item.x, item.z);
+		requireFloorTowards(mc, x, z);
+		if (outOfPickup(mc.player, item)) Walker.sprintTowards(mc, x, z);
+		else Walker.towards(mc, x, z);
 	}
 
 	private void chasing() {
