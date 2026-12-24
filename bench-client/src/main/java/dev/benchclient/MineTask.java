@@ -17,6 +17,8 @@ final class MineTask implements Task {
 	private double z;
 	/** Vuelta al punto de trabajo, o null. */
 	private Travel travel;
+	/** Caída permitida hasta llegar por primera vez, o null. */
+	private Integer maxFall;
 
 	MineTask(Minecraft mc, LaneController lanes) {
 		this.mc = mc;
@@ -30,8 +32,9 @@ final class MineTask implements Task {
 		z = saved.z();
 	}
 
-	/** Antes de empezar: hasta dónde ir andando. */
-	void startAt(double x, double y, double z) {
+	/** Antes de empezar: hasta dónde ir andando, y cuánto se puede caer en ese viaje (null: lo normal). */
+	void startAt(double x, double y, double z, Integer maxFall) {
+		this.maxFall = maxFall;
 		this.x = x;
 		this.y = y;
 		this.z = z;
@@ -76,6 +79,7 @@ final class MineTask implements Task {
 		if (travel != null) {
 			if (!travel.tick(mc, lanes)) return;
 			travel = null;
+			maxFall = null;
 			lanes.rewatch();
 		}
 		lanes.tick(mc);
@@ -86,7 +90,7 @@ final class MineTask implements Task {
 	public void take() {
 		Walker.stop(mc);
 		if (!Double.isNaN(x) && (Math.hypot(mc.player.getX() - x, mc.player.getZ() - z) >= Travel.ARRIVE
-			|| Math.abs(mc.player.getY() - y) >= Travel.LEVEL)) travel = new Travel(x, y, z);
+			|| Math.abs(mc.player.getY() - y) >= Travel.LEVEL)) travel = new Travel(x, y, z, maxFall);
 		else lanes.rewatch();
 	}
 

@@ -44,7 +44,7 @@ Al excavar un sector, el worker queda en un pozo de 5 de hondo. No puede subir s
 - `DepositMade` con lo que falta en el inventario tras cada entrega.
 - Entrada a un sector: por arriba, por su pozo; estando abajo, desde el vecino despejado más cercano de los cuatro.
 
-**Límites conocidos:** un repaso asignado a quien está arriba falla (no baja los 5 bloques). Volver desde arriba a un sector a medias cuyo pozo ya existe no está resuelto. Sin paredes, lava ni pociones.
+**Límites conocidos:** entrar desde arriba solo sirve desde justo encima del piso abierto; del borde de la cuenca, 20 bloques más arriba, no se puede bajar. Sin paredes, lava ni pociones.
 
 **Probado en el juego** (2026-12-24, [resultados](resultados/2026-12-24-orquestado.md)): entrada por arriba y por un vecino en X y en Z, repaso, 4 workers con paso de piso, juego cerrado a mitad y orquestador reiniciado.
 
@@ -66,4 +66,6 @@ npm run bench:orq -- --workers=1 --sectores=2x1 --prueba=corte
 
 `--prueba=orquestador` lo reinicia a mitad. `--ensayo` no abre Minecraft y usa `SimMain` como cliente: prueba el montaje, no la excavación. La corrida se juzga con `bench-probe` y la base del orquestador (`bench/src/orchestrated.ts`); una rotura vale si su worker tenía asignado ese sector para excavar entre 100 ms antes y 500 ms después.
 
-Las tres corridas no asignan un repaso a quien está arriba: el runner no arranca el proyecto hasta tener a todos conectados y hay al menos tantos sectores como workers, así que cada uno excava y baja en cada piso. Podría pasar con más workers que sectores, con uno que se incorpora a mitad o con `corte` y varios workers. `2x1` solo prueba la entrada por un vecino en X; para Z, `--sectores=1x2`.
+**Entrar desde arriba** a un sector que ya tiene hueco (probado el 2026-12-24): si en la casilla de entrada queda piedra y se llega andando por encima del piso, se abre el pozo, o se sigue si está a medio abrir; si no, `Travel` se deja caer hasta la entrada a ras de piso o, si no se puede pisar, hasta el lado más cercano. La caída permitida es el alto del sector (`maxFallHeightNoWater` de Baritone; 5 bloques cuestan 1 corazón) y solo en ese viaje. Si no hay dónde, la corrida falla con el sector y la posición.
+
+`--prueba=relevo` (con `--workers=2`) lo ejercita: W2 espera arriba sin trabajo, se corta W1 a mitad de su primer sector, W2 recibe ese sector cuando queda libre y luego W1 vuelve; W2 debe terminarlo. `2x1` solo prueba la entrada por un vecino en X; para Z, `--sectores=1x2`.

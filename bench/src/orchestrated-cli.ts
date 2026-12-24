@@ -22,7 +22,8 @@ import { parseVariant, variantDir } from "./variants.ts";
 
 /**
  * Workers con el controlador `orquestado` contra el orquestador real (docs/12).
- * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador] [--rep=1] [--segundos=tope].
+ * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo] [--rep=1] [--segundos=tope].
+ * `relevo` (con --workers=2): W2 no recibe trabajo hasta que, cortado W1, su sector a medias queda libre.
  * Con --ensayo no abre Minecraft: usa `SimMain` como cliente, para probar el montaje.
  */
 const count = Number(flag("workers") ?? 1);
@@ -32,6 +33,7 @@ const height = Number(flag("alto") ?? LAYER);
 if (!Number.isInteger(height) || height < 1 || height > 40) throw new Error("--alto debe estar entre 1 y 40");
 const test = (flag("prueba") ?? "ninguna") as OrchestratedTest;
 if (!ORCHESTRATED_TESTS.includes(test)) throw new Error(`--prueba debe ser ${ORCHESTRATED_TESTS.join(", ")}`);
+if (test === "relevo" && count !== 2) throw new Error("--prueba=relevo necesita --workers=2");
 const repeats = Number(flag("rep") ?? 1);
 const rehearsal = process.argv.includes("--ensayo");
 const layers = Math.ceil(height / LAYER);
@@ -189,15 +191,21 @@ async function runOnce(name: string): Promise<boolean> {
     type: "run", id: name, controller: "orquestado", server: orchestrator.address, tokenFile: w.token,
     state: join(dir, `pendientes-${w.name}.json`), haste: true, seconds: seconds + 300, output: tickFiles[i]!.at(-1)!, resume: true,
   });
-  for (const [i, w] of workers.entries()) {
+  /** Pone a un worker a obedecer al orquestador. */
+  const enlist = (w: Worker, i: number) => {
     if (rehearsal) openSim(w);
-    else {
+    else order(w, i);
+  };
+  /** En el relevo, el segundo espera en el mundo hasta que se le llame. */
+  const first = test === "relevo" ? workers.slice(0, 1) : workers;
+  if (!rehearsal) {
+    for (const w of workers) {
       // El cliente no envía `done` hasta agotar su tiempo: esta espera solo sirve para enterarse si falla.
       w.channel.expect("done", (seconds + 600) * 1_000, name)
         .then(() => clientFail(new Error(`${w.name}: el cliente dio la corrida por terminada`)), (error: Error) => clientFail(new Error(`${w.name}: ${error.message}`)));
-      order(w, i);
     }
   }
+  for (const [i, w] of first.entries()) enlist(w, i);
 
   let failure: Error | null = null;
   let done = false;
@@ -215,14 +223,12 @@ async function runOnce(name: string): Promise<boolean> {
     }
   };
 
-  /** Mata el juego a mitad de su sector y lo vuelve a abrir con los mismos pendientes. */
-  const cut = async (w: Worker, i: number) => {
+  const killClient = async (w: Worker) => {
     cutWorker = w.name;
     if (rehearsal) {
       await w.sim!.kill();
       await appendFile(join(dir, `client-${w.name}.log`), w.sim!.output());
-      await sleep(SIM_REOPEN_SECONDS * 1_000);
-      openSim(w);
+      w.sim = null;
       return;
     }
     const game = w.game!;
@@ -230,9 +236,43 @@ async function runOnce(name: string): Promise<boolean> {
     w.channel.detach();
     game.child.kill();
     await game.exited;
+  };
+  /** Lo vuelve a abrir con los mismos pendientes. */
+  const reopen = async (w: Worker, i: number) => {
+    if (rehearsal) {
+      openSim(w);
+      return;
+    }
     tickFiles[i]!.push(join(dir, `client-ticks-${w.name}-2.jsonl`));
     await startGame(w);
     order(w, i);
+  };
+  /** Mata el juego a mitad de su sector y lo vuelve a abrir. */
+  const cut = async (w: Worker, i: number) => {
+    await killClient(w);
+    // El juego real tarda en abrirse más que el plazo del sector; el simulador no.
+    if (rehearsal) await sleep(SIM_REOPEN_SECONDS * 1_000);
+    await reopen(w, i);
+  };
+
+  /** Corta a W1, espera a que su sector quede libre, llama a W2 y solo cuando lo tiene reabre a W1. */
+  const takeOver = async () => {
+    const sectorStates = async () => sectorRows(await orchestrator.api<View>("GET", `/projects/${project}`));
+    const held = (await sectorStates()).find((s) => s.status === "mining");
+    if (!held) throw new Error("relevo: no hay un sector a medias");
+    const until = async (what: string, ready: (status: string) => boolean) => {
+      for (const deadline = performance.now() + 60_000; !done;) {
+        const now = (await sectorStates()).find((s) => s.layer === held.layer && s.ix === held.ix && s.iz === held.iz)!;
+        if (ready(now.status)) return;
+        if (performance.now() > deadline) throw new Error(`relevo: el sector no ${what} en 60 s`);
+        await sleep(500);
+      }
+    };
+    await killClient(workers[0]!);
+    await until("quedó libre", (status) => status === "pending");
+    enlist(workers[1]!, 1);
+    await until("pasó al segundo worker", (status) => status !== "pending");
+    if (!done) await reopen(workers[0]!, 0);
   };
 
   const drive = async () => {
@@ -240,7 +280,7 @@ async function runOnce(name: string): Promise<boolean> {
     for (const deadline = performance.now() + 60_000; ;) {
       if (done) return;
       const connected = await orchestrator.api<{ name: string; connected: boolean }[]>("GET", "/workers");
-      if (workers.every((w) => connected.some((c) => c.name === w.name && c.connected))) break;
+      if (first.every((w) => connected.some((c) => c.name === w.name && c.connected))) break;
       if (performance.now() > deadline) throw new Error("no se conectaron todos los workers en 60 s");
       await sleep(500);
     }
@@ -274,7 +314,7 @@ async function runOnce(name: string): Promise<boolean> {
         const due = rehearsal ? sectors.some((s) => s.status === "mining") && elapsed >= 2 : (status!.players[workers[0]!.name]?.breaks ?? 0) >= half;
         if (test !== "ninguna" && !interruption && due) {
           console.log(`  ${test} a los ${elapsed} s`);
-          interruption = (test === "corte" ? cut(workers[0]!, 0) : orchestrator.restart())
+          interruption = (test === "corte" ? cut(workers[0]!, 0) : test === "relevo" ? takeOver() : orchestrator.restart())
             .then(() => { interruptedDone = true; }, (error: unknown) => { interruptionError = error; });
         }
         if (elapsed % 20 === 0) console.log(`  ${elapsed} s | ${sectors.filter((s) => s.status === "verified").length}/${sectors.length} verificados, ${sectors.filter((s) => s.status === "mining" || s.status === "verifying").length} en curso | roturas ${Object.values(status?.players ?? {}).reduce((sum, p) => sum + p.breaks, 0)}`);

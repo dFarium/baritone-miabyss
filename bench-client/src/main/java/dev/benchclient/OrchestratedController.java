@@ -3,6 +3,7 @@ package dev.benchclient;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.benchclient.core.AssignedWork;
+import dev.benchclient.core.Flood;
 import dev.benchclient.core.Link;
 import dev.benchclient.core.Outbox;
 import dev.benchclient.core.Pace;
@@ -16,6 +17,7 @@ import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 
 /**
  * El worker que obedece al orquestador: excava o repasa el sector asignado y, sin asignación vigente, no rompe
@@ -111,12 +113,18 @@ final class OrchestratedController implements Controller {
 		boolean inside = player.getX() >= area.minX() && player.getX() < area.maxX() + 1
 			&& player.getZ() >= area.minZ() && player.getZ() < area.maxZ() + 1;
 		boolean above = player.getY() > area.maxY() + 0.5;
+		// Desde arriba: por un pozo, nuevo o a medio abrir, o, si el sector ya tiene hueco, dejándose caer hasta su suelo.
+		LanePlan.Slice pit = LanePlan.single(area, LANE_WIDTH, 1, true);
+		int rock = area.maxY();
+		while (rock >= area.minY() && !solid(BlockPos.containing(pit.entryX(), rock, pit.entryZ()))) rock--;
+		boolean dig = above && rock >= area.minY() && walkable(project, area, pit);
+		boolean drop = above && !dig && standable(pit.entryX(), area.minY(), pit.entryZ());
 		Side side = null;
-		if (!inside && !above) {
+		if (above ? !dig && !drop : !inside) {
 			side = sides(area).stream().filter(s -> standable(s.x, area.minY(), s.z))
 				.min(Comparator.comparingDouble(s -> Math.hypot(s.x - player.getX(), s.z - player.getZ())))
-				.orElseThrow(() -> new IllegalStateException("No hay un vecino despejado desde donde entrar al sector "
-					+ given.ix() + "," + given.iz()));
+				.orElseThrow(() -> new IllegalStateException("No hay desde dónde entrar al sector " + given.ix() + "," + given.iz()
+					+ " del piso " + (given.layer() + 1) + ", jugador en " + player.position()));
 		}
 		LanePlan.Slice slice = LanePlan.single(area, LANE_WIDTH, side == null ? 1 : side.forward, side == null || side.leftToRight);
 		lanes = new LaneController(area, List.of(slice), team, 1, 0, index -> {}, index -> {}, index -> {});
@@ -124,17 +132,35 @@ final class OrchestratedController implements Controller {
 		working = given;
 		initial = lanes.remaining(mc);
 		mine = new MineTask(mc, lanes);
+		Integer fall = above ? area.maxY() - area.minY() + 1 : null;
 		if (side != null) {
-			mine.startAt(side.x, area.minY(), side.z);
-		} else if (above && solid(BlockPos.containing(slice.entryX(), area.maxY(), slice.entryZ()))) {
-			// Por arriba: hasta la casilla donde se abre el pozo.
-			mine.startAt(slice.entryX(), area.maxY() + 1, slice.entryZ());
+			mine.startAt(side.x, area.minY(), side.z, fall);
+		} else if (drop) {
+			mine.startAt(slice.entryX(), area.minY(), slice.entryZ(), fall);
+		} else if (dig) {
+			// Hasta lo más alto que quede en la casilla donde se abre el pozo.
+			mine.startAt(slice.entryX(), rock + 1, slice.entryZ(), rock < area.maxY() ? fall : null);
 		}
 		worker.add(mine);
 		if (deposit != null) {
 			deposit.lanes(lanes);
 			lanes.afterSector(() -> deposit.request("sector"));
 		}
+	}
+
+	/**
+	 * Se llega andando por encima del piso hasta la boca del pozo. Solo se comprueba estando justo a esa altura;
+	 * desde más arriba se supone que sí.
+	 */
+	private boolean walkable(AssignedWork.Box project, Area area, LanePlan.Slice pit) {
+		LocalPlayer player = mc.player;
+		int level = area.maxY() + 1;
+		if (Mth.floor(player.getY() + 0.01) != level) return true;
+		int goalX = Mth.floor(pit.entryX());
+		int goalZ = Mth.floor(pit.entryZ());
+		// La boca puede estar ya abierta.
+		return Flood.reaches(project.minX(), project.minZ(), project.maxX(), project.maxZ(), player.getBlockX(), player.getBlockZ(),
+			goalX, goalZ, (x, z) -> x == goalX && z == goalZ || standable(x + 0.5, level, z + 0.5));
 	}
 
 	/** Los cuatro puntos pegados al sector desde los que se puede empezar a picarlo. */

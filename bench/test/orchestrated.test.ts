@@ -72,3 +72,15 @@ test("la cuenca deja paredes hasta la superficie y solo vacía encima del área"
   assert.deepEqual(air[1], { min: { x: 0, y: 43, z: 0 }, max: { x: 15, y: 62, z: 15 } });
   assert.equal(surroundings(arena(0, 16, 5)).air.length, 1);
 });
+
+test("el relevo admite una reasignación del cortado y exige que otro termine su sector", () => {
+  const expired = row(9, 0, "mine", 200, 900, { end: "expired" });
+  const relieved = { ...good, test: "relevo" as const, cutWorker: "W1", interrupted: true,
+    assignments: [expired, { ...good.assignments[0]!, worker: "W2" }, ...good.assignments.slice(1)],
+    server: [broke(2_000, 42, "W2"), broke(5_300, 38, "W2"), broke(7_000, 37)] };
+  assert.deepEqual(evaluateOrchestrated(relieved).motivos, []);
+  const alone = evaluateOrchestrated({ ...good, test: "relevo", cutWorker: "W1", interrupted: true, assignments: [expired, ...good.assignments] });
+  assert.ok(alone.motivos.some((m) => m.includes("nadie relevó a W1")));
+  const none = evaluateOrchestrated({ ...good, test: "relevo", cutWorker: "W1", interrupted: true });
+  assert.ok(none.motivos.some((m) => m.includes("no hubo relevo")));
+});

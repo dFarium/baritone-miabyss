@@ -19,7 +19,7 @@ export const BASIN_DEPTH = 20;
 export const TOLERANCE_BEFORE_MS = 100;
 export const TOLERANCE_AFTER_MS = 500;
 
-export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador"] as const;
+export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo"] as const;
 export type OrchestratedTest = typeof ORCHESTRATED_TESTS[number];
 
 /** `AxB` sectores a lo largo de X y de Z. */
@@ -58,7 +58,7 @@ export interface SectorRow {
 export interface OrchestratedData {
   readonly box: Box;
   readonly test: OrchestratedTest;
-  /** Worker cuyo juego se mató, con `corte`. */
+  /** Worker cuyo juego se mató, con `corte` o `relevo`. */
   readonly cutWorker: string | null;
   /** La interrupción pedida llegó a hacerse. */
   readonly interrupted: boolean;
@@ -159,10 +159,16 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     }
     for (const a of own.filter((a) => a.end !== "completed")) {
       // Al matar un juego su plazo vence y el sector se reparte otra vez: una sola vez y solo el suyo.
-      if (data.test === "corte" && a.worker === data.cutWorker && extra === 0) extra++;
-      else motivos.push(`reasignación inesperada: ${sectorName(sector)} de ${a.worker} acabó como "${a.end ?? "abierta"}"`);
+      if ((data.test === "corte" || data.test === "relevo") && a.worker === data.cutWorker && extra === 0) {
+        extra++;
+        // En el relevo, otro worker termina el sector a medias, entrando desde arriba.
+        if (data.test === "relevo" && !own.some((b) => b.kind === "mine" && b.end === "completed" && b.worker !== data.cutWorker)) {
+          motivos.push(`${sectorName(sector)}: nadie relevó a ${a.worker}`);
+        }
+      } else motivos.push(`reasignación inesperada: ${sectorName(sector)} de ${a.worker} acabó como "${a.end ?? "abierta"}"`);
     }
   }
+  if (data.test === "relevo" && data.interrupted && extra === 0) motivos.push("no hubo relevo: ningún sector cambió de manos");
   const retrabajos = sectors.reduce((sum, s) => sum + s.reworkCount, 0);
   if (retrabajos > 0) motivos.push(`${retrabajos} repasos encontraron algo y obligaron a excavar otra vez`);
 

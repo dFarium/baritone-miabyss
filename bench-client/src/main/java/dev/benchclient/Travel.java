@@ -35,8 +35,16 @@ final class Travel {
 	/** Baritone ya soltó el control: solo queda el ajuste final. */
 	private boolean adjusting;
 	private int ticks;
+	/** Bloques que se permite caer, o null: los de Baritone (3). */
+	private final Integer maxFall;
 
 	Travel(double x, double y, double z) {
+		this(x, y, z, null);
+	}
+
+	/** Con `maxFall` se baja de un salto hasta esa altura; el daño que haga se acepta. */
+	Travel(double x, double y, double z, Integer maxFall) {
+		this.maxFall = maxFall;
 		this.y = y;
 		this.x = x;
 		this.z = z;
@@ -55,6 +63,7 @@ final class Travel {
 				adjusting = halt(mc);
 			} else if (!asked) {
 				configure();
+				if (maxFall != null) BaritoneAPI.getSettings().maxFallHeightNoWater.value = maxFall;
 				baritone().getCustomGoalProcess().setGoalAndPath(new GoalBlock(Mth.floor(x), Mth.floor(y + 0.01), Mth.floor(z)));
 				asked = true;
 			} else if (player.onGround() && !baritone().getCustomGoalProcess().isActive() && !baritone().getPathingBehavior().isPathing()) {

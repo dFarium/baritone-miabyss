@@ -197,7 +197,7 @@ Diseño: [docs/10](docs/10-orquestador.md). Se adelanta a la parte 6 mientras no
 - [x] Cliente del orquestador en el mod ([docs/12](docs/12-mod-y-orquestador.md)): conectar, latir, detenerse solo a los 7 s y trabajar por sector asignado. **Probado en el juego** ([resultados](docs/resultados/2026-12-24-orquestado.md)), incluido el cierre a mitad.
 - [x] Que el runner de `bench/` sepa lanzar el controlador `orquestado` contra el orquestador.
 - [x] Corridas en el juego de docs/12, válidas también dentro de una cuenca de 20: un worker en 2 sectores, 4 workers en 2 × 2 con dos pisos, y un worker que se cierra a mitad.
-- [ ] Bajar a un piso ya abierto: hoy falla quien llega de arriba a repasar o a retomar un sector a medias.
+- [x] Bajar a un piso ya abierto: quien está justo encima se deja caer al sector a medias ([resultados](docs/resultados/2026-12-24-orquestado.md)). Falta provocar en el juego el repaso desde arriba.
 - [x] Acceso a datos con Entity Framework Core, sin SQL propio (pedido del usuario, 2026-12-24).
 - [x] Esquema de la base de datos (§18). Métricas agregadas, sin una escritura por bloque.
 - [ ] Docker Compose para orquestador, PostgreSQL y dashboard. Sin Redis, RabbitMQ ni Kafka.

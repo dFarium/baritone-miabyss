@@ -23,6 +23,18 @@ En las válidas: 0 bloques sin picar, 0 roturas fuera del área, 0 sin asignaci�
 - **Paquetes:** de 58 a 67 por segundo y worker.
 - **Las velocidades de las dos últimas corridas en superficie y las dos primeras en la cuenca no sirven para comparar.** Durante parte de ellas se compilaba o probaba otro código en el mismo PC. La de 4 workers en la cuenca tuvo un tick de 300 ms en el servidor (p95 de 2,75 ms) y más espera de los workers; repetida con el PC libre y EF Core dio 50,35, con un máximo de 22 ms.
 
+## Bajar a un piso ya abierto
+
+Cuenca de 20, un piso de 5, orquestador con EF Core. Una corrida por fila, las dos válidas y con todos los objetos recogidos.
+
+| Prueba | Bloques/s | Qué se comprobó |
+|---|---:|---|
+| Relevo: 2 workers, 2 × 1 | 13,40 | W1 muere a los 40 s; su plazo vence a los 55 s; W2, que esperaba arriba, cae dentro del sector a medias en 4 s y lo termina; W1 vuelve y hace el otro |
+| 2 workers y 1 solo sector | 16,32 | W2 no recibe trabajo, cae al suelo cuando W1 excava debajo y no rompe nada |
+
+- **La caída es de 5 bloques de una vez**, de y = 43 a y = 38. No se midió la vida.
+- **W1 volvió, pero esperó a que W2 acabara:** quien está en un sector a medias no puede pasar al de al lado hasta que ese quede excavado. Es la regla de alcance de docs/12.
+
 ## La piedra perdida
 
 - **Hecho:** al terminar quedaba una piedra en 476, 63, 32: sobre la superficie y un bloque fuera del área. Apareció en el mismo tick en que se rompió 476, 62, 31, bloque de la capa superior y del borde.
@@ -37,6 +49,6 @@ El runner vaciaba el inventario del jugador mientras estaba desconectado a prop�
 ## Sin probar
 
 - Un reinicio del orquestador que dure más de 3,5 s: el worker puede soltar el sector.
-- Bajar a un piso ya abierto: afecta al cierre a mitad con varios workers y a quien se incorpora tarde.
+- Repasar un sector terminado entrando desde arriba, y seguir un pozo a medio abrir: usan el camino del relevo, pero ninguna corrida los provoca.
 - Que los mensajes pendientes se entreguen tras el cierre: la corrida no lo comprueba aparte.
 - Depósito dentro de una asignación. Las pruebas del depósito siguen en la superficie; en la cuenca hace falta resolver antes la subida.
