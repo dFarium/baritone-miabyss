@@ -1,0 +1,82 @@
+# Orquestador
+
+Reparte los sectores de una excavación entre workers conectados por WebSocket, con PostgreSQL como fuente de verdad. Diseño: [docs/10-orquestador.md](../docs/10-orquestador.md).
+
+Requiere .NET 10 y PostgreSQL. Escucha solo en 127.0.0.1.
+
+## Arrancar
+
+Con una base de datos vacía ya creada (el esquema se aplica solo al arrancar):
+
+```powershell
+$env:ORCHESTRATOR_DB = "Host=127.0.0.1;Port=5432;Database=orchestrator;Username=...;Password=..."
+$env:ORCHESTRATOR_PORT = "5280"   # opcional
+dotnet run --project src/Orchestrator
+```
+
+## API
+
+| Método y ruta | Qué hace |
+|---|---|
+| `POST /projects` | Crea un proyecto: `name`, `box {min, max}` (inclusivos) y, opcionales, `storage[]`, `layerHeight` (5), `sectorSize` (16), `activeWorkers` (8), `maxBlocksPerSecond` (20), `stoneQuota` (34560) |
+| `GET /projects/{id}` | Configuración, progreso por piso y sector, y avisos |
+| `POST /projects/{id}/start`, `pause`, `resume`, `stop` | Solo puede haber un proyecto en marcha o en pausa |
+| `PUT /projects/{id}/config` | `activeWorkers`, `maxBlocksPerSecond`, `stoneQuota`; cada cambio es una revisión |
+| `POST /workers` | `{name}`. Devuelve el token **una sola vez** |
+| `GET /workers` | Estado, conexión y asignación de cada worker |
+| `/ws/worker` | WebSocket de los workers, con `Authorization: Bearer <token>` |
+
+La API no pide credencial: confía en los programas de este PC. A los navegadores se los rechaza: 403 a toda petición con `Origin` (también el WebSocket) y 400 a un `Host` que no sea `127.0.0.1` o `localhost`. Los orígenes admitidos (`AllowedOrigins`) están vacíos; para el dashboard habrá que llenarlos y, si va en otro puerto, añadir las cabeceras CORS.
+
+## Lo que debe cumplir un worker
+
+Hay un ejemplo de cada mensaje en `contracts/v1/`.
+
+1. El primer mensaje es `WorkerRegistered`. La respuesta `Welcome` manda: si trae una asignación, se sigue esa; cualquier otra que tuviera se suelta y se confirma con `WorkerStopped`. Después llegan las órdenes pendientes.
+2. `Heartbeat` cada 2 s, **también sin trabajo** (a quien calla más de 10 s no se le asigna nada). Con asignación, lleva `assignment` y `generation`.
+3. Si pasan 7 s sin confirmación, contados desde que **envió** el último mensaje confirmado, se detiene solo.
+4. Un mensaje sin `Ack` se reintenta con el mismo `id`. Tras reconectar, **primero lo pendiente y después el primer latido**: hasta ese latido no recibe trabajo nuevo. Un `TaskCompleted` atrasado vale mientras nadie más haya tomado el sector.
+5. Un `Ack` con `rejected` sobre su asignación (`stale_assignment`, `lease_expired`, `project_stopped`) significa soltarla y enviar `WorkerStopped`.
+6. `TaskAssigned` puede llegar en cualquier momento, incluso antes del `Ack` de la tarea anterior, y puede repetir la de la bienvenida.
+7. Una orden sin `CommandAcknowledged` se repite cada 5 s con el mismo `id`.
+8. En un repaso, `TaskCompleted` lleva `clean`: `false` si encontró algo.
+
+## Reparto
+
+- Solo se asignan sectores **alcanzables**: tras excavar, el worker queda en un pozo de 5. Quien aún no bajó al piso abierto puede tomar cualquiera; quien ya está en él, el suyo o uno que toque por un lado lo excavado que conecta con el suyo. Si no hay ninguno, espera.
+
+- Volver a excavar un sector con el piso en repaso obliga a repasar otra vez sus vecinos.
+- Al arrancar con asignaciones abiertas (un reinicio a mitad) espera 10 s antes de repartir, para que los workers entreguen lo que terminaron.
+
+## Probar
+
+Desde esta carpeta (usa su `global.json`):
+
+```powershell
+dotnet test --solution Orchestrator.slnx
+```
+
+Las pruebas crean con `initdb` un PostgreSQL temporal en el directorio temporal del sistema, en un puerto libre, y lo borran al terminar; no tocan ninguna base existente. Buscan los programas en `C:\Program Files\PostgreSQL\19\bin`; otra ruta se indica con `ORCHESTRATOR_TEST_PGBIN`. Si se mata el proceso de pruebas a la fuerza, puede quedar un servidor y una carpeta `orch-pg-*` en `%TEMP%`.
+
+### Guardar las pruebas como evidencia
+
+```powershell
+$env:ORCHESTRATOR_EVIDENCE_DB = "Host=127.0.0.1;Port=5432;Username=postgres;Password=..."
+dotnet test --solution Orchestrator.slnx
+Remove-Item Env:ORCHESTRATOR_EVIDENCE_DB
+```
+
+En vez del servidor temporal usa ese, con un usuario que pueda crear bases. Todo va a `mining_orchestrator_pruebas` (se crea si falta). Cada prueba con datos escribe en un esquema propio (`c<corrida>_<fecha>_<hora>_<prueba>`) que **no se borra**; no se toca ninguna otra base ni esquema. Las tablas `public.corridas` y `public.casos` resumen qué pasó. Las fechas dentro de los esquemas son del reloj simulado (2027); las de `corridas`, reales.
+
+```sql
+-- Corridas, de la más nueva a la más vieja. Sin fin: se cortó y está incompleta.
+SELECT id, inicio, fin, left(commit_git, 8), cambios_sin_guardar, total, pasaron, fallaron FROM corridas ORDER BY id DESC;
+
+-- Casos de la última corrida que no pasaron, con su error y dónde mirar los datos.
+SELECT nombre, resultado, esquema, error FROM casos
+WHERE corrida_id = (SELECT max(id) FROM corridas) AND resultado <> 'paso';
+
+-- Datos de un caso: sustituir por el esquema que figure en casos.
+SELECT s.ix, s.iz, s.status, a.worker_id, a.generation, a.kind, a.end_reason
+FROM c1_20261224_120000_nombre.assignments a JOIN c1_20261224_120000_nombre.sectors s ON s.id = a.sector_id ORDER BY a.id;
+```

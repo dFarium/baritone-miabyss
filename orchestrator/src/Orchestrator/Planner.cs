@@ -1,0 +1,103 @@
+namespace Orchestrator;
+
+public record LayerPlan(int Number, int MinY, int MaxY);
+public record SectorPlan(int Ix, int Iz, int MinX, int MinZ, int MaxX, int MaxZ);
+
+/// <summary>División del área en pisos y sectores, y validación de lo que llega por la API.</summary>
+public static class Planner
+{
+    private const int MaxSectors = 100_000;
+    private static readonly string[] Categories = ["stone", "valuables", "potions", "food", "tools"];
+
+    /// <summary>De arriba hacia abajo; el último piso se queda con lo que sobre.</summary>
+    public static IEnumerable<LayerPlan> Layers(Box box, int height)
+    {
+        var number = 0;
+        for (long top = box.Max.Y; top >= box.Min.Y; top -= height)
+            yield return new LayerPlan(number++, (int)Math.Max(box.Min.Y, top - height + 1), (int)top);
+    }
+
+    public static IEnumerable<SectorPlan> Sectors(Box box, int size)
+    {
+        var columns = (int)(Width(box.Min.X, box.Max.X) / size);
+        var rows = (int)(Width(box.Min.Z, box.Max.Z) / size);
+        for (var iz = 0; iz < rows; iz++)
+        for (var ix = 0; ix < columns; ix++)
+        {
+            var x = box.Min.X + ix * size;
+            var z = box.Min.Z + iz * size;
+            yield return new SectorPlan(ix, iz, x, z, x + size - 1, z + size - 1);
+        }
+    }
+
+    public static bool IsExcavated(string status) => status is "mined" or "verifying" or "verified";
+
+    /// <summary>
+    /// Sectores de un piso a los que llega un worker que está en <paramref name="start"/>: el suyo, y los que tocan
+    /// por un lado un sector excavado al que se llega desde el suyo pasando por sectores excavados. No puede salir
+    /// del pozo sin eso. No mira si están libres.
+    /// </summary>
+    public static HashSet<SectorRef> Reachable(IReadOnlyDictionary<SectorRef, string> layer, SectorRef start)
+    {
+        var reachable = new HashSet<SectorRef> { start };
+        var visited = new HashSet<SectorRef> { start };
+        var queue = new Queue<SectorRef>([start]);
+        while (queue.TryDequeue(out var current))
+        {
+            var excavated = IsExcavated(layer[current]);
+            SectorRef[] sides =
+            [
+                new(current.Ix - 1, current.Iz), new(current.Ix + 1, current.Iz),
+                new(current.Ix, current.Iz - 1), new(current.Ix, current.Iz + 1),
+            ];
+            foreach (var side in sides)
+            {
+                if (!layer.TryGetValue(side, out var status)) continue;
+                if (excavated) reachable.Add(side);
+                if (IsExcavated(status) && visited.Add(side)) queue.Enqueue(side);
+            }
+        }
+        return reachable;
+    }
+
+    private static long Width(int min, int max) => (long)max - min + 1;
+
+    public static List<string> Validate(CreateProjectRequest request)
+    {
+        var errors = new List<string>();
+        if (string.IsNullOrWhiteSpace(request.Name)) errors.Add("name: falta el nombre");
+        if (request.LayerHeight <= 0) errors.Add("layerHeight: debe ser positivo");
+        if (request.SectorSize <= 0) errors.Add("sectorSize: debe ser positivo");
+
+        var box = request.Box;
+        if (box.Min.X > box.Max.X || box.Min.Y > box.Max.Y || box.Min.Z > box.Max.Z)
+            errors.Add("box: min no puede superar a max");
+        else if (request.SectorSize > 0 && request.LayerHeight > 0)
+        {
+            var width = Width(box.Min.X, box.Max.X);
+            var depth = Width(box.Min.Z, box.Max.Z);
+            var height = Width(box.Min.Y, box.Max.Y);
+            if (width % request.SectorSize != 0 || depth % request.SectorSize != 0)
+                errors.Add($"box: el área debe ser múltiplo de {request.SectorSize} en X y Z");
+            // En coma flotante para que un área absurda no desborde la cuenta.
+            else if ((double)(width / request.SectorSize) * (depth / request.SectorSize)
+                     * ((height + request.LayerHeight - 1) / request.LayerHeight) > MaxSectors)
+                errors.Add($"box: saldrían más de {MaxSectors} sectores");
+        }
+
+        foreach (var storage in request.Storage ?? [])
+            if (storage is null || !Categories.Contains(storage.Category))
+                errors.Add($"storage: categoría desconocida '{storage?.Category}'");
+
+        errors.AddRange(Validate(request.ActiveWorkers, request.MaxBlocksPerSecond, request.StoneQuota));
+        return errors;
+    }
+
+    public static IEnumerable<string> Validate(int activeWorkers, double maxBlocksPerSecond, int stoneQuota)
+    {
+        if (activeWorkers <= 0) yield return "activeWorkers: debe ser positivo";
+        // Como máximo una rotura por tick.
+        if (maxBlocksPerSecond is not (> 0 and <= 20)) yield return "maxBlocksPerSecond: entre 0 (sin incluir) y 20";
+        if (stoneQuota <= 0) yield return "stoneQuota: debe ser positivo";
+    }
+}

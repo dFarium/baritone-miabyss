@@ -1,0 +1,1 @@
+{"v":1,"id":"ack-m-5","seq":2,"type":"Ack","body":{"replyTo":"m-5","status":"rejected","reason":"stale_assignment"}}

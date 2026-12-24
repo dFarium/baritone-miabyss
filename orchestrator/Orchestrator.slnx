@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Orchestrator/Orchestrator.csproj" />
+  <Project Path="tests/Orchestrator.Tests/Orchestrator.Tests.csproj" />
+</Solution>

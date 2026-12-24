@@ -18,7 +18,7 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 | **4** | **Benchmark** | 3 | **En curso** |
 | 5 | Decisión de controlador ([ADR](docs/06-adr-controlador.md)) | 3 | Hecha |
 | 6 | Worker individual | 4 | Pendiente |
-| 7 | Orquestador | 5 | Pendiente |
+| 7 | Orquestador | 5 | En curso: servidor hecho, falta conectar el mod |
 | 8 | Dashboard | 6 | Pendiente |
 | 9 | Validación | 7 | Pendiente |
 | 10 | Uso real | — | Bloqueada: faltan condiciones del staff y el mapa nuevo |
@@ -187,10 +187,11 @@ Diseño: [docs/10](docs/10-orquestador.md). Se adelanta a la parte 6 mientras no
 - [x] Leases y generaciones de asignación: una asignación vieja no puede cambiar el estado de una nueva.
 - [ ] Al perder la conexión o vencer el lease, el worker se detiene, con margen y reloj monótono.
 - [ ] Antes de reasignar un sector, confirmar que el worker anterior paró y revisar el terreno real.
-- [ ] Reparto: sectores de 16 × 16 (un chunk), pedidos por el usuario; 64 por pasada. Cada worker hace sectores vecinos. **Nadie baja hasta que el piso completo esté terminado y verificado** (regla del usuario, 2026-12-24).
+- [x] Reparto: sectores de 16 × 16 (un chunk), pedidos por el usuario; 64 por pasada. Cada worker hace sectores vecinos. **Nadie baja hasta que el piso completo esté terminado y verificado** (regla del usuario, 2026-12-24).
 - [ ] Coordinar depósitos compartidos y minerales en los límites entre workers.
 - [x] Órdenes idempotentes de pausa, reanudación y detención.
-- [ ] Repartir solo sectores alcanzables: quien ya bajó no puede subir 5 bloques para ir a otro.
+- [x] Repartir solo sectores alcanzables: quien ya bajó no puede subir 5 bloques para ir a otro.
+- [x] 45 pruebas automáticas con workers simulados, que pueden guardarse en PostgreSQL como evidencia ([README](orchestrator/README.md)).
 - [ ] Lugar de espera seguro: quien espera encima de un sector ajeno caería al excavarlo.
 - [ ] Cliente del orquestador en el mod ([docs/12](docs/12-mod-y-orquestador.md)): conectar, latir, detenerse solo a los 7 s y trabajar por sector asignado.
 - [x] Esquema de la base de datos (§18). Métricas agregadas, sin una escritura por bloque.
