@@ -26,3 +26,11 @@ Reglas:
 - Distinguir siempre hechos confirmados, cálculos, hipótesis y resultados experimentales.
 - Solo servidores locales o expresamente autorizados. Mine in Abyss prohíbe Baritone en su servidor público, salvo el permiso puntual descrito arriba y dentro de sus límites.
 - Responder y documentar en español.
+
+Reparto del trabajo (pedido del usuario del 2026-12-24, para gastar menos tokens):
+- **La sesión principal supervisa.** Decide el diseño, escribe el encargo, revisa el diff y los datos, habla con el usuario y hace los commits.
+- **El agente `implementador` (Sonnet) ejecuta** las tareas acotadas. El encargo lleva objetivo, archivos, decisiones ya tomadas y criterio de terminado.
+- Se hace directamente, sin delegar, lo que cueste menos que explicarlo: cambios de pocas líneas o leer un resultado.
+- Para corregir un trabajo, se continúa el mismo agente en vez de abrir otro. Uno a la vez, salvo tareas independientes.
+- Las corridas largas las lanza la sesión principal: un agente no debe quedarse esperando.
+- Si Sonnet falla dos veces en lo mismo, lo resuelve la sesión principal.

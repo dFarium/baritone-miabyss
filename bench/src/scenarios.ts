@@ -14,6 +14,8 @@ export interface Scenario {
   readonly width?: number;
   /** Alto de la pasada; solo para `propio`. Por defecto, 3. */
   readonly height?: number;
+  /** Los bloques sueltan objetos y al final se cuenta lo recogido. */
+  readonly drops?: boolean;
 }
 
 const scenario = (controller: ControllerName, haste: boolean, profile: ProfileName): Scenario => ({
@@ -34,6 +36,9 @@ const deep = (width: number, height: number): Scenario => ({
   id: `propio${width}x${height}-profundo-haste2-245ms`, controller: "propio", width, height, haste: true, profile: "245", terrain: "profundo", seconds: 420,
 });
 
+/** Fase B, con pasadas de 5 de alto. Los anchos 3 y 5 sin objetos ya están en la fase H. */
+const pickup = (width: number): Scenario => ({ ...deep(width, 5), id: `propio${width}x5-recogida-haste2-245ms`, terrain: "recogida", drops: true, seconds: 180 });
+
 const RTTS = ["0", "245"] as const;
 
 export const PHASES: Record<string, readonly Scenario[]> = {
@@ -45,4 +50,10 @@ export const PHASES: Record<string, readonly Scenario[]> = {
   P: [lanes(3, "piedra"), lanes(3, "sector"), lanes(3, "mineral"), lanes(3, "piedra", "245", false)],
   // Ancho por alto de la pasada, con varias pasadas seguidas.
   H: [deep(3, 3), deep(3, 5), deep(5, 3), deep(5, 5)],
+  B: [
+    pickup(3), pickup(5), deep(1, 5), deep(7, 5),
+    { ...deep(3, 5), id: "propio3x5-vetas-haste2-245ms", terrain: "vetas" },
+    // Una poción entera: `profundo` da para unos 230 s.
+    { ...deep(3, 5), id: "propio3x5-pocion-haste2-245ms", seconds: 180 },
+  ],
 };

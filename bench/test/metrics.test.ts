@@ -17,7 +17,7 @@ const base = (): RunData => {
     ticks: Array.from({ length: 20 }, (_, i) => tick(i, i >= 16 ? { activity: "traslada" } : {})),
     probe: broken.map((i) => start(i * TICK + 1, pos(i))),
     server: broken.map((i) => ({ type: "break", pos: pos(i), cancelled: false })),
-    plugin: { ticks: 60, seconds: 3, breaks: 8, msptP95: 2 }, missing: 8, rtt: { expected: 245, measured: [246, 245] },
+    plugin: { ticks: 60, seconds: 3, breaks: 8, msptP95: 2 }, missing: 8, collected: null, rtt: { expected: 245, measured: [246, 245] },
   };
 };
 

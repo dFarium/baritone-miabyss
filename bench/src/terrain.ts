@@ -25,6 +25,9 @@ export const TERRAINS = {
   mineral: { name: "mineral", box: arena(160, 48), ores: true },
   /** Varias pasadas: 5 de 3 o 3 de 5. Con 17 de lado queda un carril de 2, como en los 128 reales. */
   profundo: { name: "profundo", box: arena(240, 17, 15), ores: false },
+  /** Una pasada de 5: 1.445 bloques, que caben en un inventario vacío. */
+  recogida: { name: "recogida", box: arena(288, 17, 5), ores: false },
+  vetas: { name: "vetas", box: arena(336, 17, 15), ores: true },
 } as const satisfies Record<string, Terrain>;
 
 export const volume = ({ min, max }: Box): number =>

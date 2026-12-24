@@ -25,11 +25,10 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 
 **Lo siguiente, en orden:**
 
-1. Repetir la fase `H`: `npm run bench:par -- --instancias=4 --fase=H --rep=2` (unos 10 minutos). Se canceló el 2026-12-23 para cerrar el día.
-2. Un solo servidor para varios clientes, para llegar a 8 instancias.
-3. Fase B, empezando por la recogida de objetos: decide entre 3 × 5 y 5 × 5.
-4. Fases C y D.
-5. ADR de la parte 5.
+1. Fase B, empezando por la recogida de objetos: decide entre 3 × 5 y 5 × 5.
+2. Fases C y D.
+3. Un solo servidor para 8 clientes, como prueba propia del caso real.
+4. ADR de la parte 5.
 
 ## Parte 4: benchmark
 
@@ -54,12 +53,12 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 - [x] Paquetes frente al usuario minando a mano: 70,3 por segundo en el peor tramo contra 77,0. Muestra corta, de 16 s.
 - [ ] Ampliar esa muestra a 1 o 2 minutos.
 - [x] **Varias pasadas seguidas**, con 0 restos en 4.335 bloques. Probado, en un terreno de más de 3 de alto. El área real son 49 pasadas de 3, o 30 de 5.
-- [~] **Pasadas de 5 de alto**: funcionan y ahorran un 36 % de camino; faltan 2 repeticiones (pedido del usuario): 147 son 29 pasadas de 5 y una de 2. Se comparan con las de 3 en 17 × 17 × 15 (fase `H`).
+- [x] **Pasadas de 5 de alto**: funcionan y ahorran un 36 % de camino, con 3 corridas por forma (pedido del usuario): 147 son 29 pasadas de 5 y una de 2. Se comparan con las de 3 en 17 × 17 × 15 (fase `H`).
 - [x] Área cuyo ancho no es múltiplo de 3: en 128 queda un carril de 2. El terreno de 17 lo cubre.
 - [ ] Última pasada de menos de 3 de alto (§5).
 - [ ] Revisar las pocas roturas rechazadas con minerales (0,1–0,2 %).
 - [x] [Resultados escritos](docs/resultados/2026-12-23-controlador-propio.md).
-- [ ] Corrida de 180 s: Baritone baja de ritmo tras el primer minuto; falta ver si este también.
+- [x] Corrida de 180 s: 19,07 bloques/s; no baja de ritmo como Baritone.
 
 ### Benchmark en paralelo
 - [x] 4 instancias a la vez (`npm run bench:par`), cada una con sus puertos y carpetas. Las cifras coinciden con las de una sola.
@@ -68,9 +67,9 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 - [x] Freno de memoria: cierra las instancias si quedan menos de 1,5 GB libres.
 
 ### Fase B: patrones (§5) — [docs/04](docs/04-fases-b-y-d.md)
-- [ ] Anchos 1, 3, 5 y 7.
-- [ ] Recogida de objetos, con 3 y 5 de ancho: porcentaje recogido y coste. Meta: al menos el 99 %.
-- [ ] Sector completo y terreno con minerales.
+- [x] Anchos 1, 3, 5 y 7. [Resultados](docs/resultados/2026-12-24-fase-b.md).
+- [~] Recogida de objetos. Sin buscarlos, 89 % con 3 de ancho y 70 % con 5; la meta es el 99 %. En prueba: acercarse a los objetos mientras rompe.
+- [x] Terreno con minerales, varias pasadas: 17,41 bloques/s y 0 restos.
 
 ### Fase C: red (§15)
 - [ ] 100 ms, 350 ms, 245 ± 20 ms y 245 ± 60 ms.
@@ -85,8 +84,8 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 - [x] P1: ¿cuánto logra Baritone? Unos 8,3 bloques/s con Haste II.
 - [x] P2: ¿cuánto quita la latencia? Casi nada entre 0 y 245 ms.
 - [~] P3: ¿qué causa el parpadeo? Falta medirlo con Orey, en la fase D.
-- [ ] P4: ¿qué ancho rinde más?
-- [ ] P5: ¿cuánto rinde una poción de verdad? Una corrida completa de 180 s.
+- [x] P4: ¿qué ancho rinde más? De 3 a 7 casi igual (18,91 a 19,20); decide la recogida.
+- [x] P5: ¿cuánto rinde una poción de verdad? 3.433 bloques, sin contar el tiempo de beber.
 
 ## Parte 5: decisión
 - [ ] ADR con los datos: controlador propio dentro del carril, Baritone para ir de un sitio a otro.

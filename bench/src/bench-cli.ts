@@ -11,6 +11,7 @@ import { buildAll, CLIENT_DIR, CLIENT_RUN, gradle, installPlugin, configureClien
 import { PICKAXE } from "./kit.ts";
 import { aggregate, evaluate, type ClientTick, type PluginSummary, type RunMetrics, type ServerEvent } from "./metrics.ts";
 import { PROFILES, startNetwork } from "./network.ts";
+import type { Rcon } from "./rcon.ts";
 import { measureRtt } from "./rtt.ts";
 import { PHASES, type Scenario } from "./scenarios.ts";
 import { startServer } from "./server.ts";
@@ -135,6 +136,15 @@ const [server, network] = await Promise.all([startServer(), startNetwork()]);
 const { rcon } = server;
 let client: GradleRun | null = null;
 
+/** `clear` con 0 solo cuenta. El pico no lleva Toque de seda: la piedra suelta cobblestone. */
+async function countItems(rcon: Rcon): Promise<number> {
+  const reply = await rcon.command("clear @a minecraft:cobblestone 0");
+  if (/^No items were found/.test(reply)) return 0;
+  const found = /^Found (\d+) matching/.exec(reply);
+  if (!found) throw new Error(`No se pudo contar el inventario: ${reply}`);
+  return Number(found[1]);
+}
+
 async function runOnce(scenario: Scenario, name: string): Promise<RunMetrics> {
   const { box } = TERRAINS[scenario.terrain];
   const dir = join(session, name);
@@ -148,6 +158,7 @@ async function runOnce(scenario: Scenario, name: string): Promise<RunMetrics> {
   await rcon.command("clear @a");
   await sleep(500);
   await prepareTerrain(rcon, TERRAINS[scenario.terrain]);
+  await rcon.command(`gamerule block_drops ${scenario.drops === true}`);
   const x = box.min.x + 3.5, y = box.max.y + 1, z = box.min.z + 3.5;
   for (const command of [
     "gamemode survival @a", `tp @a ${x} ${y} ${z} 0 0`, `item replace entity @a hotbar.0 with ${PICKAXE}`,
@@ -173,6 +184,7 @@ async function runOnce(scenario: Scenario, name: string): Promise<RunMetrics> {
   // Las últimas roturas siguen en camino.
   await sleep(1_500);
   const plugin = JSON.parse(await rcon.command("bench stop")) as PluginSummary;
+  const collected = scenario.drops ? await countItems(rcon) : null;
   const missing = volume(box) - await countSolid(rcon, box);
   const startNanos = Number(done.startNanos), endNanos = Number(done.endNanos);
   const { text, events } = await probe.until(endNanos + 1e9);
@@ -181,7 +193,7 @@ async function runOnce(scenario: Scenario, name: string): Promise<RunMetrics> {
   const lines = async <T>(path: string) => (await readFile(path, "utf8")).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as T);
   const serverPath = join(SERVER_DIR, "plugins", "BenchProbe", `${name}.jsonl`);
   const metrics = evaluate({
-    box, haste: scenario.haste, startNanos, endNanos, probe: events, plugin, missing,
+    box, haste: scenario.haste, startNanos, endNanos, probe: events, plugin, missing, collected,
     complete: done.complete === true,
     ticks: await lines<ClientTick>(ticksPath), server: await lines<ServerEvent>(serverPath),
     rtt: { expected: PROFILES[scenario.profile].rtt, measured: [rttBefore.median, rttAfter.median] },
@@ -234,7 +246,7 @@ try {
       else discarded.push({ corrida: name, motivo: m.motivos.join("; ") });
       if (valid) results.set(scenario.id, [...(results.get(scenario.id) ?? []), scenario.controller === "rafaga" ? m.bloquesPorSegundoActivo : m.bloquesPorSegundo]);
       detail = `${m.bloquesPorSegundo} b/s${scenario.controller === "rafaga" ? ` (${m.bloquesPorSegundoActivo} sin traslados)` : ""}`
-        + ` | ${JSON.stringify(m.ticks)} | revertidas ${(m.revertidas * 100).toFixed(1)} %${valid ? "" : ` | DESCARTADA: ${m.motivos.join("; ")}`}`;
+        + ` | ${JSON.stringify(m.ticks)} | revertidas ${(m.revertidas * 100).toFixed(1)} %${m.restos === null ? "" : ` | restos ${m.restos}`}${m.recogidoPct === null ? "" : ` | recogido ${m.recogidoPct} %`}${valid ? "" : ` | DESCARTADA: ${m.motivos.join("; ")}`}`;
     } catch (error) {
       detail = `FALLÓ: ${(error as Error).message}`;
       discarded.push({ corrida: name, motivo: (error as Error).message });

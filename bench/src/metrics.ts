@@ -31,6 +31,8 @@ export interface RunData {
   readonly complete: boolean;
   /** Bloques que faltan en el volumen según el mundo. */
   readonly missing: number;
+  /** Objetos en el inventario al terminar; null si los bloques no sueltan nada. */
+  readonly collected: number | null;
   /** Medido antes y después de la ventana. */
   readonly rtt: { readonly expected: number; readonly measured: readonly number[] };
 }
@@ -53,6 +55,8 @@ export interface RunMetrics {
   readonly confirmacionMs: Spread | null;
   /** Solo si el controlador dio el volumen por terminado: bloques que dejó. */
   readonly restos: number | null;
+  /** Objetos recogidos por cada 100 bloques rotos; cada bloque suelta uno. */
+  readonly recogidoPct: number | null;
   readonly paquetesPorSegundo: number;
   readonly msptP95: number;
   readonly tps: number;
@@ -139,6 +143,7 @@ export function evaluate(run: RunData): RunMetrics {
     parpadeos: kinds,
     confirmacionMs: spread(ackLatency(run.probe.filter((e) => e.tNanos >= run.startNanos))),
     restos: run.complete ? volume(run.box) - run.missing : null,
+    recogidoPct: run.collected === null || broken.size === 0 ? null : round(100 * run.collected / broken.size, 1),
     paquetesPorSegundo: round(run.ticks.reduce((sum, t) => sum + t.sent, 0) / seconds, 1),
     msptP95: round(run.plugin.msptP95),
     tps: round(tps),

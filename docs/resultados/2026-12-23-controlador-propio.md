@@ -55,7 +55,7 @@ En los 4 escenarios, 4 instancias dan lo mismo que una (diferencia menor del 0,2
 
 ## Varias pasadas seguidas y alto de pasada
 
-Bloque de 17 × 17 × 15 (4.335 bloques) vaciado entero, Haste II y 245 ms. **Una sola corrida por forma**; las repeticiones están pendientes. Datos: `bench/runs/2026-12-24-01-04-H-x4`.
+Bloque de 17 × 17 × 15 (4.335 bloques) vaciado entero, Haste II y 245 ms. Mediana de 3 corridas por forma, con una variación menor del 0,2 %. Datos: `bench/runs/2026-12-24-01-04-H-x4` y `2026-12-24-10-57-H-x4`.
 
 | Carril (ancho × alto) | Bloques/s | Metros caminados | Paquetes por segundo |
 |---|---:|---:|---:|
@@ -65,7 +65,7 @@ Bloque de 17 × 17 × 15 (4.335 bloques) vaciado entero, Haste II y 245 ms. **Un
 | 5 × 5 | 19,13 | 228 | 64,1 |
 
 - Las cuatro dejan 0 restos, 0 roturas fuera del área y 0 bloques revertidos. La bajada entre pasadas funciona, y también el último carril de 2 de ancho.
-- Pasar de 3 a 5 de alto ahorra un 36 % de camino. En velocidad la diferencia es de un 1 %, por confirmar con las repeticiones.
+- Pasar de 3 a 5 de alto ahorra un 36 % de camino. En velocidad la diferencia es de un 1 %.
 - **Se adopta 3 × 5 de momento**, como pidió el usuario. 5 × 5 depende de la prueba de recogida: los objetos de los lados caen más lejos.
 
 ## Límite de instancias
