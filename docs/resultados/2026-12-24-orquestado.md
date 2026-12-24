@@ -13,12 +13,15 @@ Datos: `bench/runs/2026-12-24-20-*-orq-*`. **Una corrida por fila.**
 | 4 workers, 2 × 2, 7 de alto | Superficie | Válida | 50,84 |
 | 4 workers, 2 × 2, 7 de alto | Cuenca de 20 | Válida | 44,72 |
 | 1 worker, juego cerrado a mitad | Cuenca de 20 | Válida | 13,34 |
+| 4 workers, 2 × 2, 7 de alto, **orquestador con EF Core** | Cuenca de 20 | Válida | 50,35 |
+| 1 worker, **orquestador reiniciado** a mitad, con EF Core | Cuenca de 20 | Válida | 15,35 |
 
 En las válidas: 0 bloques sin picar, 0 roturas fuera del área, 0 sin asignación vigente, 0 en un piso antes de cerrar el anterior y todos los objetos recogidos.
 
 - **Cierre a mitad:** se mata el juego a los 127 s, en el segundo sector. El plazo vence, el sector se reparte otra vez y el worker lo termina. Las velocidades incluyen esa parada.
-- **Paquetes:** de 58 a 66 por segundo y worker.
-- **Las velocidades de las cuatro últimas no sirven para comparar.** Durante parte de ellas se compilaba o probaba otro código en el mismo PC. La de 4 workers en la cuenca tuvo un tick de 300 ms en el servidor (p95 de 2,75 ms) y más espera de los workers; no se sabe si es por eso o por la cuenca.
+- **Reinicio del orquestador:** a los 127 s, con el juego abierto. El worker perdió la conexión, la recuperó y terminó con su misma asignación: 4 asignaciones, ninguna sin terminar.
+- **Paquetes:** de 58 a 67 por segundo y worker.
+- **Las velocidades de las dos últimas corridas en superficie y las dos primeras en la cuenca no sirven para comparar.** Durante parte de ellas se compilaba o probaba otro código en el mismo PC. La de 4 workers en la cuenca tuvo un tick de 300 ms en el servidor (p95 de 2,75 ms) y más espera de los workers; repetida con el PC libre y EF Core dio 50,35, con un máximo de 22 ms.
 
 ## La piedra perdida
 
@@ -33,7 +36,7 @@ El runner vaciaba el inventario del jugador mientras estaba desconectado a prop�
 
 ## Sin probar
 
-- Reinicio del orquestador con el juego abierto (`--prueba=orquestador`).
+- Un reinicio del orquestador que dure más de 3,5 s: el worker puede soltar el sector.
 - Bajar a un piso ya abierto: afecta al cierre a mitad con varios workers y a quien se incorpora tarde.
 - Que los mensajes pendientes se entreguen tras el cierre: la corrida no lo comprueba aparte.
 - Depósito dentro de una asignación. Las pruebas del depósito siguen en la superficie; en la cuenca hace falta resolver antes la subida.

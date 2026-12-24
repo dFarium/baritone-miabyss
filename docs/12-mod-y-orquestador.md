@@ -46,9 +46,9 @@ Al excavar un sector, el worker queda en un pozo de 5 de hondo. No puede subir s
 
 **Límites conocidos:** un repaso asignado a quien está arriba falla (no baja los 5 bloques). Volver desde arriba a un sector a medias cuyo pozo ya existe no está resuelto. Sin paredes, lava ni pociones.
 
-**Probado en el juego** (2026-12-24, [resultados](resultados/2026-12-24-orquestado.md)): entrada por arriba y por un vecino en X y en Z, repaso, 4 workers con paso de piso, y juego cerrado a mitad.
+**Probado en el juego** (2026-12-24, [resultados](resultados/2026-12-24-orquestado.md)): entrada por arriba y por un vecino en X y en Z, repaso, 4 workers con paso de piso, juego cerrado a mitad y orquestador reiniciado.
 
-**Sin probar en el juego:** el tope de cadencia; el recuento de lo depositado; `blocksCleared` contra el mundo; el reinicio del orquestador.
+**Sin probar en el juego:** el tope de cadencia; el recuento de lo depositado; `blocksCleared` contra el mundo.
 
 **Con el juego:** un worker en 2 sectores, después 4 workers en 2 × 2 y dos pisos, y por último un worker que se cierra a mitad. La primera corrida debe confirmar la entrada por arriba y por un vecino en X y en Z, y el repaso; la segunda, el paso de piso; la tercera, que `Outbox` entrega al volver.
 
