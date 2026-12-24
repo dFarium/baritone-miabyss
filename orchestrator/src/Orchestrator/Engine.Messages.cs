@@ -71,8 +71,16 @@ public sealed partial class Engine
         });
     }
 
-    public Task CloseSession(long sessionId) => db.InTransaction(tx => tx.Exec(
-        "UPDATE worker_sessions SET disconnected_at = @now WHERE id = @s", ("now", Now), ("s", sessionId)));
+    public Task CloseSession(long sessionId) => db.InTransaction(async tx =>
+    {
+        await tx.Exec("UPDATE worker_sessions SET disconnected_at = @now WHERE id = @s", ("now", Now), ("s", sessionId));
+        return await tx.Exec(
+            """
+            INSERT INTO events (project_id, worker_id, kind, created_at)
+            SELECT (SELECT id FROM projects WHERE status IN ('running','paused')), worker_id, 'worker_disconnected', @now
+            FROM worker_sessions WHERE id = @s
+            """, ("now", Now), ("s", sessionId));
+    });
 
     /// <summary>Aplica un mensaje una sola vez: un id repetido recibe la misma respuesta.</summary>
     public async Task<Handled> Handle(long workerId, long sessionId, Envelope message)
@@ -240,7 +248,19 @@ public sealed partial class Engine
             await AddEvent(tx, "repeated_rework", projectId, workerId, ended.SectorId);
             logger.LogWarning("El repaso del sector {Sector} ha fallado {Times} veces seguidas", ended.SectorId, rework);
         }
-        if (ended.Kind == "mine") await RecheckNeighbours(tx, ended.SectorId);
+        if (status == "pending") await AddEvent(tx, "rework", projectId, workerId, ended.SectorId);
+        if (ended.Kind == "mine")
+        {
+            // Muestra final con el sector entero, para que el ritmo cuente también lo hecho tras el último avance.
+            await tx.Exec(
+                """
+                INSERT INTO metric_samples (worker_id, assignment_id, blocks_cleared, sampled_at)
+                SELECT @w, @a, (s.max_x - s.min_x + 1) * (s.max_z - s.min_z + 1) * (l.max_y - l.min_y + 1), @now
+                FROM sectors s JOIN layers l ON l.id = s.layer_id WHERE s.id = @s
+                """,
+                ("w", workerId), ("a", m.Assignment), ("s", ended.SectorId), ("now", Now));
+            await RecheckNeighbours(tx, ended.SectorId);
+        }
         await AdvanceLayers(tx, projectId);
         return Reply.Ok;
     }

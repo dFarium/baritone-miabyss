@@ -1,0 +1,87 @@
+// Lo que envía el orquestador (DashboardModels.cs). Un campo ausente o nulo significa que no se sabe.
+
+export type ProjectStatus = 'created' | 'running' | 'paused' | 'stopped' | 'completed';
+export type SectorStatus = 'pending' | 'mining' | 'mined' | 'verifying' | 'verified';
+
+export interface SectorRef {
+  ix: number;
+  iz: number;
+}
+
+export interface Sector extends SectorRef {
+  status: SectorStatus;
+  reworkCount: number;
+  blocksCleared: number;
+  workerId?: number | null;
+}
+
+export interface Layer {
+  number: number;
+  minY: number;
+  maxY: number;
+  status: 'locked' | 'mining' | 'verifying' | 'verified';
+  totalSectors: number;
+  verifiedSectors: number;
+  sectors: Sector[];
+}
+
+export interface Position {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface Config {
+  projectId: number;
+  revision: number;
+  activeWorkers: number;
+  maxBlocksPerSecond: number;
+  stoneQuota: number;
+  stoneDeposited: number;
+  quotaReached: boolean;
+  box: { min: Position; max: Position };
+  sectorSize: number;
+}
+
+export interface Project {
+  id: number;
+  name: string;
+  status: ProjectStatus;
+  config: Config;
+  layers: Layer[];
+  progress: {
+    clearedBlocks: number;
+    totalBlocks: number;
+    openLayer?: number | null;
+    blocksPerSecond?: number | null;
+    remainingSeconds?: number | null;
+  };
+}
+
+export interface Worker {
+  id: number;
+  name: string;
+  connected: boolean;
+  state?: string | null;
+  lastSeenAt?: string | null;
+  task?: 'mine' | 'verify' | null;
+  layer?: number | null;
+  sector?: SectorRef | null;
+  blocks?: number | null;
+  sectorBlocks?: number | null;
+}
+
+export interface Alert {
+  kind: 'quota_reached' | 'rework' | 'repeated_rework' | 'lease_expired' | 'worker_disconnected';
+  workerId?: number | null;
+  layer?: number | null;
+  sector?: SectorRef | null;
+  at: string;
+}
+
+export interface State {
+  serverTime: string;
+  project?: Project | null;
+  workers: Worker[];
+  alerts: Alert[];
+}

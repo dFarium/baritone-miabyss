@@ -16,6 +16,22 @@ if (portText is not null && !(int.TryParse(portText, out port) && port is > 0 an
     return 1;
 }
 
-var app = await OrchestratorApp.Build(new OrchestratorOptions { ConnectionString = connectionString, Port = port });
+var app = await OrchestratorApp.Build(new OrchestratorOptions
+{
+    ConnectionString = connectionString,
+    Port = port,
+    DashboardPath = Environment.GetEnvironmentVariable("ORCHESTRATOR_DASHBOARD") ?? FindDashboard(),
+});
 await app.RunAsync();
 return 0;
+
+// Sin configurar, se busca dashboard/dist subiendo desde donde está el programa.
+static string? FindDashboard()
+{
+    for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
+    {
+        var candidate = Path.Combine(folder.FullName, "dashboard", "dist");
+        if (File.Exists(Path.Combine(candidate, "index.html"))) return candidate;
+    }
+    return null;
+}

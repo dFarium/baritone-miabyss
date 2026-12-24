@@ -175,38 +175,46 @@ public sealed partial class Engine
         return await db.InTransaction(async tx =>
         {
             var project = await FindProject(tx, projectId) ?? throw new ApiException(404, "no existe el proyecto");
-            var sectors = await tx.Query(
-                """
-                SELECT l.number, s.ix, s.iz, s.status, s.generation, s.rework_count, s.blocks_cleared, a.worker_id
-                FROM sectors s JOIN layers l ON l.id = s.layer_id
-                LEFT JOIN assignments a ON a.sector_id = s.id AND a.ended_at IS NULL
-                WHERE l.project_id = @p ORDER BY l.number, s.iz, s.ix
-                """,
-                r => (Layer: r.GetInt32(0), View: new SectorView(r.GetInt32(1), r.GetInt32(2), r.GetString(3), r.GetInt32(4),
-                    r.GetInt32(5), r.GetInt32(6), r.IsDBNull(7) ? null : r.GetInt64(7))),
-                ("p", projectId));
-            var byLayer = sectors.ToLookup(s => s.Layer, s => s.View);
-            var layers = await tx.Query(
-                "SELECT number, min_y, max_y, status FROM layers WHERE project_id = @p ORDER BY number",
-                r =>
-                {
-                    var own = byLayer[r.GetInt32(0)].ToList();
-                    return new LayerView(r.GetInt32(0), r.GetInt32(1), r.GetInt32(2), r.GetString(3),
-                        own.Count, own.Count(s => s.Status == "verified"), own);
-                },
-                ("p", projectId));
+            var layers = await ReadLayers(tx, projectId);
             var alerts = await tx.Query(
                 """
                 SELECT e.kind, e.worker_id, l.number, s.ix, s.iz, e.created_at
                 FROM events e LEFT JOIN sectors s ON s.id = e.sector_id LEFT JOIN layers l ON l.id = s.layer_id
                 WHERE e.project_id = @p AND e.kind IN ('repeated_rework','quota_reached') ORDER BY e.id
                 """,
-                r => new AlertView(r.GetString(0), r.IsDBNull(1) ? null : r.GetInt64(1), r.IsDBNull(2) ? null : r.GetInt32(2),
-                    r.IsDBNull(3) ? null : new SectorRef(r.GetInt32(3), r.GetInt32(4)), r.GetFieldValue<DateTimeOffset>(5)),
+                MapAlert,
                 ("p", projectId));
             return new ProjectView(project.Id, project.Name, project.Status, await Config(tx, project), layers, alerts);
         });
     }
+
+    private static async Task<List<LayerView>> ReadLayers(Tx tx, long projectId)
+    {
+        var sectors = await tx.Query(
+            """
+            SELECT l.number, s.ix, s.iz, s.status, s.generation, s.rework_count, s.blocks_cleared, a.worker_id
+            FROM sectors s JOIN layers l ON l.id = s.layer_id
+            LEFT JOIN assignments a ON a.sector_id = s.id AND a.ended_at IS NULL
+            WHERE l.project_id = @p ORDER BY l.number, s.iz, s.ix
+            """,
+            r => (Layer: r.GetInt32(0), View: new SectorView(r.GetInt32(1), r.GetInt32(2), r.GetString(3), r.GetInt32(4),
+                r.GetInt32(5), r.GetInt32(6), r.IsDBNull(7) ? null : r.GetInt64(7))),
+            ("p", projectId));
+        var byLayer = sectors.ToLookup(s => s.Layer, s => s.View);
+        return await tx.Query(
+            "SELECT number, min_y, max_y, status FROM layers WHERE project_id = @p ORDER BY number",
+            r =>
+            {
+                var own = byLayer[r.GetInt32(0)].ToList();
+                return new LayerView(r.GetInt32(0), r.GetInt32(1), r.GetInt32(2), r.GetString(3),
+                    own.Count, own.Count(s => s.Status == "verified"), own);
+            },
+            ("p", projectId));
+    }
+
+    private static AlertView MapAlert(NpgsqlDataReader r) => new(r.GetString(0), r.IsDBNull(1) ? null : r.GetInt64(1),
+        r.IsDBNull(2) ? null : r.GetInt32(2), r.IsDBNull(3) ? null : new SectorRef(r.GetInt32(3), r.GetInt32(4)),
+        r.GetFieldValue<DateTimeOffset>(5));
 
     private static byte[] Hash(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));
 

@@ -14,19 +14,33 @@ $env:ORCHESTRATOR_PORT = "5280"   # opcional
 dotnet run --project src/Orchestrator
 ```
 
+**Dashboard:** compílalo una vez (`npm ci; npm run build` en `../dashboard`), arranca el orquestador y abre http://127.0.0.1:5280. Busca `dashboard/dist` subiendo desde su carpeta; otra ruta, con `ORCHESTRATOR_DASHBOARD`. Sin compilar, la API funciona igual y `/` explica cómo hacerlo.
+
+## Simulador
+
+Workers falsos con reloj real, para ver el dashboard sin Minecraft. Solo se conecta a 127.0.0.1.
+
+```powershell
+dotnet run --project tools/Simulator -- --workers=8 --puerto=5280 --velocidad=8 --repasos-con-bloques=1
+```
+
+Cada worker excava a la cadencia del proyecto multiplicada por `--velocidad` y deposita la piedra, así que la cuota avanza. Con el simulador en marcha, en su consola: `desconectar 2`, `conectar 2`, `repaso` (el próximo repaso encontrará bloques) y `salir`. Cada arranque da de alta workers nuevos; los anteriores quedan como desconectados.
+
 ## API
 
 | Método y ruta | Qué hace |
 |---|---|
 | `POST /projects` | Crea un proyecto: `name`, `box {min, max}` (inclusivos) y, opcionales, `storage[]`, `layerHeight` (5), `sectorSize` (16), `activeWorkers` (8), `maxBlocksPerSecond` (20), `stoneQuota` (34560) |
+| `GET /projects` | Lista: id, nombre, estado y fecha |
 | `GET /projects/{id}` | Configuración, progreso por piso y sector, y avisos |
 | `POST /projects/{id}/start`, `pause`, `resume`, `stop` | Solo puede haber un proyecto en marcha o en pausa |
 | `PUT /projects/{id}/config` | `activeWorkers`, `maxBlocksPerSecond`, `stoneQuota`; cada cambio es una revisión |
 | `POST /workers` | `{name}`. Devuelve el token **una sola vez** |
 | `GET /workers` | Estado, conexión y asignación de cada worker |
+| `/hub/dashboard` | SignalR: envía `state` (estado completo) al conectar y cuando cambia, como mucho una vez por segundo; `unavailable` si no puede leer la base |
 | `/ws/worker` | WebSocket de los workers, con `Authorization: Bearer <token>` |
 
-La API no pide credencial: confía en los programas de este PC. A los navegadores se los rechaza: 403 a toda petición con `Origin` (también el WebSocket) y 400 a un `Host` que no sea `127.0.0.1` o `localhost`. Los orígenes admitidos (`AllowedOrigins`) están vacíos; para el dashboard habrá que llenarlos y, si va en otro puerto, añadir las cabeceras CORS.
+La API no pide credencial: confía en los programas de este PC. De los navegadores solo se admite la página que sirve el propio orquestador: 403 a cualquier otro `Origin` (también en el hub y en el WebSocket) y 400 a un `Host` que no sea `127.0.0.1` o `localhost`. No hay CORS.
 
 ## Lo que debe cumplir un worker
 

@@ -1,0 +1,244 @@
+// Recorrido del dashboard en Edge sin ventana, contra un orquestador, un PostgreSQL temporal y el simulador propios.
+// Antes: compilar la solución .NET y `npm run build`. Uso: npm run recorrido -- [carpeta de capturas]
+import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const root = resolve(fileURLToPath(import.meta.url), '../../..');
+const shots = resolve(process.argv[2] ?? join(tmpdir(), 'dashboard-capturas'));
+const pgBin = process.env.ORCHESTRATOR_TEST_PGBIN ?? 'C:\\Program Files\\PostgreSQL\\19\\bin';
+const edge = process.env.EDGE_PATH ?? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+const orchestratorDll = join(root, 'orchestrator/src/Orchestrator/bin/Debug/net10.0/Orchestrator.dll');
+const simulatorDll = join(root, 'orchestrator/tools/Simulator/bin/Debug/net10.0/Simulator.dll');
+mkdirSync(shots, { recursive: true });
+
+const freePort = () =>
+  new Promise((done) => {
+    const server = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => done(port));
+    });
+  });
+
+const work = mkdtempSync(join(tmpdir(), 'dash-pg-'));
+const data = join(work, 'data');
+let orchestrator, simulator, browser, database = false;
+const started = Date.now();
+const log = (text) => console.log(`[${((Date.now() - started) / 1000).toFixed(1).padStart(5)} s] ${text}`);
+
+function pg(program, args) {
+  const result = spawnSync(join(pgBin, program), args, { stdio: 'ignore', timeout: 60_000 });
+  if (result.status !== 0) throw new Error(`${program} falló (${result.status})`);
+}
+
+async function cleanup() {
+  await browser?.close().catch(() => {});
+  simulator?.kill();
+  orchestrator?.kill();
+  if (database) spawnSync(join(pgBin, 'pg_ctl'), ['stop', '-D', data, '-m', 'immediate', '-w'], { stdio: 'ignore' });
+  database = false;
+  for (let i = 0; i < 20; i++) {
+    try {
+      rmSync(work, { recursive: true, force: true });
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+}
+
+const watchdog = setTimeout(async () => {
+  console.error('El recorrido tardó demasiado.');
+  await cleanup();
+  process.exit(1);
+}, 150_000);
+
+function check(condition, what) {
+  if (!condition) throw new Error(`No se cumple: ${what}`);
+  log(`✓ ${what}`);
+}
+
+try {
+  const password = randomBytes(16).toString('hex');
+  writeFileSync(join(work, 'pw'), password);
+  pg('initdb', ['-D', data, '-U', 'postgres', '-A', 'scram-sha-256', `--pwfile=${join(work, 'pw')}`, '-E', 'UTF8', '--locale=C', '--no-sync']);
+  rmSync(join(work, 'pw'));
+  const pgPort = await freePort();
+  database = true;
+  pg('pg_ctl', ['start', '-D', data, '-w', '-l', join(work, 'server.log'), '-o', `-p ${pgPort} -h 127.0.0.1`]);
+
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}`;
+  const startOrchestrator = async () => {
+    orchestrator = spawn('dotnet', [orchestratorDll], {
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        ORCHESTRATOR_PORT: String(port),
+        ORCHESTRATOR_DB: `Host=127.0.0.1;Port=${pgPort};Database=postgres;Username=postgres;Password=${password}`,
+      },
+    });
+    for (let i = 0; i < 150; i++) {
+      if (await fetch(`${url}/projects`).then((r) => r.ok, () => false)) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error('el orquestador no arrancó');
+  };
+  await startOrchestrator();
+  log('servicios en marcha');
+
+  browser = await chromium.launch({ executablePath: edge, headless: true });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'light', locale: 'es-ES' });
+  page.setDefaultTimeout(30_000);
+  const errors = [];
+  let expected = null; // motivo por el que ahora se esperan errores de red del navegador
+  const ignored = [];
+  page.on('console', (m) => m.type() === 'error' && (expected ? ignored : errors).push(`${expected ?? ''} ${m.text()}`));
+  page.on('pageerror', (e) => errors.push(e.message));
+
+  const status = page.getByTestId('project-status');
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const sectors = (state) => page.locator(`.grid .sector[data-status="${state}"]`);
+  const rows = (connected) => page.locator(`.workers tbody tr[data-connected="${connected}"]`);
+  const until = async (what, condition) => {
+    const limit = Date.now() + 30_000;
+    while (!(await condition())) {
+      if (Date.now() > limit) throw new Error(`Se agotó la espera: ${what}`);
+      await page.waitForTimeout(100);
+    }
+    log(`✓ ${what}`);
+  };
+  const shot = (name, fullPage = true) => page.screenshot({ path: join(shots, `${name}.png`), fullPage });
+  const fits = () => page.evaluate(() => document.scrollingElement.scrollWidth <= window.innerWidth);
+
+  await page.goto(url);
+  await page.getByText('En vivo').waitFor();
+
+  // Crear
+  await page.locator('input[name="name"]').fill('Piso de prueba');
+  await page.locator('input[name="max-x"]').fill('95');
+  await page.locator('input[name="max-y"]').fill('19');
+  await page.locator('input[name="max-z"]').fill('95');
+  await shot('0-crear', false);
+  await button('Crear proyecto').click();
+  await until('proyecto creado, sin iniciar', async () => (await status.textContent().catch(() => ''))?.includes('Sin iniciar'));
+
+  simulator = spawn('dotnet', [simulatorDll, `--puerto=${port}`, '--velocidad=16', '--repasos-con-bloques=1'], {
+    stdio: ['pipe', 'ignore', 'inherit'],
+  });
+  const tell = (line) => simulator.stdin.write(line + '\n');
+  await until('8 workers conectados', async () => (await rows(true).count()) === 8);
+
+  // Iniciar
+  await button('Iniciar').click();
+  await until('en marcha con 8 sectores excavándose', async () => (await sectors('mining').count()) === 8);
+  await until('el ritmo y el tiempo restante aparecen', () => page.getByTestId('remaining').isVisible());
+  await until('aviso de sector que se rehace', () => page.locator('.alerts li[data-kind="rework"]').count().then((n) => n > 0));
+  await until('aviso de cuota llena', async () => {
+    const all = page.getByRole('button', { name: /Ver los \d+/ });
+    if (await all.isVisible()) await all.click();
+    return (await page.locator('.alerts li[data-kind="quota_reached"]').count()) > 0;
+  });
+  const less = button('Ver solo los últimos');
+  if (await less.isVisible()) await less.click();
+
+  // De 8 a 3
+  await page.locator('input[name="activeWorkers"]').fill('3');
+  await button('Aplicar').click();
+  await until('el orquestador confirma 3 workers activos', () => page.getByText('Ahora: 3.').isVisible());
+  const busyWorkers = () => page.locator('.workers tbody tr', { hasText: /(Excavar|Repasar) \d/ }).count();
+  await until('solo 3 workers con sector', async () => (await busyWorkers()) === 3);
+  await page.locator('select').focus();
+  await page.keyboard.press('Tab');
+  check(
+    await page.evaluate(() => document.activeElement.classList.contains('sector') && getComputedStyle(document.activeElement).outlineStyle === 'solid'),
+    'con el teclado se llega a los sectores y el foco se ve',
+  );
+  check(await fits(), 'a 1280 px no hay desplazamiento horizontal');
+  await shot('1-escritorio-claro');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await shot('2-escritorio-oscuro');
+  await page.setViewportSize({ width: 390, height: 844 });
+  check(await fits(), 'en móvil no hay desplazamiento horizontal');
+  await shot('3-movil-oscuro');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await shot('4-movil-claro');
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // Pausar (con la petición lenta, un doble clic manda una sola orden) y reanudar
+  let pauses = 0;
+  await page.route('**/pause', async (route) => {
+    pauses++;
+    await new Promise((r) => setTimeout(r, 600));
+    await route.continue();
+  });
+  await button('Pausar').dblclick();
+  await until('en pausa', async () => (await status.textContent()).includes('En pausa'));
+  check(pauses === 1, 'el doble clic envió una sola orden');
+  check(!(await page.getByTestId('remaining').isVisible()), 'en pausa no se estima el tiempo restante');
+  await button('Reanudar').click();
+  await until('en marcha otra vez', async () => (await status.textContent()).includes('En marcha'));
+
+  // Errores de la API en palabras, y token de un solo vistazo
+  await page.locator('input[name="worker"]').fill('manual');
+  await button('Dar de alta').click();
+  const token = await page.getByTestId('token').textContent();
+  check(/^[0-9A-F]{64}$/.test(token), 'se muestra el token del worker nuevo');
+  await button('Ya lo guardé').click();
+  check(
+    await page.evaluate((t) => !document.body.innerHTML.includes(t) && localStorage.length + sessionStorage.length === 0, token),
+    'el token no queda en la página ni guardado',
+  );
+  expected = 'nombre repetido:';
+  await page.locator('input[name="worker"]').fill('manual');
+  await button('Dar de alta').click();
+  await until('el error se explica en palabras', () => page.getByText('ya existe un worker con ese nombre').isVisible());
+  await page.waitForTimeout(200);
+  expected = null;
+
+  // Desconectar uno
+  const before = await rows(true).count();
+  tell('desconectar 2');
+  await until('un worker figura desconectado', async () => (await rows(true).count()) === before - 1);
+  await until('aviso de desconexión', () => page.locator('.alerts', { hasText: 'se desconectó' }).isVisible());
+
+  // Reiniciar el orquestador
+  expected = 'orquestador caído:';
+  orchestrator.kill();
+  await until('aviso de conexión perdida', () => page.locator('.banner').isVisible());
+  check(await page.locator('main.stale[inert]').count() === 1, 'los datos se marcan como viejos y no se puede actuar');
+  await page.waitForTimeout(2500);
+  await shot('5-conexion-perdida', false);
+  await startOrchestrator();
+  await until('vuelve a estar en vivo', () => page.getByText('En vivo').isVisible());
+  expected = null;
+  check(!(await page.locator('.banner').isVisible()), 'el aviso desaparece');
+  await until('los workers vuelven', async () => (await rows(true).count()) === before - 1);
+
+  // Detener, con confirmación
+  await button('Detener…').click();
+  await shot('6-confirmar-detener', false);
+  await button('No, seguir').click();
+  check((await status.textContent()).includes('En marcha'), 'cancelar no detiene');
+  await button('Detener…').click();
+  await button('Sí, detener').click();
+  await until('detenido', async () => (await status.textContent()).includes('Detenido'));
+  await until('nadie conserva sector', async () => (await busyWorkers()) === 0);
+
+  log(`errores de red esperados e ignorados: ${ignored.length}`);
+  ignored.slice(0, 3).forEach((e) => log(`  ${e.slice(0, 160)}`));
+  check(errors.length === 0, `sin errores en la consola ${errors.join(' | ')}`);
+  log(`capturas en ${shots}`);
+} catch (failure) {
+  console.error(failure.message);
+  await browser?.contexts()[0]?.pages()[0]?.screenshot({ path: join(shots, 'fallo.png'), fullPage: true }).catch(() => {});
+  process.exitCode = 1;
+} finally {
+  clearTimeout(watchdog);
+  await cleanup();
+}
