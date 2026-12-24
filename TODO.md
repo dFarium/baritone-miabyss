@@ -25,9 +25,11 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 
 **Lo siguiente, en orden:**
 
-1. Varias pasadas seguidas, y pasadas de 5 de alto frente a 3.
-2. Fases B, C y D.
-3. ADR de la parte 5.
+1. Revisar las 2 repeticiones de la fase `H` (lanzadas el 2026-12-23 a las 22:15) y pasarlas a los resultados.
+2. Un solo servidor para varios clientes, para llegar a 8 instancias.
+3. Fase B, empezando por la recogida de objetos: decide entre 3 × 5 y 5 × 5.
+4. Fases C y D.
+5. ADR de la parte 5.
 
 ## Parte 4: benchmark
 
@@ -50,9 +52,9 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 - [x] 0 roturas fuera del área.
 - [x] Paquetes frente a Baritone: 73,6 por segundo contra 51,9, pero 3,8 por bloque contra 6,0.
 - [ ] Comparar con los paquetes de un jugador a mano. Es el requisito real: ninguno envía más que un jugador normal.
-- [ ] **Varias pasadas seguidas**, en un terreno de más de 3 de alto. El área real son 49 pasadas de 3, o 30 de 5.
-- [~] **Pasadas de 5 de alto** (pedido del usuario): 147 son 29 pasadas de 5 y una de 2. Se comparan con las de 3 en 17 × 17 × 15 (fase `H`).
-- [~] Área cuyo ancho no es múltiplo de 3: en 128 queda un carril de 2. El terreno de 17 lo cubre.
+- [x] **Varias pasadas seguidas**, con 0 restos en 4.335 bloques. Probado, en un terreno de más de 3 de alto. El área real son 49 pasadas de 3, o 30 de 5.
+- [~] **Pasadas de 5 de alto**: funcionan y ahorran un 36 % de camino; faltan 2 repeticiones (pedido del usuario): 147 son 29 pasadas de 5 y una de 2. Se comparan con las de 3 en 17 × 17 × 15 (fase `H`).
+- [x] Área cuyo ancho no es múltiplo de 3: en 128 queda un carril de 2. El terreno de 17 lo cubre.
 - [ ] Última pasada de menos de 3 de alto (§5).
 - [ ] Revisar las pocas roturas rechazadas con minerales (0,1–0,2 %).
 - [x] [Resultados escritos](docs/resultados/2026-12-23-controlador-propio.md).
@@ -61,7 +63,8 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 ### Benchmark en paralelo
 - [x] 4 instancias a la vez (`npm run bench:par`), cada una con sus puertos y carpetas. Las cifras coinciden con las de una sola.
 - [x] docs/02 actualizado: decía que las corridas iban de una en una.
-- [ ] Subir de 4 instancias. Con 4 quedaron 2,4 GB libres: antes hay que reducir memoria.
+- [ ] 8 instancias con un solo servidor y sin Gradle por juego. Con 8 servidores se agota la memoria: probado, el freno de `bench:par` cerró todo.
+- [x] Freno de memoria: cierra las instancias si quedan menos de 1,5 GB libres.
 
 ### Fase B: patrones (§5) — [docs/04](docs/04-fases-b-y-d.md)
 - [ ] Anchos 1, 3, 5 y 7.

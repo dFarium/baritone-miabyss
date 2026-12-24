@@ -1,4 +1,4 @@
-import { fork } from "node:child_process";
+import { fork, spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { freemem } from "node:os";
 import { join } from "node:path";
@@ -25,11 +25,24 @@ await buildAll(await ensureArtifact(BARITONE));
 const shared = process.argv.slice(2).filter((a) => !/^--(instancias|semilla|ports|sesion|parte)=/.test(a));
 let waiting = count;
 let lowestFree = freemem();
-const memory = setInterval(() => { lowestFree = Math.min(lowestFree, freemem()); }, 1_000);
 
 const children = Array.from({ length: count }, (_, i) => fork(join(import.meta.dirname, "bench-cli.ts"), [
   ...shared, `--ports=${(i + 1) * 100}`, `--semilla=${seed}`, `--sesion=${session}`, `--parte=${i}/${count}`,
 ], { silent: true }));
+
+/** Agotar la memoria afectaría a los demás programas del usuario: antes se cierra todo. */
+const MIN_FREE = 1.5 * 2 ** 30;
+let lowSeconds = 0;
+const memory = setInterval(() => {
+  const free = freemem();
+  lowestFree = Math.min(lowestFree, free);
+  lowSeconds = free < MIN_FREE ? lowSeconds + 1 : 0;
+  if (lowSeconds < 5) return;
+  clearInterval(memory);
+  console.error(`Freno de memoria: quedan ${(free / 2 ** 30).toFixed(1)} GB libres. Se cierran todas las instancias.`);
+  // Los juegos se cierran solos al perder el canal; servidores y simuladores cuelgan de cada proceso hijo.
+  for (const child of children) spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
+}, 1_000);
 
 /** Nadie mide hasta que todos han arrancado: abrir un juego carga mucho la PC. */
 const arrived = () => {

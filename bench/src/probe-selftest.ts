@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseProbe, summarize } from "./analyze.ts";
 import { MINECRAFT_VERSION, PORTS, SERVER_DIR } from "./config.ts";
-import { gradle, installPlugin, muteClient, PROBE_DIR } from "./gradle.ts";
+import { gradle, installPlugin, configureClient, PROBE_DIR } from "./gradle.ts";
 import { PICKAXE } from "./kit.ts";
 import { PROFILES, startNetwork } from "./network.ts";
 import { startServer } from "./server.ts";
@@ -29,7 +29,7 @@ try {
   await prepareTerrain(rcon, TERRAINS.piedra);
   await network.apply(PROFILES["245"]);
   phase("servidor listo");
-  await muteClient(join(PROBE_DIR, "run", MINECRAFT_VERSION));
+  await configureClient(join(PROBE_DIR, "run", MINECRAFT_VERSION));
   const { child: client, exit, output } = await gradle(PROBE_DIR, `-Pmc=${MINECRAFT_VERSION}`, "selftestClient", `-PselftestPort=${PORTS.client}`);
 
   let online = false;

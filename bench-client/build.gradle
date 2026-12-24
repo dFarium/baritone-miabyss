@@ -26,6 +26,6 @@ tasks.register('benchClient', net.fabricmc.loom.task.prod.ClientProductionRunTas
 	// Las tres primeras son del manifiesto de Mojang; sin ellas 26.3 se cierra al arrancar.
 	jvmArgs.addAll '-XX:StackShadowPages=32', '--enable-native-access=ALL-UNNAMED',
 		'--add-exports', 'java.base/jdk.internal.misc=ALL-UNNAMED',
-		'-Xmx2G', "-Dbench.control=${findProperty('controlPort') ?: 0}"
+		'-Xmx1G', '-XX:+UseSerialGC', "-Dbench.control=${findProperty('controlPort') ?: 0}"
 	programArgs.addAll '--quickPlayMultiplayer', "127.0.0.1:${findProperty('serverPort') ?: 0}", '--width', '640', '--height', '360'
 }

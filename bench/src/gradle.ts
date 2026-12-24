@@ -43,11 +43,14 @@ export async function installPlugin(compiled = false): Promise<void> {
   await copyFile(join(PLUGIN_DIR, "build", "libs", "bench-probe.jar"), join(SERVER_DIR, "plugins", "bench-probe.jar"));
 }
 
-/** El cliente de pruebas arranca en silencio. Conserva las demás opciones. */
-export async function muteClient(runDir: string): Promise<void> {
+/** Sin sonido y con la distancia de dibujado mínima, para gastar poca memoria. */
+const CLIENT_OPTIONS = { "soundCategory_master": "0.0", renderDistance: "2" };
+
+/** Fija las opciones del cliente de pruebas y conserva las demás. */
+export async function configureClient(runDir: string): Promise<void> {
   const path = join(runDir, "options.txt");
   const options = await readFile(path, "utf8").catch(() => readFile(join(CLIENT_DIR, "run", "options.txt"), "utf8")).catch(() => "");
-  const others = options.split(/\r?\n/).filter((line) => line && !line.startsWith("soundCategory_master:"));
+  const others = options.split(/\r?\n/).filter((line) => line && !(line.split(":")[0]! in CLIENT_OPTIONS));
   await mkdir(runDir, { recursive: true });
-  await writeFile(path, [...others, "soundCategory_master:0.0", ""].join("\n"));
+  await writeFile(path, [...others, ...Object.entries(CLIENT_OPTIONS).map(([key, value]) => `${key}:${value}`), ""].join("\n"));
 }

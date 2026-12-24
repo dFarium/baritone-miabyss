@@ -72,10 +72,10 @@ export async function startServer(): Promise<BenchServer> {
 
   // El mundo es mínimo: 1 GB basta y permite abrir varias instancias a la vez.
   const logPath = join(SERVER_DIR, "console.log");
-  const server = launch(java, ["-Xms1G", "-Xmx1G", "-jar", jar, "--nogui"], SERVER_DIR, logPath);
+  const server = launch(java, ["-Xms256M", "-Xmx1G", "-XX:+UseSerialGC", "-jar", jar, "--nogui"], SERVER_DIR, logPath);
   try {
     const rcon = await waitUntilReady(
-      "Paper", server, () => Rcon.connect(HOST, PORTS.rcon, password), 180_000, logPath);
+      "Paper", server, () => Rcon.connect(HOST, PORTS.rcon, password), 300_000, logPath);
     return {
       rcon,
       async stop() {

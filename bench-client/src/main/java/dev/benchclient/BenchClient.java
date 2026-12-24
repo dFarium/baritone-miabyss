@@ -39,7 +39,7 @@ public final class BenchClient implements ClientModInitializer {
 			mc.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
 			mc.options.enableVsync().set(false);
 			mc.options.framerateLimit().set(60);
-			mc.options.renderDistance().set(8);
+			mc.options.renderDistance().set(2);
 			control.send(Control.message("ready"));
 		}
 		for (JsonObject message; (message = control.poll()) != null;) {

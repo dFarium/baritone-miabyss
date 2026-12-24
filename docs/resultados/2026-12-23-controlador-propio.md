@@ -1,6 +1,6 @@
 # Controlador propio: primeras mediciones
 
-Fecha: 2026-12-23. Minecraft 26.3, Paper local, 245 ms, pico de netherite con Eficiencia V. Carriles de 3 × 3, **una sola pasada**.
+Fecha: 2026-12-23. Minecraft 26.3, Paper local, 245 ms, pico de netherite con Eficiencia V. Carriles de 3 × 3 y una sola pasada, salvo donde se indica.
 Todas las corridas son válidas, 3 por escenario, con 4 instancias a la vez. Datos: `bench/runs/2026-12-24-00-55-P-x4` y `2026-12-24-01-00-A-x4` (fuera de git).
 
 ## Ritmo, en ventanas de 60 s
@@ -38,5 +38,23 @@ En los 4 escenarios, 4 instancias dan lo mismo que una (diferencia menor del 0,2
 
 ## Límites
 
-- Una sola pasada: aún no se ha probado aquí la bajada a la siguiente.
 - Sin caída de objetos, sin mobs y sin los plugins del servidor real.
+
+## Varias pasadas seguidas y alto de pasada
+
+Bloque de 17 × 17 × 15 (4.335 bloques) vaciado entero, Haste II y 245 ms. **Una sola corrida por forma**; las repeticiones están pendientes. Datos: `bench/runs/2026-12-24-01-04-H-x4`.
+
+| Carril (ancho × alto) | Bloques/s | Metros caminados | Paquetes por segundo |
+|---|---:|---:|---:|
+| 3 × 3 | 18,68 | 513 | 71,8 |
+| 3 × 5 | 18,91 | 330 | 67,6 |
+| 5 × 3 | 19,00 | 374 | 66,9 |
+| 5 × 5 | 19,13 | 228 | 64,1 |
+
+- Las cuatro dejan 0 restos, 0 roturas fuera del área y 0 bloques revertidos. La bajada entre pasadas funciona, y también el último carril de 2 de ancho.
+- Pasar de 3 a 5 de alto ahorra un 36 % de camino. En velocidad la diferencia es de un 1 %, por confirmar con las repeticiones.
+- **Se adopta 3 × 5 de momento**, como pidió el usuario. 5 × 5 depende de la prueba de recogida: los objetos de los lados caen más lejos.
+
+## Límite de instancias
+
+Con 8 parejas de servidor y juego, la memoria libre cayó a 0,5 GB durante el arranque y el freno cerró todo. Con 32 GB, una pareja por instancia no llega a 8: hace falta un solo servidor para todos los clientes.
