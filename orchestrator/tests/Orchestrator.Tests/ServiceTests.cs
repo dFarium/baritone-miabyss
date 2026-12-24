@@ -97,7 +97,8 @@ public class ServiceTests(PostgresCluster cluster)
     public async Task Schema_CanBeAppliedTwice()
     {
         await using var source = NpgsqlDataSource.Create(await cluster.NewDatabase());
-        Assert.Equal(1, await source.Migrate());
+        var files = typeof(Engine).Assembly.GetManifestResourceNames().Count(n => n.EndsWith(".sql"));
+        Assert.Equal(files, await source.Migrate());
         Assert.Equal(0, await source.Migrate());
         var tables = await source.InTransaction(tx => tx.Query(
             "SELECT tablename::text FROM pg_tables WHERE schemaname = current_schema() ORDER BY 1", r => r.GetString(0)));
