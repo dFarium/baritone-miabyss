@@ -1,6 +1,6 @@
 # TODO: Distributed Mining Orchestrator
 
-Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión: 2026-12-23.
+Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión: 2026-12-24.
 
 - La referencia de alcance es [docs/00-prompt-inicial.md](docs/00-prompt-inicial.md); `§n` indica su sección. Si esto la contradice, manda la especificación, salvo en los [cambios acordados](#cambios-acordados-respecto-a-la-especificación).
 - Lo que el usuario ya respondió está en [docs/05-contexto-operativo.md](docs/05-contexto-operativo.md).
@@ -25,10 +25,15 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 
 **Lo siguiente, en orden:**
 
-1. Fase B, empezando por la recogida de objetos: decide entre 3 × 5 y 5 × 5.
-2. Fases C y D.
-3. Un solo servidor para 8 clientes, como prueba propia del caso real.
-4. ADR de la parte 5.
+1. **Abaratar la recogida de objetos** (encargado a Sonnet el 2026-12-24). Punto de partida, commit `4b07eb0`: recoge el 100 % con 0 restos, pero baja a 12,88 bloques/s con 3 × 5 y 14,68 con 5 × 5. Meta: al menos 99 % y 16 bloques/s. Falta después:
+   - tres corridas por ancho (`npm run bench:par -- --instancias=6 --fase=B --solo=recogida --rep=3`);
+   - elegir entre 3 × 5 y 5 × 5, y pasarlo a [los resultados de la fase B](docs/resultados/2026-12-24-fase-b.md) y a docs/03.
+2. **Fase D:** conectar `bench/src/variants.ts` al benchmark. Pasos: `startServer(variante)` con `variantDir`, `ensureServerJar` e `installVariant`; opción `--variante`; instalar `bench-probe` en la carpeta de la variante; vanilla no admite el plugin, ahí cuenta el mundo.
+3. **Fase C:** otras latencias.
+4. **8 clientes en un solo servidor**, como prueba propia del caso real.
+5. **ADR** de la parte 5.
+
+Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
 ## Parte 4: benchmark
 
@@ -68,7 +73,7 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 
 ### Fase B: patrones (§5) — [docs/04](docs/04-fases-b-y-d.md)
 - [x] Anchos 1, 3, 5 y 7. [Resultados](docs/resultados/2026-12-24-fase-b.md).
-- [~] Recogida de objetos. Sin buscarlos, 89 % con 3 de ancho y 70 % con 5; la meta es el 99 %. En prueba: acercarse a los objetos mientras rompe.
+- [~] Recogida de objetos. Sin buscarlos, 89 % con 3 de ancho y 70 % con 5. Buscándolos, 100 %, pero con menos ritmo: falta abaratarla.
 - [x] Terreno con minerales, varias pasadas: 17,41 bloques/s y 0 restos.
 
 ### Fase C: red (§15)
