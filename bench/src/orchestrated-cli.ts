@@ -63,6 +63,8 @@ import { parseVariant, variantDir } from "./variants.ts";
  * `muerte` (con --seguro y 2 workers): se mata a W1 a mitad de su sector; W2 termina, W1 acaba en el cuarto sin
  * trabajar y el banco lo reactiva por la API.
  * Con --ensayo no abre Minecraft: usa `SimMain` como cliente, para probar el montaje.
+ * `--arranque`: los clientes se abren como un juego normal, sin `bench.control` y con su `config/worker.json` (docs/18).
+ * No hay ticks del cliente: se juzga con el servidor, el mundo y el orquestador.
  */
 const count = Number(flag("workers") ?? 1);
 if (!Number.isInteger(count) || count < 1 || count > MAX_WORKERS) throw new Error(`--workers debe estar entre 1 y ${MAX_WORKERS}`);
@@ -74,6 +76,10 @@ if (!ORCHESTRATED_TESTS.includes(test)) throw new Error(`--prueba debe ser ${ORC
 if (test === "relevo" && count !== 2) throw new Error("--prueba=relevo necesita --workers=2");
 const repeats = Number(flag("rep") ?? 1);
 const rehearsal = process.argv.includes("--ensayo");
+const startup = process.argv.includes("--arranque");
+if (startup && rehearsal) throw new Error("--arranque es solo para el juego");
+/** Lo que sale de los ticks del cliente y con `--arranque` no se comprueba. */
+const UNTICKED = ["viajes al depósito", "guardados en mochilas", "cambios de pico", "minerales sueltos al compactar", "paquetes y espera por worker"];
 const layers = Math.ceil(height / LAYER);
 const chestsPerCategory = flag("deposito") === undefined ? 0 : Number(flag("deposito"));
 if (process.argv.includes("--deposito")) throw new Error("--deposito=N: falta cuántos cofres por categoría");
@@ -143,6 +149,8 @@ const supplyFlag = (name: string, least: number, most: number): number | null =>
 const potions = supplyFlag("pociones", 0, 20);
 const bread = supplyFlag("comida", 1, 640);
 const supplied = potions !== null || bread !== null;
+// Se juzgan enteras con los ticks del cliente; en el relevo, además, el segundo no esperaría a que se le llame.
+if (startup && (supplied || sheltering || test === "relevo")) throw new Error("--arranque no admite --pociones, --comida, --seguro ni --prueba=relevo");
 // Sin prisa se tarda bastante más.
 const seconds = Number(flag("segundos") ?? 300 + Math.ceil((potions === 0 ? 300 : 150) * columns * rows * layers / count) + (rampMode ? 15 * height : 0) + 60 * packs);
 const terrain = orchestratedTerrain(columns, rows, height);
@@ -168,10 +176,14 @@ const SIM_SECTOR_SECONDS = 6;
 const SIM_REOPEN_SECONDS = 16;
 
 const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
-const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}${RAMP.side === "north" ? "" : `-${RAMP.side}`}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}${picks === 2 ? "-2p" : ""}${quota !== null ? `-q${quota}` : ""}${secondQuota !== null ? `-c${secondQuota}` : ""}${compacting ? "-compactar" : ""}${sheltering ? "-seguro" : ""}${spares !== null ? `-recambio${spares}` : ""}${potions !== null ? `-pociones${potions}` : ""}${bread !== null ? `-comida${bread}` : ""}${packs ? `-mochilas${packs}` : ""}`);
+const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}${startup ? "-arranque" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}${RAMP.side === "north" ? "" : `-${RAMP.side}`}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}${picks === 2 ? "-2p" : ""}${quota !== null ? `-q${quota}` : ""}${secondQuota !== null ? `-c${secondQuota}` : ""}${compacting ? "-compactar" : ""}${sheltering ? "-seguro" : ""}${spares !== null ? `-recambio${spares}` : ""}${potions !== null ? `-pociones${potions}` : ""}${bread !== null ? `-comida${bread}` : ""}${packs ? `-mochilas${packs}` : ""}`);
 const tokens = join(session, "tokens");
 await mkdir(tokens, { recursive: true });
-const removeTokens = () => rmSync(tokens, { recursive: true, force: true });
+const removeTokens = () => {
+  rmSync(tokens, { recursive: true, force: true });
+  // Con `--arranque` cada carpeta de juego guarda una copia del suyo.
+  if (startup) for (const w of workers) rmSync(join(w.gameDir, "config", "worker.json"), { force: true });
+};
 process.once("exit", removeTokens);
 
 /** Ctrl+C cancela la corrida y deja que el cierre normal haga lo suyo; a la segunda, se sale ya. */
@@ -233,13 +245,40 @@ let memory: ReturnType<typeof watchMemory> | null = null;
 /** Comando del servidor; en el ensayo no hay servidor y no se llama. */
 const rcon = (command: string) => server!.rcon.command(command);
 
+/** Con `--arranque` no hay canal que avise del cierre del juego. */
+let gameLost: (error: Error) => void = () => undefined;
+
+/** Lo que haría el usuario a mano, sin restos de una sesión anterior. */
+async function writeWorkerFile(w: Worker): Promise<void> {
+  const config = join(w.gameDir, "config");
+  await mkdir(config, { recursive: true });
+  for (const name of ["worker-state.json", "worker-state.json.dead"]) rmSync(join(config, name), { force: true });
+  await writeFile(join(config, "worker.json"), JSON.stringify({ orchestrator: stack!.address, token: await readFile(w.token, "utf8") }));
+}
+
+/** El juego está dentro cuando su worker se conecta al orquestador. */
+async function joined(w: Worker, game: ManagedProcess, log: string): Promise<void> {
+  let closed = false;
+  void game.exited.then(() => {
+    closed = true;
+    if (w.game === game) gameLost(new Error(`el juego de ${w.name} se cerró; ver ${log}`));
+  });
+  for (const deadline = performance.now() + 600_000; ; await sleep(1_000)) {
+    const listed = await stack!.api<{ name: string; connected: boolean }[]>("GET", "/workers");
+    if (listed.some((l) => l.name === w.name && l.connected)) return;
+    if (closed || performance.now() > deadline) throw new Error(`${w.name} no llegó a conectarse; ver ${log}`);
+  }
+}
+
 async function startGame(w: Worker): Promise<void> {
-  const ready = w.channel.expect("ready", 600_000);
-  const [program, ...args] = gameCommand(template, w.port, w.gameDir, w.name);
+  const ready = startup ? null : w.channel.expect("ready", 600_000);
+  const command = gameCommand(template, w.port, w.gameDir, w.name);
+  const [program, ...args] = startup ? command.filter((arg) => !arg.startsWith("-Dbench.control=")) : command;
   const log = join(w.gameDir, w.logs.length ? `console-${w.logs.length + 1}.log` : "console.log");
   w.logs.push(log);
   const game = launch(program!, args, w.gameDir, log);
   w.game = game;
+  if (!ready) return joined(w, game, log);
   void game.exited.then(() => { if (w.game === game) w.channel.fail(`el juego de ${w.name} se cerró; ver ${log}`); });
   await ready;
 }
@@ -409,6 +448,7 @@ async function runOnce(name: string): Promise<boolean> {
   let clientFail: (error: Error) => void;
   const clientFailed = new Promise<never>((_, reject) => { clientFail = reject; });
   clientFailed.catch(() => undefined);
+  gameLost = (error) => clientFail(error);
   const tickFiles = workers.map((w) => [join(dir, `client-ticks-${w.name}.jsonl`)]);
   const openSim = (w: Worker) => {
     w.sim = launchSim(java, classpath, [orchestrator.address, w.token, join(dir, `pendientes-${w.name}.json`), join(dir, "terreno"), String(SIM_SECTOR_SECONDS)],
@@ -421,11 +461,11 @@ async function runOnce(name: string): Promise<boolean> {
   /** Pone a un worker a obedecer al orquestador. */
   const enlist = (w: Worker, i: number) => {
     if (rehearsal) openSim(w);
-    else order(w, i);
+    else if (!startup) order(w, i);
   };
   /** En el relevo, el segundo espera en el mundo hasta que se le llame. */
   const first = test === "relevo" ? workers.slice(0, 1) : workers;
-  if (!rehearsal) {
+  if (!rehearsal && !startup) {
     for (const w of workers) {
       // El cliente no envía `done` hasta agotar su tiempo: esta espera solo sirve para enterarse si falla.
       w.channel.expect("done", (seconds + 600) * 1_000, name)
@@ -610,7 +650,7 @@ async function runOnce(name: string): Promise<boolean> {
     }
     tickFiles[i]!.push(join(dir, `client-ticks-${w.name}-2.jsonl`));
     await startGame(w);
-    order(w, i);
+    if (!startup) order(w, i);
   };
   /** Mata el juego a mitad de su sector y lo vuelve a abrir. */
   const cut = async (w: Worker, i: number) => {
@@ -913,7 +953,7 @@ async function runOnce(name: string): Promise<boolean> {
 
   const summary = plugin as PluginSummary | null;
   const data = {
-    box, test, backpacks: packs ? { each: packs, held: packData } : null, safety: safe ? { room: safe.room, threat: threat as SafetyData["threat"], doorClosed, death: death as SafetyData["death"] } : null, supplies: supplyData as SuppliesData | null, picks: pickData as PicksData | null, storage: storage as StorageData | null, walls: repaired as WallsData | null, ramp: ramp as RampData | null, cutWorker, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
+    box, test, backpacks: packs ? { each: packs, held: packData } : null, safety: safe ? { room: safe.room, threat: threat as SafetyData["threat"], doorClosed, death: death as SafetyData["death"] } : null, supplies: supplyData as SuppliesData | null, picks: pickData as PicksData | null, storage: storage as StorageData | null, walls: repaired as WallsData | null, ramp: ramp as RampData | null, cutWorker, sinTicks: startup, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
     drops: summary?.drops ?? {}, collected: collected as ItemCounts, ground: summary?.ground ?? {}, despawned: summary?.despawned ?? {},
     workers: await Promise.all(workers.map(async (w, i) => ({ name: w.name, ticks: (await Promise.all(tickFiles[i]!.map(readTicks))).flat() }))),
   };
@@ -929,7 +969,7 @@ async function runOnce(name: string): Promise<boolean> {
   if (failure) await writeFile(join(dir, "fallo.txt"), `${failure.stack ?? failure.message}\n`);
   await writeFile(join(dir, "summary.json"), JSON.stringify(result, null, 2));
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
-    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, picos: picks, cuota: quota, cuotaCobble: secondQuota, compactar: compacting, mochilas: packs, recambio: spares, seguro: sheltering, pociones: potions, comida: bread, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
+    ensayo: rehearsal, arranque: startup, sinComprobar: startup ? UNTICKED : [], prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, picos: picks, cuota: quota, cuotaCobble: secondQuota, compactar: compacting, mochilas: packs, recambio: spares, seguro: sheltering, pociones: potions, comida: bread, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
     topeSegundos: seconds, toleranciaMs: { antes: TOLERANCE_BEFORE_MS, despues: TOLERANCE_AFTER_MS }, artefactos: hashes,
   }, null, 2));
   const line = `${name}: ${result.valida ? "válida" : `DESCARTADA: ${motivos.join("; ")}`}`;
@@ -957,7 +997,8 @@ try {
     await rcon(`setworldspawn ${terrain.box.min.x + 8} ${TOP_Y + 1} -40`);
     await Promise.race([Promise.all(workers.map(async (w) => {
       await configureClient(w.gameDir);
-      w.port = await w.channel.listen();
+      if (startup) await writeWorkerFile(w);
+      else w.port = await w.channel.listen();
       await startGame(w);
       console.log(`${w.name} listo`);
     })), interrupted]);
@@ -975,7 +1016,8 @@ try {
 } finally {
   memory?.stop();
   for (const w of workers) w.channel.send({ type: "quit" });
-  await Promise.all(workers.map((w) => w.game && waitForExit(w.game, 60_000)));
+  // Con `--arranque` no hay a quién pedirle que cierre.
+  await Promise.all(workers.map((w) => w.game && waitForExit(w.game, startup ? 0 : 60_000)));
   for (const w of workers) {
     await w.sim?.kill();
     w.channel.close();

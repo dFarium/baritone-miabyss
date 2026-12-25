@@ -200,6 +200,8 @@ try {
   await button('Dar de alta').click();
   const token = await page.getByTestId('token').textContent();
   check(/^[0-9A-F]{64}$/.test(token), 'se muestra el token del worker nuevo');
+  const workerFile = JSON.parse(await page.getByTestId('worker-file').textContent());
+  check(workerFile.token === token && workerFile.orchestrator === `127.0.0.1:${port}`, 'worker.json listo para copiar, con la dirección de la página');
   await button('Ya lo guardé').click();
   check(
     await page.evaluate((t) => !document.body.innerHTML.includes(t) && localStorage.length + sessionStorage.length === 0, token),

@@ -105,17 +105,20 @@ final class OrchestratedController implements Controller {
 	/** Bloques que había al empezar. */
 	private int initial;
 
+	/** La orden del runner: el token está en un archivo. */
 	OrchestratedController(JsonObject message) {
+		this(message.get("server").getAsString(), token(message.get("tokenFile").getAsString()),
+			Path.of(message.get("state").getAsString()));
+	}
+
+	/** El token solo vive en la conexión: no se registra ni se copia a ningún sitio. */
+	OrchestratedController(String server, String token, Path state) {
 		try {
-			// El token solo vive en la conexión: no se registra ni se copia a ningún sitio.
-			String token = Files.readString(Path.of(message.get("tokenFile").getAsString())).strip();
-			Outbox outbox = new Outbox(Path.of(message.get("state").getAsString()));
-			link = new Link(message.get("server").getAsString(), token, "0.1.0", outbox, System::nanoTime,
-				Link.Timing.DEFAULT, BenchClient.LOGGER::warn);
-			Path state = Path.of(message.get("state").getAsString());
+			Outbox outbox = new Outbox(state);
+			link = new Link(server, token, "0.1.0", outbox, System::nanoTime, Link.Timing.DEFAULT, BenchClient.LOGGER::warn);
 			deadFile = state.resolveSibling(state.getFileName() + ".dead");
 		} catch (IOException error) {
-			throw new UncheckedIOException("No se pudo leer el token o los pendientes", error);
+			throw new UncheckedIOException("No se pudieron leer los pendientes", error);
 		}
 		work = new AssignedWork(link, System::nanoTime);
 		consume = new ConsumeTask(mc, this::status, alerts::add);
@@ -633,6 +636,14 @@ final class OrchestratedController implements Controller {
 		if (deposit != null) deposit.request("sector");
 	}
 
+	private static String token(String file) {
+		try {
+			return Files.readString(Path.of(file)).strip();
+		} catch (IOException error) {
+			throw new UncheckedIOException("No se pudo leer el token", error);
+		}
+	}
+
 	private static BlockPos position(JsonObject p) {
 		return new BlockPos(p.get("x").getAsInt(), p.get("y").getAsInt(), p.get("z").getAsInt());
 	}
@@ -679,8 +690,10 @@ final class OrchestratedController implements Controller {
 
 	@Override
 	public void stop(Minecraft mc) {
-		if (lanes != null) lanes.stop(mc);
-		if (mc.player != null) {
+		// Al soltar por una desconexión ya no hay jugador: solo quedan las teclas.
+		if (mc.player == null || mc.gameMode == null) Walker.stop(mc);
+		else {
+			if (lanes != null) lanes.stop(mc);
 			consume.release();
 			safety.release();
 			if (ramp != null) ramp.release();

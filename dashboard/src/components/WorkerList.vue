@@ -12,18 +12,22 @@ const connected = computed(() => props.workers.filter((w) => w.connected).length
 const name = ref('');
 /** Solo vive aquí mientras está en pantalla: ni se guarda ni se registra. */
 const created = ref<{ name: string; token: string } | null>(null);
-const copied = ref(false);
+/** Qué se copió por última vez. */
+const copied = ref<'token' | 'file' | null>(null);
+// El mod solo acepta 127.0.0.1, también si la página se abrió como `localhost`.
+const address = location.host.replace(/^localhost(?=:|$)/, '127.0.0.1');
+const workerFile = computed(() => JSON.stringify({ orchestrator: address, token: created.value?.token }, null, 2));
 const { busy, error, run } = useAction();
 const revive = useAction();
 const reactivate = (w: Worker) => revive.run(() => api('POST', `/workers/${w.id}/reactivate`));
 
 async function add() {
-  copied.value = false;
+  copied.value = null;
   if (await run(async () => (created.value = await api('POST', '/workers', { name: name.value })))) name.value = '';
 }
-async function copy() {
-  await navigator.clipboard.writeText(created.value!.token);
-  copied.value = true;
+async function copy(what: 'token' | 'file') {
+  await navigator.clipboard.writeText(what === 'token' ? created.value!.token : workerFile.value);
+  copied.value = what;
 }
 const task = (w: Worker) => (w.task ? (w.task === 'mine' ? 'Excavar' : 'Repasar') : null);
 </script>
@@ -87,8 +91,11 @@ const task = (w: Worker) => (w.task ? (w.task === 'mine' ? 'Excavar' : 'Repasar'
     <div v-if="created" class="token" role="status">
       <p><strong>Token de {{ created.name }}.</strong> Cópialo ahora: no se volverá a mostrar.</p>
       <code data-testid="token">{{ created.token }}</code>
+      <p>Para un juego normal, guárdalo así en <code>config/worker.json</code>, dentro de la carpeta del juego de esa instancia:</p>
+      <pre data-testid="worker-file">{{ workerFile }}</pre>
       <div class="actions">
-        <button @click="copy">{{ copied ? 'Copiado' : 'Copiar' }}</button>
+        <button @click="copy('token')">{{ copied === 'token' ? 'Copiado' : 'Copiar token' }}</button>
+        <button @click="copy('file')">{{ copied === 'file' ? 'Copiado' : 'Copiar worker.json' }}</button>
         <button @click="created = null">Ya lo guardé</button>
       </div>
     </div>

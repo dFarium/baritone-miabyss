@@ -176,6 +176,8 @@ export interface OrchestratedData {
   readonly safety?: SafetyData | null;
   /** Null sin `--mochilas`. */
   readonly backpacks?: BackpacksData | null;
+  /** Con `--arranque` no hay ticks del cliente: lo que sale de ellos no se juzga. */
+  readonly sinTicks?: boolean;
 }
 
 export interface OrchestratedMetrics extends SuppliesMetrics, SafetyMetrics {
@@ -209,14 +211,14 @@ export interface OrchestratedMetrics extends SuppliesMetrics, SafetyMetrics {
   /** Bloques de mineral que salieron sin romper: picados con Toque de seda. */
   readonly mineralEntero: number;
   /** Viajes al depósito. */
-  readonly viajes: number;
+  readonly viajes: number | null;
   /** Veces que se guardó en las mochilas sin viajar. */
-  readonly guardados: number;
+  readonly guardados: number | null;
   /** Picos cambiados en el cofre `tools`. */
-  readonly cambiosDePico: number;
+  readonly cambiosDePico: number | null;
   /** El porcentaje del pico más gastado al terminar; null sin `--recambio`. */
   readonly durabilidadMinima: number | null;
-  readonly workers: readonly { readonly nombre: string; readonly roturas: number; readonly paquetesPorSegundo: number; readonly segundosEsperando: number }[];
+  readonly workers: readonly { readonly nombre: string; readonly roturas: number; readonly paquetesPorSegundo: number | null; readonly segundosEsperando: number | null }[];
 }
 
 const inside = ({ min, max }: Box, [x, y, z]: readonly [number, number, number]): boolean =>
@@ -459,27 +461,28 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   const oresBroken = breaks.filter((e) => e.state?.endsWith("_ore")).length;
   if (whole > Math.max(2, oresBroken * 0.05)) motivos.push(`${whole} minerales enteros de ${oresBroken} picados: se usó Toque de seda`);
 
+  const ticked = !data.sinTicks;
   if (data.storage) motivos.push(...storageProblems(data.test, data.storage, data.walls?.byLava ?? []));
   const noted = (match: (deposit: NonNullable<ClientTick["deposit"]>) => boolean): number =>
     data.workers.reduce((sum, w) => sum + w.ticks.filter((t) => t.deposit !== undefined && match(t.deposit)).length, 0);
-  const viajes = noted((d) => d.reason !== undefined);
-  const guardados = noted((d) => d.packed !== undefined);
+  const viajes = ticked ? noted((d) => d.reason !== undefined) : null;
+  const guardados = ticked ? noted((d) => d.packed !== undefined) : null;
   if (data.backpacks) {
     motivos.push(...backpackProblems(data.backpacks, data.workers.map((w) => w.name), viajes, guardados,
       sectors.filter((s) => s.layer >= 0).length));
   }
   if (compacting) {
     // Cada tanda sacada de las mochilas puede dejar sus sueltos, igual que un viaje.
-    const trips = viajes + noted((d) => d.unpacked !== undefined);
+    const trips = viajes === null ? null : viajes + noted((d) => d.unpacked !== undefined);
     const stored = (item: string) => data.storage!.chests.reduce((sum, c) => sum + (c.items[item] ?? 0), 0);
     for (const material of Object.keys(BLOCKS)) {
       // En cada viaje solo puede quedar suelto lo que no llega a un bloque.
-      if (stored(material) > (PER_BLOCK - 1) * trips) motivos.push(`${material}: ${stored(material)} sueltos en los cofres en ${trips} viajes`);
+      if (trips !== null && stored(material) > (PER_BLOCK - 1) * trips) motivos.push(`${material}: ${stored(material)} sueltos en los cofres en ${trips} viajes`);
     }
     if (Object.values(BLOCKS).every((block) => stored(block) === 0)) motivos.push("no llegó ningún bloque compactado a los cofres");
   }
 
-  const swaps = data.workers.reduce((sum, w) => sum + w.ticks.reduce((n, t) => n + (t.deposit?.picks ?? 0), 0), 0);
+  const swaps = ticked ? data.workers.reduce((sum, w) => sum + w.ticks.reduce((n, t) => n + (t.deposit?.picks ?? 0), 0), 0) : null;
   if (data.picks) motivos.push(...pickProblems(data.picks, swaps));
   if (data.test === "sin-picos") {
     const waited = data.picks?.waited;
@@ -532,8 +535,8 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
       nombre: name,
       roturas: breaks.filter((e) => e.player === name).length,
       // Un tick son 50 ms; con el juego cerrado no hay ticks.
-      paquetesPorSegundo: ticks.length ? round(ticks.reduce((sum, t) => sum + t.sent, 0) / (ticks.length / 20)) : 0,
-      segundosEsperando: round(ticks.filter((t) => t.state === "WAITING").length / 20),
+      paquetesPorSegundo: !ticked ? null : ticks.length ? round(ticks.reduce((sum, t) => sum + t.sent, 0) / (ticks.length / 20)) : 0,
+      segundosEsperando: ticked ? round(ticks.filter((t) => t.state === "WAITING").length / 20) : null,
     })),
   };
 }

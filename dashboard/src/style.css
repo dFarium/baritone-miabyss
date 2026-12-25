@@ -162,6 +162,7 @@ thead th { font-size: 0.8rem; color: var(--muted); }
 .add { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 12px; }
 .token { margin-top: 10px; padding: 12px; border: 2px solid var(--accent); border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
 .token code { overflow-wrap: anywhere; font-size: 0.95rem; user-select: all; }
+.token pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; user-select: all; }
 
 @media (max-width: 960px) {
   .columns { grid-template-columns: minmax(0, 1fr); }

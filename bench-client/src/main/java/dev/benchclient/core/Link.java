@@ -221,8 +221,21 @@ public final class Link implements AssignedWork.Port, AutoCloseable {
 			}
 			return welcomed;
 		} finally {
+			// Al soltar a propósito se despide; ante un fallo, basta con cortar.
+			if (closed) goodbye(socket);
 			socket.abort();
 		}
+	}
+
+	private static void goodbye(WebSocket socket) {
+		// La interrupción que pidió el cierre no debe cortar la despedida.
+		boolean interrupted = Thread.interrupted();
+		try {
+			socket.sendClose(WebSocket.NORMAL_CLOSURE, "").get(500, TimeUnit.MILLISECONDS);
+		} catch (Exception error) {
+			interrupted |= error instanceof InterruptedException;
+		}
+		if (interrupted) Thread.currentThread().interrupt();
 	}
 
 	private void fail(String reason) {

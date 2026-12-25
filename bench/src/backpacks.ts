@@ -99,8 +99,8 @@ export interface BackpacksData {
   readonly held: readonly PackState[];
 }
 
-/** Lo que no cumplen las mochilas al terminar. `trips` y `stows` salen de los ticks del cliente. */
-export function backpackProblems({ each, held }: BackpacksData, workers: readonly string[], trips: number, stows: number,
+/** Lo que no cumplen las mochilas al terminar. `trips` y `stows` salen de los ticks del cliente; null sin ticks. */
+export function backpackProblems({ each, held }: BackpacksData, workers: readonly string[], trips: number | null, stows: number | null,
   sectors: number): string[] {
   const motivos: string[] = [];
   for (const worker of workers) {
@@ -113,7 +113,7 @@ export function backpackProblems({ each, held }: BackpacksData, workers: readonl
       }
     }
   }
-  if (trips >= sectors) motivos.push(`${trips} viajes para ${sectors} sectores excavados: las mochilas no ahorraron ninguno`);
+  if (trips !== null && trips >= sectors) motivos.push(`${trips} viajes para ${sectors} sectores excavados: las mochilas no ahorraron ninguno`);
   if (stows === 0) motivos.push("no se guardó nada en las mochilas");
   return motivos;
 }

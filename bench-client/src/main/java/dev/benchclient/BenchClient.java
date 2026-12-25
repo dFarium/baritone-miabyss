@@ -2,8 +2,11 @@ package dev.benchclient;
 
 import com.google.gson.JsonObject;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.Minecraft;
 import org.slf4j.Logger;
@@ -31,11 +34,23 @@ public final class BenchClient implements ClientModInitializer {
 	private static Control control;
 	private static Run run;
 	private static boolean ready;
+	/** Solo sin runner y con `config/worker.json`. */
+	private static Standalone standalone;
+
+	public static Standalone standalone() {
+		return standalone;
+	}
 
 	@Override
 	public void onInitializeClient() {
 		int port = Integer.getInteger("bench.control", 0);
-		if (port == 0) return;
+		if (port == 0) {
+			Path config = FabricLoader.getInstance().getConfigDir();
+			if (Files.exists(config.resolve("worker.json"))) {
+				standalone = new Standalone(config.resolve("worker.json"), config.resolve("worker-state.json"));
+			}
+			return;
+		}
 		try {
 			control = new Control(port);
 		} catch (IOException error) {
@@ -44,15 +59,11 @@ public final class BenchClient implements ClientModInitializer {
 	}
 
 	public static void beforeTick(Minecraft mc) {
+		if (standalone != null) standalone.tick(mc);
 		if (control == null) return;
 		if (!ready && mc.player != null && mc.level != null) {
 			ready = true;
-			// La ventana suele quedar en segundo plano: nada de esto debe frenar los ticks.
-			mc.options.pauseOnLostFocus = false;
-			mc.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
-			mc.options.enableVsync().set(false);
-			mc.options.framerateLimit().set(60);
-			mc.options.renderDistance().set(2);
+			tune(mc);
 			control.send(Control.message("ready"));
 		}
 		for (JsonObject message; (message = control.poll()) != null;) {
@@ -77,6 +88,15 @@ public final class BenchClient implements ClientModInitializer {
 			}
 		}
 		if (run != null) guard(mc, () -> run.before(mc));
+	}
+
+	static void tune(Minecraft mc) {
+		// La ventana suele quedar en segundo plano: nada de esto debe frenar los ticks.
+		mc.options.pauseOnLostFocus = false;
+		mc.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
+		mc.options.enableVsync().set(false);
+		mc.options.framerateLimit().set(60);
+		mc.options.renderDistance().set(2);
 	}
 
 	public static void afterTick(Minecraft mc) {

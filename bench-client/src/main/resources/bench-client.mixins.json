@@ -2,6 +2,6 @@
   "required": true,
   "package": "dev.benchclient.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": ["ConnectionMixin", "GameModeAccess", "MinecraftMixin", "PacketListenerMixin", "UseItemMixin"],
+  "client": ["ConnectionMixin", "DisconnectedScreenAccess", "GameModeAccess", "HudMixin", "OptionsMixin", "ScreenMixin", "MinecraftMixin", "PacketListenerMixin", "UseItemMixin"],
   "injectors": { "defaultRequire": 1 }
 }

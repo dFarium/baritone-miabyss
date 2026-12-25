@@ -84,8 +84,8 @@ export interface PicksData {
 
 export const durability = ({ damage }: PickItem): number => Number((100 * (DURABILITY - damage) / DURABILITY).toFixed(2));
 
-/** Lo que no cumplen los picos al terminar. `swaps` sale de los ticks del cliente. */
-export function pickProblems({ traps, given, held, chest }: PicksData, swaps: number): string[] {
+/** Lo que no cumplen los picos al terminar. `swaps` sale de los ticks del cliente; null sin ticks. */
+export function pickProblems({ traps, given, held, chest }: PicksData, swaps: number | null): string[] {
   const motivos: string[] = [];
   const all = [...held, ...chest];
   for (const type of PICK_TYPES) {
@@ -96,6 +96,6 @@ export function pickProblems({ traps, given, held, chest }: PicksData, swaps: nu
   }
   const low = all.filter((pick) => durability(pick) < LOWEST_ALLOWED);
   if (low.length > 0) motivos.push(`${low.length} picos gastados de más; el peor, al ${Math.min(...low.map(durability))} %`);
-  if (swaps < 1) motivos.push("no se cambió ningún pico");
+  if (swaps !== null && swaps < 1) motivos.push("no se cambió ningún pico");
   return motivos;
 }
