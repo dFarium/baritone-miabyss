@@ -108,6 +108,17 @@ class WallsTest {
 	}
 
 	@Test
+	void enUnaVetaQueTuerceTapaPrimeroLoDeDetras() {
+		// Como la que dejó un hueco encerrado en el juego: la esquina y el fondo están a la misma distancia del área.
+		Pos mouth = new Pos(6, 12, 16);
+		Pos corner = new Pos(6, 12, 17);
+		Pos back = new Pos(7, 12, 17);
+		for (Pos p : List.of(mouth, corner, back)) rock.cells.put(p, Cell.ORE);
+		rock.run(walls());
+		assertEquals(List.of(back, corner, mouth), rock.filled);
+	}
+
+	@Test
 	void sacaUnMineralSueltoYTapaElHueco() {
 		Pos ore = new Pos(-1, 11, 8);
 		rock.cells.put(ore, Cell.ORE);
