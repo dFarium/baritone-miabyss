@@ -4,9 +4,10 @@ import { appendFile, copyFile, mkdir, readFile, writeFile } from "node:fs/promis
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ensureArtifact } from "./artifacts.ts";
+import { backpackCommands, MAX_PACKS, readPacks, type PackState } from "./backpacks.ts";
 import { ClientChannel } from "./channel.ts";
 import { BARITONE, BENCH_DIR, flag, PORTS } from "./config.ts";
-import { buildAll, CLIENT_DIR, clientCommand, configureClient, gradle, installPlugin } from "./gradle.ts";
+import { buildAll, buildBackpacks, CLIENT_DIR, clientCommand, configureClient, gradle, installPlugin } from "./gradle.ts";
 import { countItems, DRAINED, FORTUNE_PICKAXE, PICKAXE, SILK_PICKAXE } from "./kit.ts";
 import { watchMemory } from "./memory.ts";
 import { countCommands, emptyCommands, FILLER, fillerCommands, nicheSite, type NicheChest } from "./niche.ts";
@@ -30,7 +31,7 @@ import { parseVariant, variantDir } from "./variants.ts";
 /**
  * Workers con el controlador `orquestado` contra el orquestador real (docs/12).
  * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo|cofre-lleno|cofres-llenos|paredes|rampa-fluidos|sin-picos]
- * [--deposito=N] [--paredes] [--compactar]
+ * [--deposito=N] [--paredes] [--compactar] [--mochilas=N]
  * [--rep=1] [--segundos=tope] [--rampa=existe|excavar] [--lado=north|south|east|west]. `--rampa`: rampa por el lado norte y, con `--deposito`, los cofres
  * a su final, en el fondo (admite varios pisos). `existe` la talla antes de empezar; `excavar` la hace un worker.
  * `--paredes`: se saca el mineral de las paredes y se parchan; `--prueba=paredes` lo implica
@@ -45,6 +46,8 @@ import { parseVariant, variantDir } from "./variants.ts";
  * `sin-picos` (con `--recambio=0`, 1 worker): no hay recambio; el worker espera al operador sin romper nada y unos 20 s
  * después se le repone.
  * `--compactar` (con `--deposito`): mesa de trabajo junto a los cofres; los minerales se guardan en bloques (docs/14).
+ * `--mochilas=N` (1 a 9, con `--deposito`): instala ShulkerPacks y cada worker lleva N cajas de shulker con nombre
+ * (docs/17). Es válida si acaban vacías, hubo menos viajes que sectores excavados y se guardó sin viajar.
  * `--pociones=N` (con `--deposito`): sin efecto de prisa; cofre `potions` con N de prisa II y una trampa, y el worker
  * empieza con 1 (con N=0, ninguna: un solo aviso y más lento).
  * `--comida=N` (con `--deposito`): el worker empieza con el hambre en 10 y sin saturación; cofre `food` con N panes y
@@ -82,6 +85,10 @@ if (!["north", "south", "east", "west"].includes(RAMP.side)) throw new Error("--
 if (chestsPerCategory && RAMP.side !== "north") throw new Error("--deposito solo está resuelto con la rampa por el norte");
 const compacting = process.argv.includes("--compactar");
 if (compacting && !chestsPerCategory) throw new Error("--compactar necesita --deposito=N");
+if (process.argv.includes("--mochilas")) throw new Error("--mochilas=N: falta cuántas mochilas por worker");
+const packs = flag("mochilas") === undefined ? 0 : Number(flag("mochilas"));
+if (flag("mochilas") !== undefined && (!Number.isInteger(packs) || packs < 1 || packs > MAX_PACKS)) throw new Error(`--mochilas debe estar entre 1 y ${MAX_PACKS}`);
+if (packs && !chestsPerCategory) throw new Error("--mochilas necesita --deposito=N");
 const picks = Number(flag("picos") ?? 1);
 if (process.argv.includes("--picos") || picks !== 1 && picks !== 2) throw new Error("--picos debe ser 1 o 2");
 const spares = flag("recambio") === undefined ? null : Number(flag("recambio"));
@@ -134,7 +141,7 @@ const potions = supplyFlag("pociones", 0, 20);
 const bread = supplyFlag("comida", 1, 640);
 const supplied = potions !== null || bread !== null;
 // Sin prisa se tarda bastante más.
-const seconds = Number(flag("segundos") ?? 300 + Math.ceil((potions === 0 ? 300 : 150) * columns * rows * layers / count) + (rampMode ? 15 * height : 0));
+const seconds = Number(flag("segundos") ?? 300 + Math.ceil((potions === 0 ? 300 : 150) * columns * rows * layers / count) + (rampMode ? 15 * height : 0) + 60 * packs);
 const terrain = orchestratedTerrain(columns, rows, height);
 const walls = test === "paredes" || process.argv.includes("--paredes");
 if (walls && rehearsal) throw new Error("--paredes es solo para el juego");
@@ -147,7 +154,8 @@ if (!variant.probe) throw new Error(`bench:orq necesita bench-probe, que ${varia
 const serverDir = variantDir(variant);
 const PROFILE = PROFILES["245"];
 /** Sin que avance nada en este tiempo, la corrida se da por atascada. */
-const STALL_SECONDS = 120;
+// Vaciar las mochilas no rompe nada: con todos en el depósito no avanza durante un rato.
+const STALL_SECONDS = 120 + 15 * packs;
 /** Cada cuánto se vacían los inventarios por RCON: dos sectores no caben en uno. */
 const DRAIN_SECONDS = 5;
 /** Con `cofres-llenos`, cuánto espera un worker antes de que se le vacíe un cofre. */
@@ -157,7 +165,7 @@ const SIM_SECTOR_SECONDS = 6;
 const SIM_REOPEN_SECONDS = 16;
 
 const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
-const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}${RAMP.side === "north" ? "" : `-${RAMP.side}`}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}${picks === 2 ? "-2p" : ""}${quota !== null ? `-q${quota}` : ""}${secondQuota !== null ? `-c${secondQuota}` : ""}${compacting ? "-compactar" : ""}${sheltering ? "-seguro" : ""}${spares !== null ? `-recambio${spares}` : ""}${potions !== null ? `-pociones${potions}` : ""}${bread !== null ? `-comida${bread}` : ""}`);
+const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}${RAMP.side === "north" ? "" : `-${RAMP.side}`}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}${picks === 2 ? "-2p" : ""}${quota !== null ? `-q${quota}` : ""}${secondQuota !== null ? `-c${secondQuota}` : ""}${compacting ? "-compactar" : ""}${sheltering ? "-seguro" : ""}${spares !== null ? `-recambio${spares}` : ""}${potions !== null ? `-pociones${potions}` : ""}${bread !== null ? `-comida${bread}` : ""}${packs ? `-mochilas${packs}` : ""}`);
 const tokens = join(session, "tokens");
 await mkdir(tokens, { recursive: true });
 const removeTokens = () => rmSync(tokens, { recursive: true, force: true });
@@ -197,6 +205,7 @@ const orchestratorDll = await buildOrchestrator();
 const java = await findJava();
 let template: string[] = [];
 let classpath = "";
+let packsJar: string | null = null;
 const hashes: Record<string, string> = {};
 if (rehearsal) {
   const build = await gradle(CLIENT_DIR, "simClasspath", `-PbaritoneJar=${baritone}`);
@@ -205,9 +214,11 @@ if (rehearsal) {
 } else {
   await buildAll(baritone);
   await installPlugin(serverDir, true);
+  if (packs) packsJar = await buildBackpacks();
   template = await clientCommand(baritone, join(session, "client-command.json"),
     "-PcontrolPort=0", `-PserverPort=${PORTS.client}`, "-PrunDir=run-team-template");
-  for (const path of [join(serverDir, "plugins", "bench-probe.jar"), join(CLIENT_DIR, "build", "libs", "bench-client-0.1.0.jar")]) {
+  for (const path of [join(serverDir, "plugins", "bench-probe.jar"), join(CLIENT_DIR, "build", "libs", "bench-client-0.1.0.jar"),
+    ...packsJar ? [packsJar] : []]) {
     hashes[basename(path)] = createHash("sha256").update(await readFile(path)).digest("hex");
   }
 }
@@ -348,6 +359,10 @@ async function runOnce(name: string): Promise<boolean> {
         ...potions === null ? [`effect give ${w.name} minecraft:haste ${seconds + 600} 1`] : [],
         ...potions ? [`item replace entity ${w.name} hotbar.2 with ${HASTE_POTION}`] : [],
       ]) await rcon(command);
+      for (const command of backpackCommands(w.name, packs)) {
+        const reply = await rcon(command);
+        if (!reply.startsWith("Replaced")) throw new Error(`No se pudo dar una mochila: ${reply}`);
+      }
       if (bread !== null) await starve(w.name);
     }
     for (const command of [...site?.setup ?? [], ...fluids?.setup ?? []]) {
@@ -599,6 +614,26 @@ async function runOnce(name: string): Promise<boolean> {
     if (!done) await reopen(workers[0]!, 0);
   };
 
+  const heldPacks = async (detail: boolean): Promise<PackState[]> => {
+    const held: PackState[] = [];
+    for (const w of workers) held.push(...await readPacks(w.name, rcon, detail));
+    return held;
+  };
+  /** El último sector puede haberse entregado mientras otro worker aún guardaba. */
+  const settle = async () => {
+    await sleep(2_000);
+    for (const deadline = performance.now() + 60_000; !done && performance.now() < deadline;) {
+      if ((await inState("'DEPOSITING', 'NAVIGATING', 'WAITING_FOR_OPERATOR'")).length === 0) break;
+      await sleep(1_000);
+    }
+  };
+  /** Sin sector que hacer, a los 10 s van a entregar lo que llevan en las mochilas. */
+  const emptyPacks = async () => {
+    for (const deadline = performance.now() + (120 + 40 * packs) * 1_000; !done && performance.now() < deadline; await sleep(2_000)) {
+      if ((await heldPacks(false)).every((pack) => pack.empty)) return;
+    }
+  };
+
   const drive = async () => {
     // Con todos conectados antes de empezar, cada uno recibe su sector y nadie se queda arriba para repasar.
     for (const deadline = performance.now() + 60_000; ;) {
@@ -658,17 +693,14 @@ async function runOnce(name: string): Promise<boolean> {
       await sleep(1_000);
       if (done) return;
     }
-    // El último sector puede haberse entregado mientras otro worker aún guardaba.
-    if (niche) {
-      await sleep(2_000);
-      for (const deadline = performance.now() + 60_000; !done && performance.now() < deadline;) {
-        if ((await inState("'DEPOSITING', 'NAVIGATING', 'WAITING_FOR_OPERATOR'")).length === 0) break;
-        await sleep(1_000);
-      }
-    }
+    if (niche) await settle();
     await interruption;
     if (interruptionError) throw interruptionError;
     if (test === "muerte") await revive(workers[0]!);
+    if (packs) {
+      await emptyPacks();
+      await settle();
+    }
     // Las últimas roturas y objetos siguen en camino; con consumibles, además, puede estar comiendo.
     await sleep(supplied ? 5_000 : 2_000);
   };
@@ -719,6 +751,7 @@ async function runOnce(name: string): Promise<boolean> {
   let ramp: RampData | null = null;
   let pickData: PicksData | null = null;
   let supplyData: SuppliesData | null = null;
+  let packData: PackState[] = [];
   const isBlock = async ({ x, y, z }: Vec3, block: string) => /^Test passed/i.test(await rcon(`execute if block ${x} ${y} ${z} ${block}`));
   if (!rehearsal) {
     await attempt(async () => {
@@ -807,6 +840,11 @@ async function runOnce(name: string): Promise<boolean> {
       }
       const types = new Set([...drained, ...Object.keys(plugin.drops), ...compacting ? Object.values(BLOCKS) : []]);
       const chests: { category: NicheChest["category"]; items: ItemCounts }[] = [];
+      if (packs) {
+        packData = await heldPacks(true);
+        // Lo que se quedara en una mochila también entra en el balance.
+        for (const pack of packData) for (const type of Object.keys(pack.items)) types.add(type);
+      }
       if (niche) {
         const registered = JSON.parse(await orchestrator.query(`SELECT coalesce(json_object_agg(item, total), '{}') FROM
           (SELECT item, sum(count) AS total FROM deposits WHERE project_id = ${Number(project)} GROUP BY item) AS sums`)) as ItemCounts;
@@ -836,6 +874,7 @@ async function runOnce(name: string): Promise<boolean> {
         let total = 0;
         for (const chest of chests) total += chest.items[type] ?? 0;
         for (const [i, w] of workers.entries()) total += (removed[i]![type] ?? 0) + await countItems(server!.rcon, type, w.name);
+        for (const pack of packData) total += pack.items[type] ?? 0;
         if (total > 0) collected[type] = total;
       }
       // Las botellas no salen de excavar: se comprueban aparte.
@@ -848,7 +887,7 @@ async function runOnce(name: string): Promise<boolean> {
 
   const summary = plugin as PluginSummary | null;
   const data = {
-    box, test, safety: safe ? { room: safe.room, threat: threat as SafetyData["threat"], doorClosed, death: death as SafetyData["death"] } : null, supplies: supplyData as SuppliesData | null, picks: pickData as PicksData | null, storage: storage as StorageData | null, walls: repaired as WallsData | null, ramp: ramp as RampData | null, cutWorker, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
+    box, test, backpacks: packs ? { each: packs, held: packData } : null, safety: safe ? { room: safe.room, threat: threat as SafetyData["threat"], doorClosed, death: death as SafetyData["death"] } : null, supplies: supplyData as SuppliesData | null, picks: pickData as PicksData | null, storage: storage as StorageData | null, walls: repaired as WallsData | null, ramp: ramp as RampData | null, cutWorker, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
     drops: summary?.drops ?? {}, collected: collected as ItemCounts, ground: summary?.ground ?? {}, despawned: summary?.despawned ?? {},
     workers: await Promise.all(workers.map(async (w, i) => ({ name: w.name, ticks: (await Promise.all(tickFiles[i]!.map(readTicks))).flat() }))),
   };
@@ -864,7 +903,7 @@ async function runOnce(name: string): Promise<boolean> {
   if (failure) await writeFile(join(dir, "fallo.txt"), `${failure.stack ?? failure.message}\n`);
   await writeFile(join(dir, "summary.json"), JSON.stringify(result, null, 2));
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
-    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, picos: picks, cuota: quota, cuotaCobble: secondQuota, compactar: compacting, recambio: spares, seguro: sheltering, pociones: potions, comida: bread, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
+    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, picos: picks, cuota: quota, cuotaCobble: secondQuota, compactar: compacting, mochilas: packs, recambio: spares, seguro: sheltering, pociones: potions, comida: bread, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
     topeSegundos: seconds, toleranciaMs: { antes: TOLERANCE_BEFORE_MS, despues: TOLERANCE_AFTER_MS }, artefactos: hashes,
   }, null, 2));
   const line = `${name}: ${result.valida ? "válida" : `DESCARTADA: ${motivos.join("; ")}`}`;
@@ -882,7 +921,7 @@ try {
     await writeFile(w.token, created.token);
   }
   if (!rehearsal) {
-    [server, network] = await Promise.all([startServer(variant, { maxPlayers: MAX_WORKERS + 2, heap: "2G" }), startNetwork()]);
+    [server, network] = await Promise.all([startServer(variant, { maxPlayers: MAX_WORKERS + 2, heap: "2G", backpacks: packsJar }), startNetwork()]);
     memory = watchMemory((free) => {
       for (const w of workers) w.game?.child.kill();
       cancel(new Error(`freno de memoria: quedan ${(free / 2 ** 30).toFixed(1)} GB libres`));

@@ -45,11 +45,11 @@ class SuppliesTest {
 
 	@Test
 	void completaSoloLoQueFalta() {
-		assertEquals(3, Supplies.target(Kind.POTION, 0));
-		assertEquals(3, Supplies.target(Kind.POTION, 2));
-		assertEquals(0, Supplies.target(Kind.POTION, 3));
-		assertEquals(32, Supplies.target(Kind.FOOD, 15));
-		assertEquals(0, Supplies.target(Kind.FOOD, 16));
+		assertEquals(3, Supplies.target(Kind.POTION, 0, false));
+		assertEquals(3, Supplies.target(Kind.POTION, 2, false));
+		assertEquals(0, Supplies.target(Kind.POTION, 3, false));
+		assertEquals(32, Supplies.target(Kind.FOOD, 15, false));
+		assertEquals(0, Supplies.target(Kind.FOOD, 16, false));
 	}
 
 	@Test
@@ -78,5 +78,12 @@ class SuppliesTest {
 		assertFalse(Supplies.prefab(Map.of("geary:prefabs", "mineinabyss:haste_potion"), ids));
 		// El identificador en otro dato no cuenta.
 		assertFalse(Supplies.prefab(Map.of("name", Supplies.PREFAB), ids));
+	}
+
+	@Test
+	void conMochilasSeLlevanMasPociones() {
+		assertEquals(8, Supplies.target(Supplies.Kind.POTION, 3, true));
+		assertEquals(0, Supplies.target(Supplies.Kind.POTION, 8, true));
+		assertEquals(0, Supplies.target(Supplies.Kind.FOOD, 16, true));
 	}
 }

@@ -1,6 +1,6 @@
 # Parte 6: depósito
 
-Fecha: 2026-12-24. Paso 1 **probado en el juego**: [resultados](resultados/2026-12-24-deposito.md). Cubre la especificación §10 (sin mochilas todavía) y §11.
+Fecha: 2026-12-24. Paso 1 **probado en el juego**: [resultados](resultados/2026-12-24-deposito.md). Cubre la especificación §10 (mochilas aparte, en [docs/17](17-mochilas.md)) y §11.
 
 ## Dónde está
 

@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { installBackpacks } from "./backpacks.ts";
 import { HOST, JAVA_MAJOR, PORTS } from "./config.ts";
 import { assertPortsFree, launch, waitForExit, waitUntilReady } from "./process.ts";
 import { Rcon } from "./rcon.ts";
@@ -31,7 +32,8 @@ const FLAT_WORLD = {
   structure_overrides: [],
 };
 
-export interface ServerOptions { readonly maxPlayers?: number; readonly heap?: string }
+/** `backpacks`: el jar de ShulkerPacks; sin él, el servidor no lo lleva. */
+export interface ServerOptions { readonly maxPlayers?: number; readonly heap?: string; readonly backpacks?: string | null }
 
 export function serverProperties(rconPassword: string, maxPlayers = 4): string {
   const values: Record<string, string | number | boolean> = {
@@ -63,12 +65,13 @@ export function serverProperties(rconPassword: string, maxPlayers = 4): string {
 
 export interface BenchServer { readonly rcon: Rcon; stop(): Promise<void> }
 
-export async function startServer(variant: Variant = VARIANTS.paper, { maxPlayers, heap = "1G" }: ServerOptions = {}): Promise<BenchServer> {
+export async function startServer(variant: Variant = VARIANTS.paper, { maxPlayers, heap = "1G", backpacks = null }: ServerOptions = {}): Promise<BenchServer> {
   await assertPortsFree([PORTS.server, PORTS.rcon]);
   const [java, jar] = await Promise.all([findJava(), ensureServerJar(variant)]);
   const dir = variantDir(variant);
   await mkdir(dir, { recursive: true });
   await installVariant(variant, dir);
+  await installBackpacks(dir, backpacks);
   const password = randomBytes(16).toString("hex");
   await writeFile(join(dir, "server.properties"), serverProperties(password, maxPlayers));
   // El usuario aceptó el EULA de Minecraft el 2026-12-23.

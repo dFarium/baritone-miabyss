@@ -38,7 +38,7 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 11. ~~Compactar minerales y recambio de picos~~ (hechos) ([docs/14](docs/14-herramientas.md)).
 12. ~~Pociones y comida ([docs/15](docs/15-pociones-y-comida.md))~~ (hechas, con 1 worker).
 13. ~~Seguridad con cuarto seguro ([docs/16](docs/16-seguridad.md))~~ (hecha, con mobs simulados).
-14. Mochilas ([docs/17](docs/17-mochilas.md)), en curso.
+14. ~~Mochilas ([docs/17](docs/17-mochilas.md))~~ (hechas, con 1 y 2 workers).
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -145,9 +145,10 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [ ] Registrar y verificar las reparaciones pendientes. Reserva de bloques configurable.
 
 ### Inventario y mochilas (§10)
-- [ ] Adaptador de ShulkerPacks: abrir, verificar el contenido y confirmar cada transferencia.
-- [ ] Nombre único por mochila, por ejemplo `W1-ORE-02`: dos mochilas iguales abiertas a la vez se bloquean.
-- [ ] 9 mochilas por worker. Minerales primero, luego la cuota de stone.
+- [x] Adaptador de ShulkerPacks: abrir, verificar el contenido y confirmar cada transferencia.
+- [x] Nombre único por mochila, por ejemplo `W1-ORE-02`: dos mochilas iguales abiertas a la vez se bloquean.
+- [x] De 1 a 9 mochilas por worker, minerales primero. [Resultados](docs/resultados/2026-12-25-mochilas.md), con 2.
+- [ ] Medir 9 mochilas con el depósito lejos.
 
 ### Depósitos (§11)
 - [x] Investigada la maldición y las formas de subir: [docs/09](docs/09-maldicion-y-subida.md). La escalera de mano queda descartada.

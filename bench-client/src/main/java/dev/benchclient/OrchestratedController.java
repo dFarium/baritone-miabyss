@@ -41,6 +41,8 @@ final class OrchestratedController implements Controller {
 	private static final long SCAN_NANOS = 3_000_000_000L;
 	private static final int SCAN_CELLS = 50_000;
 	private static final int SCAN_MARGIN = 8;
+	/** Sin sector asignado tanto tiempo (10 s), lo que lleve se entrega. */
+	private static final int UNASSIGNED_TICKS = 200;
 
 	/** Desde dónde se entra a un sector ya bajado y en qué sentido se recorre. */
 	private record Side(double x, double z, int forward, boolean leftToRight) {}
@@ -74,6 +76,7 @@ final class OrchestratedController implements Controller {
 	private int blocksLeft;
 	private long countedAt = -20;
 	private long ticks;
+	private int unassigned;
 	/** La asignación que se está haciendo, y su excavación; null sin trabajo. */
 	private AssignedWork.Assignment working;
 	private LaneController lanes;
@@ -178,6 +181,9 @@ final class OrchestratedController implements Controller {
 		// De camino al cuarto no se planea la entrada al sector; sin camino, sí: excavar abre la salida.
 		if (given != null && working == null && !(safety.retreating() && worker.current() == safety)) begin(given);
 		addDeposit();
+		unassigned = working == null && given == null && !work.dead() ? unassigned + 1 : 0;
+		// Solo con mochilas; se mira una vez por segundo.
+		if (deposit != null && unassigned >= UNASSIGNED_TICKS && unassigned % 20 == 0 && deposit.carrying()) deposit.request("espera");
 
 		if (work.paused() || work.dead()) worker.pause();
 		else worker.resume();

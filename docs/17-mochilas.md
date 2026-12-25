@@ -1,6 +1,6 @@
 # Parte 6: mochilas
 
-Fecha: 2026-12-25. Cubre la especificación §10. **Diseño; nada probado todavía.** Números provisionales. El plugin es [ShulkerPacks](https://github.com/MineInAbyss/ShulkerPacks) (código leído en el commit `4f1618d`).
+Fecha: 2026-12-25. Cubre la especificación §10. **Probado en el juego** con 1 y 2 workers: [resultados](resultados/2026-12-25-mochilas.md). Números provisionales. El plugin es [ShulkerPacks](https://github.com/MineInAbyss/ShulkerPacks) (código leído en el commit `4f1618d`).
 
 ## Para qué
 
@@ -14,6 +14,8 @@ El precio son dos clics más por montón y abrir cada mochila: unos 8 a 10 s por
 - Guarda el contenido en el objeto un tick después de cada clic, y también al cerrar.
 - **Bloquea los clics sobre una mochila igual a otra que ya tenga abierta cualquier jugador.** Dos mochilas son iguales si coinciden tipo, nombre y contenido: por eso cada una necesita un nombre distinto.
 - El contenido de una mochila cerrada viaja en los datos del objeto: se sabe si cabe algo sin abrirla.
+
+- **Permiso:** `shulkerpacks.use` es solo para operadores por defecto. En el servidor hay que dárselo a los workers.
 
 ## Qué mochilas usa
 
@@ -34,6 +36,14 @@ El precio son dos clics más por montón y abrir cada mochila: unos 8 a 10 s por
 2. En el depósito vacía primero el inventario y después, por tandas: saca de las mochilas hasta casi llenar el inventario, compacta si toca y reparte en los cofres o la lava. Repite hasta dejarlas vacías.
 3. La cuota cuenta lo que entra en los cofres, como hasta ahora. Lo que va en las mochilas aún no cuenta.
 4. Si los cofres se llenan, espera con lo que le quede en las mochilas: no se pierde nada.
+
+## Pociones, comida y picos
+
+Solo se reponen en los viajes, y ahora hay menos:
+
+- Con mochilas, cada viaje completa hasta **8 pociones** en vez de 3 (cálculo: 8 sectores por piso y algo más de uno por poción).
+- Si se queda **sin ninguna** poción o sin comida, va al depósito en vez de guardar en el sitio. Si allí tampoco había, no vuelve a ir solo por eso.
+- El pico se cambia con el 25 % en cualquier viaje; si baja al 10 % antes, provoca uno.
 
 ## Si algo se corta
 

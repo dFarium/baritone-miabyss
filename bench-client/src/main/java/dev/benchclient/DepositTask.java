@@ -5,6 +5,7 @@ import dev.benchclient.core.Burn;
 import dev.benchclient.core.ChestChoice;
 import dev.benchclient.core.Compact;
 import dev.benchclient.core.Deposit;
+import dev.benchclient.core.Packs;
 import dev.benchclient.core.PickChoice;
 import dev.benchclient.core.PickSwap;
 import dev.benchclient.core.Restock;
@@ -16,6 +17,7 @@ import dev.benchclient.core.Worker;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,9 +31,13 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.component.ItemContainerContents;
+import net.minecraft.world.level.block.ShulkerBoxBlock;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.CraftingMenu;
+import net.minecraft.world.inventory.ShulkerBoxMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.item.crafting.display.SlotDisplayContext;
@@ -45,6 +51,7 @@ import net.minecraft.world.phys.Vec3;
  * sabe dónde está y dónde pararse: cómo se llega es cosa de `Travel`. En la estación de lava no traspasa: tira la
  * piedra que sobra. Si algún pico pide recambio, antes que nada lo cambia en los cofres `tools`; después, si hay mesa de
  * trabajo, compacta allí los minerales. En cualquier viaje pasa por los cofres `potions` y `food` si falta algo.
+ * Con mochilas (docs/17), mientras todo quepa en ellas guarda sin viajar, y en el depósito las vacía por tandas.
  */
 final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Con estas casillas libres o menos se va sin esperar al final del sector. */
@@ -64,8 +71,13 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private static final int QUEUE_TICKS = 300;
 	/** El camino andando se comprueba como mucho una vez por segundo. */
 	private static final int CHECK_TICKS = 20;
+	/** Casillas que se dejan libres al sacar de las mochilas. */
+	private static final int SPARE = 2;
 
 	record Depot(BlockPos chest, double x, double y, double z, ChestChoice.Category category) {}
+
+	/** Una mochila utilizable: su casilla del inventario, su nombre y lo que guarda cerrada. */
+	private record Pack(int slot, String name, List<ItemStack> content) {}
 
 	/** Un cofre de consumibles por el que pasar en este viaje. */
 	private record Supply(Supplies.Kind kind, Depot chest, int target) {}
@@ -129,8 +141,21 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private Vec3 aimedFrom;
 	private float aimedYaw;
 	private float aimedPitch;
-	/** El viaje pendiente ya se anotó en los ticks. */
+	/** El viaje pendiente ya se anotó en los ticks; guardar sin viajar no lo anota. */
 	private boolean announced;
+	/** Guardando en las mochilas (sin `announced`) o sacando de ellas (con él), en vez de `transfer`. */
+	private Packs packs;
+	/** Ya llegó al depósito en este viaje: las mochilas se pueden vaciar donde está. */
+	private boolean atDepot;
+	/** El trayecto en curso va al depósito solo para vaciar las mochilas. */
+	private boolean toUnpack;
+	/** Nombres de las mochilas que fallaron: no se usan hasta el próximo viaje. */
+	private final Set<String> failedPacks = new HashSet<>();
+	private boolean warnedPacks;
+	/** Lo que tampoco había en el depósito en el último viaje: no provoca otro. */
+	private final Set<Supplies.Kind> dry = EnumSet.noneOf(Supplies.Kind.class);
+	/** Cuándo mirar el cursor tras soltar a medias una mochila, o 0. */
+	private int strayAt;
 	/** Anotación para el tick en curso, o null. */
 	private JsonObject note;
 
@@ -205,7 +230,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	@Override
 	public boolean wants() {
 		// Sin camino y con sitio de sobra, queda pendiente y se sigue trabajando.
-		return reason != null && (stuck || !blocked || free() <= FULL);
+		return reason != null && (stuck || !blocked || free() <= FULL || packs != null || stowable());
 	}
 
 	@Override
@@ -217,18 +242,19 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	public Worker.State state() {
 		if (reason == null) return Worker.State.WAITING;
 		if (stuck) return Worker.State.WAITING_FOR_OPERATOR;
-		return transfer != null || burn != null || compact != null || swap != null || restock != null ? Worker.State.DEPOSITING
+		return transfer != null || burn != null || compact != null || swap != null || restock != null || packs != null ? Worker.State.DEPOSITING
 			: Worker.State.NAVIGATING;
 	}
 
 	@Override
 	public void observe() {
 		ticks++;
-		if (travel != null || transfer != null || burn != null || compact != null || swap != null || restock != null) return;
+		settle();
+		if (travel != null || transfer != null || burn != null || compact != null || swap != null || restock != null || packs != null) return;
 		boolean deliverable = !pendingKinds().isEmpty();
 		if (reason == null && swapPending()) request("picos");
 		else if (reason == null && deliverable && free() <= FULL) request("lleno");
-		else if (reason != null && !deliverable && !swapPending() && supplies.isEmpty()) finish();
+		else if (reason != null && !deliverable && !swapPending() && supplies.isEmpty() && !mustUnload()) finish();
 		if (reason != null && onFoot != null && ticks - checked >= CHECK_TICKS && mc.player.onGround()) {
 			checked = ticks;
 			blocked = !onFoot.test(swapPending() && (!toolsDone || depots.isEmpty()) ? tools.get(tool) : depots.get(choice.next(pendingKinds()).orElse(0)));
@@ -244,8 +270,15 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		compact = null;
 		swap = null;
 		restock = null;
-		if (announced) return;
+		packs = null;
+		atDepot = false;
+		toUnpack = false;
+	}
+
+	/** Empieza el viaje: es lo que se cuenta como tal. */
+	private void announce() {
 		announced = true;
+		failedPacks.clear();
 		choice.startTrip();
 		startTools();
 		note = new JsonObject();
@@ -261,6 +294,23 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 				choice.startOver();
 				startTools();
 			}
+			return;
+		}
+		if (strayAt > 0) {
+			Walker.stop(mc);
+			return;
+		}
+		if (!announced && packs == null) {
+			if (!stowable()) {
+				announce();
+			} else {
+				Walker.stop(mc);
+				if (mc.player.onGround()) packs = new Packs(packBox(false));
+				return;
+			}
+		}
+		if (packs != null) {
+			packsTick();
 			return;
 		}
 		if (swap != null) {
@@ -295,6 +345,11 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 				return;
 			}
 			travel = null;
+			atDepot = true;
+			if (toUnpack) {
+				toUnpack = false;
+				return;
+			}
 			if (toTools) {
 				swap = new PickSwap(toolChest(depot.chest));
 			} else if (toSupply) {
@@ -325,7 +380,230 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	}
 
 	private void finishIfDone() {
-		if (pendingKinds().isEmpty() && !swapPending() && supplies.isEmpty()) finish();
+		if (pendingKinds().isEmpty() && !swapPending() && supplies.isEmpty() && !mustUnload()) finish();
+	}
+
+	/** Lleva mochilas utilizables y algo que entregar, suelto o en ellas. */
+	boolean carrying() {
+		return !depots.isEmpty() && !usablePacks().isEmpty() && (!pendingKinds().isEmpty() || loaded());
+	}
+
+	/** Alguna mochila de las que no fallaron tiene algo dentro. */
+	private boolean loaded() {
+		return usablePacks().stream().anyMatch(pack -> !pack.content.isEmpty());
+	}
+
+	/** El viaje no termina con las mochilas llenas. Sin anunciar, solo la espera sin sector lo provoca por ellas. */
+	private boolean mustUnload() {
+		return reason != null && (announced || reason.equals("espera")) && !depots.isEmpty() && loaded();
+	}
+
+	/** Al terminar un sector o llenarse, si todo lo entregable cabe en las mochilas no hace falta viajar. */
+	private boolean stowable() {
+		if (announced || reason == null || !reason.equals("sector") && !reason.equals("lleno")) return false;
+		List<Pack> usable = usablePacks();
+		if (usable.isEmpty() || depots.isEmpty() || swapPending() || runOut()) return false;
+		List<ItemStack> kinds = new ArrayList<>();
+		List<Deposit.Stack> carried = carried();
+		List<Integer> slots = Deposit.toDeliver(carried);
+		var items = mc.player.getInventory().getNonEquipmentItems();
+		List<Packs.Load> loose = slots.stream().map(slot -> load(kinds, items.get(slot))).toList();
+		return !loose.isEmpty()
+			&& Packs.fitsAll(loose, usable.stream().map(pack -> pack.content.stream().map(item -> load(kinds, item)).toList()).toList());
+	}
+
+	/** Se quedó sin algo que sí había en el depósito la última vez: guardar sin viajar no lo repondría. */
+	private boolean runOut() {
+		return !potions.isEmpty() && lacks(Supplies.Kind.POTION) || !food.isEmpty() && lacks(Supplies.Kind.FOOD);
+	}
+
+	private boolean lacks(Supplies.Kind kind) {
+		return !dry.contains(kind) && ConsumeTask.count(mc.player, kind) == 0;
+	}
+
+	private static Packs.Load load(List<ItemStack> kinds, ItemStack item) {
+		int key = 0;
+		while (key < kinds.size() && !ItemStack.isSameItemSameComponents(kinds.get(key), item)) key++;
+		if (key == kinds.size()) kinds.add(item);
+		return new Packs.Load(key, item.getCount(), item.getMaxStackSize());
+	}
+
+	/** Cajas de shulker con un nombre que no se repite, sin las que fallaron. */
+	private List<Pack> usablePacks() {
+		var items = mc.player.getInventory().getNonEquipmentItems();
+		Map<String, Integer> names = new LinkedHashMap<>();
+		for (ItemStack item : items) if (shulker(item) && item.has(DataComponents.CUSTOM_NAME)) names.merge(name(item), 1, Integer::sum);
+		List<Pack> found = new ArrayList<>();
+		boolean unusable = false;
+		for (int slot = 0; slot < items.size(); slot++) {
+			ItemStack item = items.get(slot);
+			if (!shulker(item)) continue;
+			if (!item.has(DataComponents.CUSTOM_NAME) || names.get(name(item)) > 1) unusable = true;
+			else if (!failedPacks.contains(name(item))) found.add(new Pack(slot, name(item), content(item)));
+		}
+		if (unusable && !warnedPacks) {
+			warnedPacks = true;
+			BenchClient.LOGGER.warn("Hay cajas de shulker sin nombre o con el nombre repetido: no se usan como mochilas");
+		}
+		return found;
+	}
+
+	private static boolean shulker(ItemStack item) {
+		return item.getItem() instanceof BlockItem block && block.getBlock() instanceof ShulkerBoxBlock;
+	}
+
+	private static String name(ItemStack item) {
+		return item.get(DataComponents.CUSTOM_NAME).getString();
+	}
+
+	private static List<ItemStack> content(ItemStack pack) {
+		return pack.getOrDefault(DataComponents.CONTAINER, ItemContainerContents.EMPTY).nonEmptyItemCopyStream().toList();
+	}
+
+	private void packsTick() {
+		Walker.stop(mc);
+		if (!packs.tick()) return;
+		boolean unload = announced;
+		notePacks(unload);
+		if (packs.moved() == 0) {
+			// Sin avanzar nada se repetiría sin fin: se apartan las que se iban a usar.
+			usablePacks().stream().filter(pack -> !unload || !pack.content.isEmpty())
+				.forEach(pack -> failPack(pack.name, "no se movió nada"));
+		}
+		packs = null;
+		if (!unload) {
+			if (pendingKinds().isEmpty()) finish();
+			return;
+		}
+		// Cada tanda puede volver a usar los cofres y la mesa.
+		choice.startTrip();
+		compactDone = false;
+		finishIfDone();
+	}
+
+	private void notePacks(boolean unload) {
+		if (packs.moved() == 0) return;
+		if (note == null) note = new JsonObject();
+		note.addProperty(unload ? "unpacked" : "packed", packs.moved());
+		stuck = false;
+	}
+
+	private void failPack(String pack, String why) {
+		failedPacks.add(pack);
+		if (note == null) note = new JsonObject();
+		note.addProperty("packFailed", pack + ": " + why);
+		BenchClient.LOGGER.warn("La mochila {} no se usa hasta el próximo viaje: {}", pack, why);
+	}
+
+	/** Tras soltar a medias: la ventana puede llegar después, y el cursor solo se sabe cuando el servidor contesta. */
+	private void settle() {
+		if (strayAt == 0 || packs != null) return;
+		if (mc.player.containerMenu instanceof ShulkerBoxMenu) mc.player.closeContainer();
+		if (ticks < strayAt) return;
+		strayAt = 0;
+		if (!shulker(mc.player.inventoryMenu.getCarried())) return;
+		var items = mc.player.getInventory().getNonEquipmentItems();
+		for (int slot = 0; slot < items.size(); slot++) {
+			if (items.get(slot).isEmpty()) {
+				pickup(slot, 0);
+				return;
+			}
+		}
+	}
+
+	/** Un clic en una casilla del inventario sin otra ventana abierta; botón 0, izquierdo; 1, derecho. */
+	private void pickup(int slot, int button) {
+		mc.gameMode.handleContainerInput(mc.player.inventoryMenu.containerId, menuSlot(slot), button, ContainerInput.PICKUP, mc.player);
+	}
+
+	private Packs.Box packBox(boolean unload) {
+		return new Packs.Box() {
+			@Override
+			public int next(Set<Integer> done) {
+				if (unload && free() <= SPARE) return -1;
+				List<ItemStack> kinds = new ArrayList<>();
+				List<Deposit.Stack> carried = carried();
+				List<Integer> slots = Deposit.toDeliver(carried);
+				var items = mc.player.getInventory().getNonEquipmentItems();
+				List<Packs.Load> loose = unload ? List.of() : slots.stream().map(slot -> load(kinds, items.get(slot))).toList();
+				for (Pack pack : usablePacks()) {
+					if (done.contains(pack.slot)) continue;
+					if (unload) {
+						if (!pack.content.isEmpty()) return pack.slot;
+						continue;
+					}
+					List<Packs.Load> held = pack.content.stream().map(item -> load(kinds, item)).toList();
+					if (loose.stream().anyMatch(stack -> Packs.hasRoom(held, stack))) return pack.slot;
+				}
+				return -1;
+			}
+
+			@Override
+			public boolean open(int pack) {
+				close();
+				if (!mc.player.inventoryMenu.getCarried().isEmpty() || !shulker(mc.player.getInventory().getNonEquipmentItems().get(pack))) return false;
+				// El cliente supone que coge la caja; el servidor lo corrige y abre la ventana.
+				pickup(pack, 1);
+				return true;
+			}
+
+			@Override
+			public boolean isOpen() {
+				return mc.player.containerMenu instanceof ShulkerBoxMenu && mc.player.containerMenu.getCarried().isEmpty();
+			}
+
+			@Override
+			public boolean putBack(int pack) {
+				if (mc.player.containerMenu != mc.player.inventoryMenu || mc.player.inventoryMenu.getCarried().isEmpty()) return false;
+				pickup(pack, 0);
+				return true;
+			}
+
+			@Override
+			public List<Integer> source() {
+				var menu = mc.player.containerMenu;
+				if (unload) {
+					List<Integer> filled = new ArrayList<>();
+					for (int slot = 0; slot < Packs.SLOTS; slot++) if (!menu.getSlot(slot).getItem().isEmpty()) filled.add(slot);
+					return filled;
+				}
+				List<Deposit.Stack> stacks = new ArrayList<>();
+				for (int slot = Packs.SLOTS; slot < menu.slots.size(); slot++) add(stacks, slot, menu.getSlot(slot).getItem());
+				List<Integer> slots = Deposit.toDeliver(stacks);
+				// Lo valioso primero; la piedra, después.
+				return stacks.stream().filter(stack -> slots.contains(stack.slot()))
+					.sorted((a, b) -> Boolean.compare(a.kind().rock(), b.kind().rock())).map(Deposit.Stack::slot).toList();
+			}
+
+			@Override
+			public List<Integer> movable(List<Integer> source) {
+				if (unload) return source.subList(0, Math.clamp(free() - SPARE, 0, source.size()));
+				List<ItemStack> kinds = new ArrayList<>();
+				var menu = mc.player.containerMenu;
+				List<Packs.Load> held = new ArrayList<>();
+				for (int slot = 0; slot < Packs.SLOTS; slot++) {
+					ItemStack item = menu.getSlot(slot).getItem();
+					if (!item.isEmpty()) held.add(load(kinds, item));
+				}
+				return source.stream().filter(slot -> Packs.hasRoom(held, load(kinds, menu.getSlot(slot).getItem()))).toList();
+			}
+
+			@Override
+			public void click(int slot) {
+				DepositTask.this.click(slot);
+			}
+
+			@Override
+			public void close() {
+				DepositTask.this.close();
+			}
+
+			@Override
+			public void failed(int pack, String why) {
+				ItemStack item = mc.player.getInventory().getNonEquipmentItems().get(pack);
+				if (shulker(item) && item.has(DataComponents.CUSTOM_NAME)) failPack(name(item), why);
+			}
+		};
 	}
 
 	private void startTools() {
@@ -339,7 +617,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	private void plan(Supplies.Kind kind, List<Depot> chests) {
 		if (chests.isEmpty()) return;
-		int target = Supplies.target(kind, ConsumeTask.count(mc.player, kind));
+		int target = Supplies.target(kind, ConsumeTask.count(mc.player, kind), !usablePacks().isEmpty());
 		if (target > 0) chests.forEach(chest -> supplies.add(new Supply(kind, chest, target)));
 	}
 
@@ -620,6 +898,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		toTable = false;
 		toTools = false;
 		toSupply = false;
+		toUnpack = false;
 		// Los picos, antes que la mesa y los cofres.
 		if (!toolsDone && swapPending()) {
 			if (blocked) return false;
@@ -651,8 +930,18 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 				// Ni un pico servible ni recambio: se espera junto al cofre.
 				stuck = true;
 				retry = RETRY_TICKS;
-			} else {
+			} else if (!mustUnload()) {
 				finish();
+			} else if (atDepot) {
+				if (mc.player.onGround()) packs = new Packs(packBox(true));
+			} else if (!blocked) {
+				// Hasta el depósito sin abrir ningún cofre.
+				toUnpack = true;
+				target = choice.next(EnumSet.allOf(Deposit.Kind.class)).orElse(0);
+				Depot depot = depots.get(target);
+				travel = new Travel(depot.x, depot.y, depot.z);
+				queued = 0;
+				return true;
 			}
 			return false;
 		}
@@ -681,6 +970,10 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	}
 
 	private void finish() {
+		if (announced) {
+			dry.clear();
+			for (Supplies.Kind kind : Supplies.Kind.values()) if (ConsumeTask.count(mc.player, kind) == 0) dry.add(kind);
+		}
 		reason = null;
 		toolsDone = false;
 		tool = 0;
@@ -689,6 +982,8 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		stuck = false;
 		retry = 0;
 		blocked = false;
+		atDepot = false;
+		toUnpack = false;
 		supplies.clear();
 	}
 
@@ -716,6 +1011,12 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		Walker.stop(mc);
 		// Lo que ya pasó al cofre se anota aunque el traspaso quede a medias.
 		if (transfer != null) report();
+		if (packs != null) {
+			notePacks(announced);
+			strayAt = ticks + 20;
+			close();
+			packs = null;
+		}
 		// Al cerrar, lo que haya en la cuadrícula vuelve al inventario.
 		if (transfer != null || compact != null || swap != null || restock != null) close();
 		travel = null;
@@ -895,8 +1196,8 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	private static void add(List<Deposit.Stack> stacks, int slot, ItemStack item) {
 		if (item.isEmpty()) return;
-		// La poción del servidor puede no traer `POTION_CONTENTS`.
-		Deposit.Kind kind = item.has(DataComponents.TOOL) || item.has(DataComponents.FOOD) || item.has(DataComponents.POTION_CONTENTS)
+		// La poción del servidor puede no traer `POTION_CONTENTS`. Las cajas de shulker no se entregan nunca.
+		Deposit.Kind kind = shulker(item) || item.has(DataComponents.TOOL) || item.has(DataComponents.FOOD) || item.has(DataComponents.POTION_CONTENTS)
 			|| ConsumeTask.potion(item)
 			? Deposit.Kind.KEEP
 			: kindOf(item);

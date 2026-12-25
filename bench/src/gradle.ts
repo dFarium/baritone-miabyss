@@ -1,7 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { BENCH_DIR, OFFSET } from "./config.ts";
+import { ensureArtifact } from "./artifacts.ts";
+import { PACKS_COMMIT, PACKS_SOURCES } from "./backpacks.ts";
+import { BENCH_DIR, OFFSET, RUNTIME_DIR } from "./config.ts";
 import { findJava } from "./server.ts";
 
 const REPO = join(BENCH_DIR, "..");
@@ -34,6 +36,31 @@ export async function buildAll(baritone: string): Promise<void> {
   await build(PLUGIN_DIR);
   await build(PROBE_DIR, "-Pmc=26.3");
   await build(CLIENT_DIR, `-PbaritoneJar=${baritone}`);
+}
+
+/**
+ * Compila ShulkerPacks desde sus fuentes, con hash fijado, con el `gradlew` y la `paper-api` de `bench-probe`. Todo
+ * queda en `.runtime/`, así que las veces siguientes no se descarga nada. Devuelve el jar.
+ */
+export async function buildBackpacks(): Promise<string> {
+  const dir = join(RUNTIME_DIR, `shulkerpacks-${PACKS_COMMIT.slice(0, 7)}`);
+  for (const source of PACKS_SOURCES) {
+    await mkdir(dirname(join(dir, source.path)), { recursive: true });
+    await copyFile(await ensureArtifact(source), join(dir, source.path));
+  }
+  const api = /'io\.papermc\.paper:paper-api:[^']+'/.exec(await readFile(join(PLUGIN_DIR, "build.gradle"), "utf8"))?.[0];
+  if (!api) throw new Error("No encuentro la versión de paper-api en bench-probe/build.gradle");
+  await writeFile(join(dir, "settings.gradle"), "rootProject.name = 'ShulkerPacks'\n");
+  await writeFile(join(dir, "build.gradle"), [
+    "plugins { id 'java' }",
+    "repositories { mavenCentral(); maven { url = 'https://repo.papermc.io/repository/maven-public/' } }",
+    `dependencies { compileOnly ${api} }`,
+    "jar { archiveFileName = 'ShulkerPacks.jar' }",
+    "tasks.withType(JavaCompile).configureEach { options.release = 25; options.encoding = 'UTF-8' }",
+    "",
+  ].join("\n"));
+  await build(PLUGIN_DIR, "-p", dir);
+  return join(dir, "build", "libs", "ShulkerPacks.jar");
 }
 
 /**

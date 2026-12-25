@@ -17,6 +17,8 @@ public final class Supplies {
 	public static final int MIN_BLOCKS = 150;
 	/** Pociones que se llevan encima. */
 	public static final int POTIONS = 3;
+	/** Con mochilas hay un viaje por piso, y a cada worker le tocan unos 8 sectores (docs/17). */
+	public static final int POTIONS_WITH_PACKS = 8;
 	/** Con menos comida que esta se completa hasta `FOOD`. */
 	public static final int FOOD_LOW = 16;
 	public static final int FOOD = 32;
@@ -64,8 +66,9 @@ public final class Supplies {
 	}
 
 	/** Hasta cuántas unidades se completa en este viaje; 0 si con las que hay no toca pasar por los cofres. */
-	public static int target(Kind kind, int held) {
-		if (kind == Kind.POTION) return held < POTIONS ? POTIONS : 0;
+	public static int target(Kind kind, int held, boolean packs) {
+		int potions = packs ? POTIONS_WITH_PACKS : POTIONS;
+		if (kind == Kind.POTION) return held < potions ? potions : 0;
 		return held < FOOD_LOW ? FOOD : 0;
 	}
 

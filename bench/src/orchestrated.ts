@@ -2,6 +2,7 @@
  * Parte pura de `bench:orq`: el área y la validez de una corrida con el orquestador. Se juzga con lo que registró el
  * servidor (`bench-probe`) y la base del orquestador, nunca con lo que diga el cliente.
  */
+import { backpackProblems, type BackpacksData } from "./backpacks.ts";
 import type { ClientTick, ItemCounts, ServerEvent } from "./metrics.ts";
 import { arena, PASS_HEIGHT, sunken, type Box, type Terrain, type Vec3 } from "./terrain.ts";
 import { LOOSE, ORES } from "./walls.ts";
@@ -173,6 +174,8 @@ export interface OrchestratedData {
   readonly supplies?: SuppliesData | null;
   /** Null sin `--seguro`. */
   readonly safety?: SafetyData | null;
+  /** Null sin `--mochilas`. */
+  readonly backpacks?: BackpacksData | null;
 }
 
 export interface OrchestratedMetrics extends SuppliesMetrics, SafetyMetrics {
@@ -205,6 +208,10 @@ export interface OrchestratedMetrics extends SuppliesMetrics, SafetyMetrics {
   readonly compactados: number;
   /** Bloques de mineral que salieron sin romper: picados con Toque de seda. */
   readonly mineralEntero: number;
+  /** Viajes al depósito. */
+  readonly viajes: number;
+  /** Veces que se guardó en las mochilas sin viajar. */
+  readonly guardados: number;
   /** Picos cambiados en el cofre `tools`. */
   readonly cambiosDePico: number;
   /** El porcentaje del pico más gastado al terminar; null sin `--recambio`. */
@@ -452,8 +459,17 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   if (whole > Math.max(2, oresBroken * 0.05)) motivos.push(`${whole} minerales enteros de ${oresBroken} picados: se usó Toque de seda`);
 
   if (data.storage) motivos.push(...storageProblems(data.test, data.storage, data.walls?.byLava ?? []));
+  const noted = (match: (deposit: NonNullable<ClientTick["deposit"]>) => boolean): number =>
+    data.workers.reduce((sum, w) => sum + w.ticks.filter((t) => t.deposit !== undefined && match(t.deposit)).length, 0);
+  const viajes = noted((d) => d.reason !== undefined);
+  const guardados = noted((d) => d.packed !== undefined);
+  if (data.backpacks) {
+    motivos.push(...backpackProblems(data.backpacks, data.workers.map((w) => w.name), viajes, guardados,
+      sectors.filter((s) => s.layer >= 0).length));
+  }
   if (compacting) {
-    const trips = data.workers.reduce((sum, w) => sum + w.ticks.filter((t) => t.deposit?.reason !== undefined).length, 0);
+    // Cada tanda sacada de las mochilas puede dejar sus sueltos, igual que un viaje.
+    const trips = viajes + noted((d) => d.unpacked !== undefined);
     const stored = (item: string) => data.storage!.chests.reduce((sum, c) => sum + (c.items[item] ?? 0), 0);
     for (const material of Object.keys(BLOCKS)) {
       // En cada viaje solo puede quedar suelto lo que no llega a un bloque.
@@ -505,6 +521,8 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     destruidas: destroyed,
     compactados: compacted,
     mineralEntero: whole,
+    viajes,
+    guardados,
     cambiosDePico: swaps,
     ...supplies.metrics,
     ...safety.metrics,
