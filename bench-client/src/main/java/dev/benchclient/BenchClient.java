@@ -15,6 +15,9 @@ public final class BenchClient implements ClientModInitializer {
 	/** Paquetes enviados al servidor desde el último tick registrado. */
 	public static final AtomicInteger SENT = new AtomicInteger();
 
+	/** El worker está bebiendo o comiendo: el juego no debe soltar el objeto. */
+	public static boolean holdingUse;
+
 	private static Control control;
 	private static Run run;
 	private static boolean ready;

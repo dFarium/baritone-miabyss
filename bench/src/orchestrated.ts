@@ -7,6 +7,7 @@ import { arena, PASS_HEIGHT, sunken, type Box, type Terrain, type Vec3 } from ".
 import { LOOSE, ORES } from "./walls.ts";
 import { cellKey, rampCells } from "./ramp.ts";
 import { durability, pickProblems, type PicksData } from "./picks.ts";
+import { evaluateSupplies, type SuppliesData, type SuppliesMetrics } from "./supplies.ts";
 
 /** Lado de los sectores y alto de los pisos del orquestador. */
 export const SECTOR = 16;
@@ -166,9 +167,11 @@ export interface OrchestratedData {
   readonly ramp?: RampData | null;
   /** Null sin `--recambio`. */
   readonly picks?: PicksData | null;
+  /** Null sin `--pociones` ni `--comida`. */
+  readonly supplies?: SuppliesData | null;
 }
 
-export interface OrchestratedMetrics {
+export interface OrchestratedMetrics extends SuppliesMetrics {
   readonly valida: boolean;
   readonly motivos: string[];
   readonly segundos: number;
@@ -466,6 +469,9 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     }
   }
 
+  const supplies = evaluateSupplies(data.supplies ?? null, data.workers, breaks);
+  motivos.push(...supplies.motivos);
+
   const starts = assignments.map((a) => a.from);
   const times = breaks.map((e) => e.ms ?? 0);
   const seconds = starts.length && times.length ? (Math.max(...times) - Math.min(...starts)) / 1e3 : 0;
@@ -493,6 +499,7 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     compactados: compacted,
     mineralEntero: whole,
     cambiosDePico: swaps,
+    ...supplies.metrics,
     durabilidadMinima: data.picks ? Math.min(...[...data.picks.held, ...data.picks.chest].map(durability)) : null,
     workers: data.workers.map(({ name, ticks }) => ({
       nombre: name,

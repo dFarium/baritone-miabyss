@@ -17,6 +17,11 @@ export interface ClientTick {
   readonly order?: string;
   /** Un viaje al depósito empieza (motivo y casillas libres) o termina el traspaso (montones). */
   readonly deposit?: { readonly reason?: string; readonly free?: number; readonly stacks?: number; readonly burned?: number; readonly picks?: number };
+  /** Solo con pociones o comida en juego: reloj de pared, hambre, vida y lo consumido o que faltó. */
+  readonly ms?: number;
+  readonly food?: number;
+  readonly health?: number;
+  readonly consume?: { readonly drank?: number; readonly ate?: number; readonly missing?: "potion" | "food"; readonly consumeFailed?: string };
 }
 
 export interface ServerEvent { readonly type: string; readonly pos: readonly [number, number, number]; readonly cancelled?: boolean; readonly state?: string; readonly player?: string;

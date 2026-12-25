@@ -59,6 +59,21 @@ export interface Niche {
   readonly lava?: Station;
   readonly table?: Workbench;
   readonly tools?: ToolChest;
+  /** Cofres sencillos como el de picos. */
+  readonly potions?: ToolChest;
+  readonly food?: ToolChest;
+}
+
+export type Consumables = readonly ("potions" | "food")[];
+
+/** Un cofre sencillo por categoría pedida, en las casillas de pared que sirvan, en orden. */
+export function supplyChests(wanted: Consumables, candidates: readonly ToolChest[], usable: (chest: ToolChest) => boolean): {
+  readonly potions?: ToolChest; readonly food?: ToolChest; readonly placed: readonly ToolChest[];
+} {
+  const free = candidates.filter(usable);
+  if (free.length < wanted.length) throw new Error("Los cofres de pociones y comida no caben: quita --cuota, --compactar o --recambio");
+  const placed = free.slice(0, wanted.length);
+  return { ...Object.fromEntries(wanted.map((category, i) => [category, placed[i]!])), placed };
 }
 
 /**
@@ -81,7 +96,8 @@ export function lavaStation(x: number, y: number, back: number, front: number, f
   };
 }
 
-export function nicheSite({ min }: Box, perCategory: number, burning = false, crafting = false, spares = false): Niche {
+export function nicheSite({ min }: Box, perCategory: number, burning = false, crafting = false, spares = false,
+  consumables: Consumables = []): Niche {
   if (!Number.isInteger(perCategory) || perCategory < 1 || perCategory > MAX_CHESTS) {
     throw new Error(`--deposito debe estar entre 1 y ${MAX_CHESTS}`);
   }
@@ -100,16 +116,24 @@ export function nicheSite({ min }: Box, perCategory: number, burning = false, cr
   const table = crafting ? { chest: at(min.x - 1, min.z - 2), stand: at(min.x, min.z - 2) } : null;
   // Junto a la mesa, también en la pared del oeste.
   const tools = spares ? { chest: at(min.x - 1, min.z - 3), stand: at(min.x, min.z - 3) } : null;
+  // En las paredes laterales que queden; con estación, la del este está abierta.
+  const supplies = supplyChests(consumables, [
+    ...[min.z - 2, min.z - 3].map((z) => ({ chest: at(min.x - 1, z), stand: at(min.x, z) })),
+    ...lava ? [] : [min.z - 2, min.z - 3].map((z) => ({ chest: at(min.x + width, z), stand: at(min.x + width - 1, z) })),
+  ], ({ chest }) => [table?.chest, tools?.chest].every((used) => !used || used.x !== chest.x || used.z !== chest.z));
   return {
     carve: [carve(min.x + width - 1, back, min.z - 2), carve(min.x + 2, min.z - 1, min.z - 1), ...lava?.carve ?? [],
-      ...tools ? [lid(tools)] : []],
+      ...tools ? [lid(tools)] : [], ...supplies.placed.map(lid)],
     // Mirando al sur, la mitad oeste es la `right` y la este la `left`.
-    setup: [...table ? [workbenchSetup(table)] : [], ...tools ? [toolChestSetup(tools)] : [], ...chests.flatMap(({ halves }) => halves.map((p, side) =>
-      `setblock ${p.x} ${p.y} ${p.z} minecraft:chest[facing=south,type=${side === 0 ? "right" : "left"}]`)), ...lava?.setup ?? []],
+    setup: [...table ? [workbenchSetup(table)] : [], ...tools ? [toolChestSetup(tools)] : [], ...supplies.placed.map(toolChestSetup),
+      ...chests.flatMap(({ halves }) => halves.map((p, side) =>
+        `setblock ${p.x} ${p.y} ${p.z} minecraft:chest[facing=south,type=${side === 0 ? "right" : "left"}]`)), ...lava?.setup ?? []],
     chests,
     ...lava && { lava: lava.station },
     ...table && { table },
     ...tools && { tools },
+    ...supplies.potions && { potions: supplies.potions },
+    ...supplies.food && { food: supplies.food },
   };
 }
 

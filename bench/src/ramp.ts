@@ -2,7 +2,8 @@
  * La rampa al fondo en `bench:orq` (docs/08). El trazado lo da el orquestador en la configuración: aquí solo se
  * derivan sus casillas y el nicho de los cofres al final. El nicho solo está resuelto para la rampa por el norte.
  */
-import { LAVA_GAP, lavaStation, MAX_CHESTS, workbenchSetup, lid, toolChestSetup, type ToolChest, type Niche, type NicheChest, type Workbench } from "./niche.ts";
+import { LAVA_GAP, lavaStation, MAX_CHESTS, workbenchSetup, lid, supplyChests, toolChestSetup, type Consumables, type ToolChest, type Niche, type NicheChest,
+  type Workbench } from "./niche.ts";
 import type { Box, Vec3 } from "./terrain.ts";
 import { inBox } from "./walls.ts";
 
@@ -64,7 +65,8 @@ export function rampFluids(area: Box, steps: readonly Vec3[], carve: readonly Bo
 }
 
 /** Como `nicheSite`, pero al final de la rampa y hacia fuera de ella, a la altura de su último peldaño. */
-export function rampNiche({ min, max }: Box, steps: readonly Vec3[], perCategory: number, burning = false, crafting = false, spares = false): Niche {
+export function rampNiche({ min, max }: Box, steps: readonly Vec3[], perCategory: number, burning = false, crafting = false, spares = false,
+  consumables: Consumables = []): Niche {
   if (!Number.isInteger(perCategory) || perCategory < 1 || perCategory > MAX_CHESTS) {
     throw new Error(`--deposito debe estar entre 1 y ${MAX_CHESTS}`);
   }
@@ -118,13 +120,23 @@ export function rampNiche({ min, max }: Box, steps: readonly Vec3[], perCategory
     if (!tools) throw new Error("El cofre de picos no cabe junto a los cofres: usa menos cofres u otro --alto");
     carve.push(lid(tools));
   }
+  const occupied = new Set([...rampCells(steps), ...supports].map(cellKey));
+  const supplies = supplyChests(consumables, [min.z - 4, min.z - 3].flatMap((z) => [
+    { chest: at(x0 - 1, z), stand: at(x0, z) }, { chest: at(x0 + width, z), stand: at(x0 + width - 1, z) },
+  ]), ({ chest }) => [table?.chest, tools?.chest].every((used) => !used || cellKey(used) !== cellKey(chest))
+    && [chest, { ...chest, y: chest.y + 1 }].every((cell) => !occupied.has(cellKey(cell)) && !carve.some((part) => inBox(part, cell)))
+    && !(lava && Math.max(Math.abs(chest.x - lava.station.chest.x), Math.abs(chest.z - lava.station.chest.z)) < LAVA_GAP));
+  carve.push(...supplies.placed.map(lid));
   return {
     carve,
-    setup: [...table ? [workbenchSetup(table)] : [], ...tools ? [toolChestSetup(tools)] : [], ...chests.flatMap(({ halves }) => halves.map((p, side) =>
-      `setblock ${p.x} ${p.y} ${p.z} minecraft:chest[facing=south,type=${side === 0 ? "right" : "left"}]`)), ...lava?.setup ?? []],
+    setup: [...table ? [workbenchSetup(table)] : [], ...tools ? [toolChestSetup(tools)] : [], ...supplies.placed.map(toolChestSetup),
+      ...chests.flatMap(({ halves }) => halves.map((p, side) =>
+        `setblock ${p.x} ${p.y} ${p.z} minecraft:chest[facing=south,type=${side === 0 ? "right" : "left"}]`)), ...lava?.setup ?? []],
     chests,
     ...lava && { lava: lava.station },
     ...table && { table },
+    ...supplies.potions && { potions: supplies.potions },
+    ...supplies.food && { food: supplies.food },
     ...tools && { tools },
   };
 }

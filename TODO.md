@@ -36,7 +36,8 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 9. ~~Rampa con fluidos en el trazado, y retomarla tras un cierre~~ (hecha).
 10. ~~Dos picos y una cuota por tipo de piedra ([docs/14](docs/14-herramientas.md))~~ (hecho, con 1 worker).
 11. ~~Compactar minerales y recambio de picos~~ (hechos) ([docs/14](docs/14-herramientas.md)).
-12. Pociones y comida; después, seguridad con cuarto seguro ([docs/05](docs/05-contexto-operativo.md)), y mochilas.
+12. ~~Pociones y comida ([docs/15](docs/15-pociones-y-comida.md))~~ (hechas, con 1 worker).
+13. Seguridad con cuarto seguro ([docs/16](docs/16-seguridad.md)); después, mochilas.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -168,9 +169,11 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
   5. Lo mismo con mochilas.
 
 ### Pociones (§12)
-- [ ] Beber antes de que acabe el efecto (tarda 1,85 s) y nunca antes de un trayecto largo.
-- [ ] Seguir sin Haste II si se acaban, sin repetir alertas.
-- [ ] Gestionar botellas vacías y medir bloques por poción.
+- [x] Beber antes de que acabe el efecto y nunca antes de un trayecto largo ([docs/15](docs/15-pociones-y-comida.md), [resultados](docs/resultados/2026-12-25-pociones-y-comida.md)).
+- [x] Seguir sin Haste II si se acaban, sin repetir alertas.
+- [x] Gestionar botellas vacías y medir bloques por poción.
+- [x] Comer y reponer comida.
+- [ ] Comprobar que se reconoce la poción real del servidor (`geary:prefabs`), con una muestra de `mining-probe`.
 
 ### Herramientas (§13)
 - [x] Vigilar la durabilidad, cambiar a tiempo y no agotar nunca un pico ([resultados](docs/resultados/2026-12-25-recambio-picos.md)).

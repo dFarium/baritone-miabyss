@@ -7,10 +7,13 @@ import dev.benchclient.core.Compact;
 import dev.benchclient.core.Deposit;
 import dev.benchclient.core.PickChoice;
 import dev.benchclient.core.PickSwap;
+import dev.benchclient.core.Restock;
+import dev.benchclient.core.Supplies;
 import dev.benchclient.core.Task;
 import dev.benchclient.core.Toss;
 import dev.benchclient.core.Transfer;
 import dev.benchclient.core.Worker;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -41,7 +44,7 @@ import net.minecraft.world.phys.Vec3;
  * Ir al depósito, traspasar y terminar, cofre a cofre; volver al trabajo lo hace la excavación. De cada cofre solo
  * sabe dónde está y dónde pararse: cómo se llega es cosa de `Travel`. En la estación de lava no traspasa: tira la
  * piedra que sobra. Si algún pico pide recambio, antes que nada lo cambia en los cofres `tools`; después, si hay mesa de
- * trabajo, compacta allí los minerales.
+ * trabajo, compacta allí los minerales. En cualquier viaje pasa por los cofres `potions` y `food` si falta algo.
  */
 final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Con estas casillas libres o menos se va sin esperar al final del sector. */
@@ -63,6 +66,9 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private static final int CHECK_TICKS = 20;
 
 	record Depot(BlockPos chest, double x, double y, double z, ChestChoice.Category category) {}
+
+	/** Un cofre de consumibles por el que pasar en este viaje. */
+	private record Supply(Supplies.Kind kind, Depot chest, int target) {}
 
 	private final Minecraft mc;
 	/** La excavación en curso, o null: acota el último paso del camino. */
@@ -111,6 +117,14 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private boolean toolsDone;
 	/** Tipos sin recambio en el último viaje: no piden otro, se miran en el siguiente. */
 	private final Set<PickSwap.Type> missing = EnumSet.noneOf(PickSwap.Type.class);
+	private List<Depot> potions = List.of();
+	private List<Depot> food = List.of();
+	/** Lo que falta por visitar en este viaje: pociones y después comida. */
+	private final ArrayDeque<Supply> supplies = new ArrayDeque<>();
+	/** En un cofre `potions` o `food`, en vez de `transfer`. */
+	private Restock restock;
+	/** El trayecto en curso va a uno de ellos. */
+	private boolean toSupply;
 	/** Desde dónde y cómo se apuntó la última vez. */
 	private Vec3 aimedFrom;
 	private float aimedYaw;
@@ -139,6 +153,17 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Los cofres con picos de recambio; como la mesa, no entran en la elección. */
 	void tools(List<Depot> chests) {
 		tools = List.copyOf(chests);
+	}
+
+	/** Los cofres de consumibles; no entran en la elección ni provocan viajes. */
+	void supplies(List<Depot> potionChests, List<Depot> foodChests) {
+		potions = List.copyOf(potionChests);
+		food = List.copyOf(foodChests);
+	}
+
+	/** Parado esperando a que alguien haga sitio o reponga. */
+	boolean waiting() {
+		return stuck;
 	}
 
 	void onFoot(Predicate<Depot> reachable) {
@@ -192,17 +217,18 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	public Worker.State state() {
 		if (reason == null) return Worker.State.WAITING;
 		if (stuck) return Worker.State.WAITING_FOR_OPERATOR;
-		return transfer != null || burn != null || compact != null || swap != null ? Worker.State.DEPOSITING : Worker.State.NAVIGATING;
+		return transfer != null || burn != null || compact != null || swap != null || restock != null ? Worker.State.DEPOSITING
+			: Worker.State.NAVIGATING;
 	}
 
 	@Override
 	public void observe() {
 		ticks++;
-		if (travel != null || transfer != null || burn != null || compact != null || swap != null) return;
+		if (travel != null || transfer != null || burn != null || compact != null || swap != null || restock != null) return;
 		boolean deliverable = !pendingKinds().isEmpty();
 		if (reason == null && swapPending()) request("picos");
 		else if (reason == null && deliverable && free() <= FULL) request("lleno");
-		else if (reason != null && !deliverable && !swapPending()) finish();
+		else if (reason != null && !deliverable && !swapPending() && supplies.isEmpty()) finish();
 		if (reason != null && onFoot != null && ticks - checked >= CHECK_TICKS && mc.player.onGround()) {
 			checked = ticks;
 			blocked = !onFoot.test(swapPending() && (!toolsDone || depots.isEmpty()) ? tools.get(tool) : depots.get(choice.next(pendingKinds()).orElse(0)));
@@ -217,6 +243,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		burn = null;
 		compact = null;
 		swap = null;
+		restock = null;
 		if (announced) return;
 		announced = true;
 		choice.startTrip();
@@ -240,6 +267,10 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			swapTick();
 			return;
 		}
+		if (restock != null) {
+			restockTick();
+			return;
+		}
 		if (burn != null) {
 			burnTick();
 			return;
@@ -250,21 +281,25 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		}
 		if (transfer == null) {
 			if (travel == null && !head()) return;
-			Depot depot = toTools ? tools.get(tool) : toTable ? table : depots.get(target);
+			Depot depot = toTools ? tools.get(tool) : toSupply ? supplies.getFirst().chest : toTable ? table : depots.get(target);
 			if (queueing(depot)) return;
 			try {
 				// Fuera del área no se recorta el objetivo a la franja propia.
 				if (!travel.tick(mc, lanes != null && lanes.inTeam(depot.x, depot.z) ? lanes : null)) return;
 			} catch (IllegalStateException error) {
-				if (!toTable) throw error;
-				// Compactar nunca detiene el trabajo.
+				if (!toTable && !toSupply) throw error;
+				// Ni compactar ni reabastecer detienen el trabajo.
 				travel = null;
-				giveUpTable(error.getMessage());
+				if (toSupply) giveUpSupply(error.getMessage());
+				else giveUpTable(error.getMessage());
 				return;
 			}
 			travel = null;
 			if (toTools) {
 				swap = new PickSwap(toolChest(depot.chest));
+			} else if (toSupply) {
+				Supply supply = supplies.getFirst();
+				restock = new Restock(supplyChest(depot.chest, supply.kind), supply.target);
 			} else if (toTable) {
 				compact = new Compact(crafting());
 			} else if (depot.category == ChestChoice.Category.LAVA) {
@@ -291,13 +326,95 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		if (!delivered.isEmpty()) stuck = false;
 		choice.visited(target, transfer.full());
 		transfer = null;
-		if (pendingKinds().isEmpty() && !swapPending()) finish();
+		finishIfDone();
+	}
+
+	private void finishIfDone() {
+		if (pendingKinds().isEmpty() && !swapPending() && supplies.isEmpty()) finish();
 	}
 
 	private void startTools() {
 		tool = 0;
 		toolsDone = false;
 		missing.clear();
+		supplies.clear();
+		plan(Supplies.Kind.POTION, potions);
+		plan(Supplies.Kind.FOOD, food);
+	}
+
+	private void plan(Supplies.Kind kind, List<Depot> chests) {
+		if (chests.isEmpty()) return;
+		int target = Supplies.target(kind, ConsumeTask.count(mc.player, kind));
+		if (target > 0) chests.forEach(chest -> supplies.add(new Supply(kind, chest, target)));
+	}
+
+	private void restockTick() {
+		Walker.stop(mc);
+		if (!restock.tick()) return;
+		Supply supply = supplies.removeFirst();
+		note = new JsonObject();
+		note.addProperty(supply.kind == Supplies.Kind.POTION ? "potions" : "food", restock.taken());
+		if (restock.failure() != null) {
+			note.addProperty("restockFailed", restock.failure());
+			BenchClient.LOGGER.warn("No se pudo reabastecer: {} ({})", restock.failure(), supply.chest.chest.toShortString());
+		}
+		if (restock.taken() > 0) stuck = false;
+		restock = null;
+		finishIfDone();
+	}
+
+	/** Se anota y se pasa al siguiente. */
+	private void giveUpSupply(String why) {
+		Supply supply = supplies.removeFirst();
+		note = new JsonObject();
+		note.addProperty("restockFailed", why);
+		BenchClient.LOGGER.warn("No se pudo reabastecer: {} ({})", why, supply.chest.chest.toShortString());
+	}
+
+	private Restock.Box supplyChest(BlockPos pos, Supplies.Kind kind) {
+		Predicate<ItemStack> wanted = ConsumeTask.matches(kind);
+		return new Restock.Box() {
+			@Override
+			public boolean open() {
+				return use(pos);
+			}
+
+			@Override
+			public boolean isOpen() {
+				return mc.player.containerMenu instanceof ChestMenu;
+			}
+
+			@Override
+			public int held() {
+				return ConsumeTask.count(mc.player, kind);
+			}
+
+			@Override
+			public int find() {
+				ChestMenu menu = (ChestMenu) mc.player.containerMenu;
+				for (int slot = 0; slot < menu.getRowCount() * 9; slot++) {
+					ItemStack item = menu.getSlot(slot).getItem();
+					if (wanted.test(item) && room(item)) return slot;
+				}
+				return -1;
+			}
+
+			@Override
+			public void take(int slot) {
+				DepositTask.this.click(slot);
+			}
+
+			@Override
+			public void close() {
+				DepositTask.this.close();
+			}
+		};
+	}
+
+	/** Cabe en el inventario, aunque sea en parte. */
+	private boolean room(ItemStack item) {
+		return mc.player.getInventory().getNonEquipmentItems().stream()
+			.anyMatch(held -> held.isEmpty() || ItemStack.isSameItemSameComponents(held, item) && held.getCount() < held.getMaxStackSize());
 	}
 
 	/**
@@ -337,7 +454,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 				BenchClient.LOGGER.warn("Sin pico de recambio en los cofres tools: {}", wanted);
 			}
 		}
-		if (pendingKinds().isEmpty() && !swapPending()) finish();
+		finishIfDone();
 	}
 
 	private PickSwap.Box toolChest(BlockPos pos) {
@@ -464,7 +581,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Espera a unos pasos mientras otro tira; al quedar libre sigue el camino. */
 	private boolean queueing(Depot depot) {
 		// La mesa la pueden abrir varios a la vez: solo se espera para no empujarse en la casilla.
-		if (!toTools && depot != table && depot.category != ChestChoice.Category.LAVA || queued >= QUEUE_TICKS) return false;
+		if (!toTools && !toSupply && depot != table && depot.category != ChestChoice.Category.LAVA || queued >= QUEUE_TICKS) return false;
 		if (Math.abs(mc.player.getY() - depot.y) >= Travel.LEVEL || !mc.player.onGround()) return false;
 		double own = Math.hypot(mc.player.getX() - depot.x, mc.player.getZ() - depot.z);
 		// Ya dentro de la casilla no se aparta: se resuelve apuntando otra vez.
@@ -493,7 +610,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		// Sin poder usarla cuenta como llena: se sigue con lo que quede.
 		choice.visited(target, burn.unavailable());
 		burn = null;
-		if (pendingKinds().isEmpty() && !swapPending()) finish();
+		finishIfDone();
 	}
 
 	private IllegalStateException located(IllegalStateException error) {
@@ -507,12 +624,30 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		Set<Deposit.Kind> pending = pendingKinds();
 		toTable = false;
 		toTools = false;
+		toSupply = false;
 		// Los picos, antes que la mesa y los cofres.
 		if (!toolsDone && swapPending()) {
 			if (blocked) return false;
 			toTools = true;
 			Depot chest = tools.get(tool);
 			travel = new Travel(chest.x, chest.y, chest.z);
+			queued = 0;
+			return true;
+		}
+		// Después las pociones y la comida.
+		while (!supplies.isEmpty()) {
+			Supply supply = supplies.getFirst();
+			if (ConsumeTask.count(mc.player, supply.kind) >= supply.target) {
+				supplies.removeFirst();
+				continue;
+			}
+			if (blocked) return false;
+			if (onFoot != null && !onFoot.test(supply.chest)) {
+				giveUpSupply("sin camino al cofre");
+				continue;
+			}
+			toSupply = true;
+			travel = new Travel(supply.chest.x, supply.chest.y, supply.chest.z);
 			queued = 0;
 			return true;
 		}
@@ -559,6 +694,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		stuck = false;
 		retry = 0;
 		blocked = false;
+		supplies.clear();
 	}
 
 	private Set<Deposit.Kind> pendingKinds() {
@@ -575,12 +711,13 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	public void release() {
 		Walker.stop(mc);
 		// Al cerrar, lo que haya en la cuadrícula vuelve al inventario.
-		if (transfer != null || compact != null || swap != null) close();
+		if (transfer != null || compact != null || swap != null || restock != null) close();
 		travel = null;
 		transfer = null;
 		burn = null;
 		compact = null;
 		swap = null;
+		restock = null;
 	}
 
 	@Override
@@ -752,7 +889,9 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	private static void add(List<Deposit.Stack> stacks, int slot, ItemStack item) {
 		if (item.isEmpty()) return;
+		// La poción del servidor puede no traer `POTION_CONTENTS`.
 		Deposit.Kind kind = item.has(DataComponents.TOOL) || item.has(DataComponents.FOOD) || item.has(DataComponents.POTION_CONTENTS)
+			|| ConsumeTask.potion(item)
 			? Deposit.Kind.KEEP
 			: kindOf(item);
 		stacks.add(new Deposit.Stack(slot, kind, item.getCount()));

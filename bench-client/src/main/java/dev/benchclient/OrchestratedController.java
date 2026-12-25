@@ -9,6 +9,7 @@ import dev.benchclient.core.Flood;
 import dev.benchclient.core.Link;
 import dev.benchclient.core.Outbox;
 import dev.benchclient.core.Pace;
+import dev.benchclient.core.Supplies;
 import dev.benchclient.core.Walls;
 import dev.benchclient.core.Worker;
 import java.io.IOException;
@@ -51,6 +52,14 @@ final class OrchestratedController implements Controller {
 	private DepositTask.Depot table;
 	/** Los cofres con picos de recambio. */
 	private final List<DepositTask.Depot> tools = new ArrayList<>();
+	/** Los cofres de pociones y de comida. */
+	private final List<DepositTask.Depot> potions = new ArrayList<>();
+	private final List<DepositTask.Depot> food = new ArrayList<>();
+	private final ConsumeTask consume;
+	/** Bloques que quedan, contados como mucho una vez por segundo. */
+	private int blocksLeft;
+	private long countedAt = -20;
+	private long ticks;
 	/** La asignación que se está haciendo, y su excavación; null sin trabajo. */
 	private AssignedWork.Assignment working;
 	private LaneController lanes;
@@ -74,6 +83,41 @@ final class OrchestratedController implements Controller {
 			throw new UncheckedIOException("No se pudo leer el token o los pendientes", error);
 		}
 		work = new AssignedWork(link, System::nanoTime);
+		consume = new ConsumeTask(mc, this::status);
+		worker.add(consume);
+	}
+
+	/** Lo que necesita saber `ConsumeTask` para decidir. */
+	private Supplies.Status status() {
+		LocalPlayer player = mc.player;
+		return new Supplies.Status(situation(), ConsumeTask.hasteTicks(player), this::blocksLeft, deposit != null && deposit.wants(),
+			player.getFoodData().getFoodLevel(), player.getHealth() < player.getMaxHealth());
+	}
+
+	private Supplies.Situation situation() {
+		if (deposit != null && worker.current() == deposit) return deposit.waiting() ? Supplies.Situation.IDLE : Supplies.Situation.MOVING;
+		String activity;
+		if (mine != null && worker.current() == mine) activity = mine.activity();
+		else if (ramp != null && worker.current() == ramp) activity = ramp.activity();
+		else return Supplies.Situation.IDLE;
+		return switch (activity) {
+			case "pica", "avanza", "recoge", "pared", "rampa" -> {
+				// En la excavación, «rampa» es el viaje a un acceso.
+				if (activity.equals("rampa") && ramp == null) yield Supplies.Situation.MOVING;
+				yield working.verify() ? Supplies.Situation.REVIEW : Supplies.Situation.MINING;
+			}
+			case "repaso" -> Supplies.Situation.REVIEW;
+			case "regresa", "baja" -> Supplies.Situation.MOVING;
+			default -> Supplies.Situation.IDLE;
+		};
+	}
+
+	private int blocksLeft() {
+		if (ticks - countedAt >= 20) {
+			countedAt = ticks;
+			blocksLeft = lanes != null ? lanes.remaining(mc) : ramp != null ? ramp.remaining() : 0;
+		}
+		return blocksLeft;
 	}
 
 	@Override
@@ -83,6 +127,7 @@ final class OrchestratedController implements Controller {
 
 	@Override
 	public void tick(Minecraft mc) {
+		ticks++;
 		for (Link.Event event; (event = link.poll()) != null;) work.receive(event);
 		if (work.fatal() != null) throw new IllegalStateException("El orquestador rechaza este cliente: " + work.fatal());
 		LocalPlayer player = mc.player;
@@ -114,6 +159,8 @@ final class OrchestratedController implements Controller {
 		}
 		work.state(switch (worker.state()) {
 			case WAITING -> "WAITING_FOR_ASSIGNMENT";
+			// Comer sin asignación sigue siendo esperarla.
+			case MINING -> worker.current() == consume && working == null ? "WAITING_FOR_ASSIGNMENT" : "MINING";
 			default -> worker.state().name();
 		});
 	}
@@ -130,6 +177,7 @@ final class OrchestratedController implements Controller {
 			mine = null;
 		}
 		working = null;
+		countedAt = ticks - 20;
 	}
 
 	/** La rampa no es un sector: se baja peldaño a peldaño por fuera del área. */
@@ -324,6 +372,8 @@ final class OrchestratedController implements Controller {
 		for (DepositTask.Depot depot : depots) points.add(depot.chest());
 		if (table != null) points.add(table.chest());
 		for (DepositTask.Depot chest : tools) points.add(chest.chest());
+		for (DepositTask.Depot chest : potions) points.add(chest.chest());
+		for (DepositTask.Depot chest : food) points.add(chest.chest());
 		int minX = Integer.MAX_VALUE;
 		int minZ = Integer.MAX_VALUE;
 		int maxX = Integer.MIN_VALUE;
@@ -374,21 +424,28 @@ final class OrchestratedController implements Controller {
 			};
 			boolean crafting = storage.get("category").getAsString().equals("crafting");
 			boolean spares = storage.get("category").getAsString().equals("tools");
-			if (category == null && !crafting && !spares) continue;
+			boolean potion = storage.get("category").getAsString().equals("potions");
+			boolean meal = storage.get("category").getAsString().equals("food");
+			if (category == null && !crafting && !spares && !potion && !meal) continue;
 			BlockPos chest = position(storage.getAsJsonObject("chest"));
 			BlockPos stand = position(storage.getAsJsonObject("stand"));
 			DepositTask.Depot depot = new DepositTask.Depot(chest, stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5, category);
 			if (crafting) table = depot;
 			else if (spares) tools.add(depot);
+			else if (potion) potions.add(depot);
+			else if (meal) food.add(depot);
 			else found.add(depot);
 		}
-		if (found.isEmpty() && tools.isEmpty()) return;
+		if (found.isEmpty() && tools.isEmpty() && potions.isEmpty() && food.isEmpty()) return;
+		if (!potions.isEmpty()) consume.stocked(Supplies.Kind.POTION);
+		if (!food.isEmpty()) consume.stocked(Supplies.Kind.FOOD);
 		depots = found;
 		// La cuota se lee en cada consulta: la configuración cambia en marcha.
 		deposit = new DepositTask(mc, lanes, depots, kind -> flag(kind == Deposit.Kind.STONE ? "stoneReached" : "cobbleReached"));
 		deposit.onDelivered(work::deposited);
 		deposit.table(table);
 		deposit.tools(tools);
+		deposit.supplies(potions, food);
 		deposit.onFoot(depot -> onFoot(depot.x(), Mth.floor(depot.y()), depot.z()));
 		if (lanes != null) lanes.afterSector(() -> deposit.request("sector"));
 		worker.add(deposit);
@@ -403,6 +460,7 @@ final class OrchestratedController implements Controller {
 		if (mine != null && worker.current() == mine) return mine.activity();
 		if (ramp != null && worker.current() == ramp) return ramp.activity();
 		if (deposit != null && worker.current() == deposit) return "deposito";
+		if (worker.current() == consume) return consume.activity();
 		return work.paused() ? "pausa" : "sin objetivo";
 	}
 
@@ -416,6 +474,13 @@ final class OrchestratedController implements Controller {
 		if (working != null) tick.addProperty("assignment", working.id());
 		JsonObject note = deposit == null ? null : deposit.takeNote();
 		if (note != null) tick.add("deposit", note);
+		if (!consume.active()) return;
+		// El banco juzga con la hora de las roturas del servidor: hace falta el mismo reloj.
+		tick.addProperty("ms", System.currentTimeMillis());
+		tick.addProperty("food", mc.player.getFoodData().getFoodLevel());
+		tick.addProperty("health", mc.player.getHealth());
+		JsonObject consumed = consume.takeNote();
+		if (consumed != null) tick.add("consume", consumed);
 	}
 
 	@Override
@@ -427,6 +492,7 @@ final class OrchestratedController implements Controller {
 	public void stop(Minecraft mc) {
 		if (lanes != null) lanes.stop(mc);
 		if (mc.player != null) {
+			consume.release();
 			if (ramp != null) ramp.release();
 			Walker.stop(mc);
 			Travel.halt(mc);

@@ -1,6 +1,6 @@
 # Parte 6: pociones y comida
 
-Fecha: 2026-12-25. Cubre la especificación §12 y la parte de hambre de §16. **Diseño; nada probado todavía.** Los números son provisionales y están en un solo sitio.
+Fecha: 2026-12-25. Cubre la especificación §12 y la parte de hambre de §16. **Probado en el juego** con 1 worker ([resultados](resultados/2026-12-25-pociones-y-comida.md)). Los números son provisionales y están en un solo sitio.
 
 ## Pociones de Haste II
 
