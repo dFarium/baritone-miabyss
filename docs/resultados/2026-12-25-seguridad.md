@@ -12,7 +12,7 @@ Fecha: 2026-12-25. Cartridge con Orey 26.3, 245 ms, 2 sectores, piso de 5, cuart
 - En la retirada y en la muerte, la puerta quedó cerrada con el worker dentro.
 - La vuelta al punto de trabajo tardó 5,7 s, con el cuarto a unos 30 bloques.
 - **La calma cuenta desde que deja de haber una amenaza cerca, no desde que el mob desaparece:** en la prueba empezó a contar a los 2 s, al alejarse.
-- **Lo que llevaba el muerto no se recupera:** queda en el suelo, donde murió, y nadie va a buscarlo.
+- En el banco el muerto suelta lo que lleva y nadie va a buscarlo. En la capa prevista del servidor real se conserva el inventario (dato del usuario), y ese caso no está probado.
 - Al salir del cuarto, el worker deja la puerta abierta.
 
 ## Sin probar

@@ -33,7 +33,7 @@ También se retira con **4 corazones o menos** aunque no vea nada, y vuelve con 
 1. Se anota con el lugar y la causa, y reaparece.
 2. **Suelta su sector**, para que otro lo termine: si lo retuviera, el piso no se cerraría.
 3. Intenta llegar al cuarto seguro. Si no puede, se queda donde reapareció y avisa aparte.
-4. Lo que llevaba queda en el suelo: nadie va a buscarlo.
+4. En la capa prevista se conserva el inventario (dato del usuario, [docs/05](05-contexto-operativo.md)). Donde no se conserve, lo que llevaba queda en el suelo y nadie va a buscarlo.
 5. Queda **detenido hasta que el usuario lo reactive** desde el dashboard. Cerrar y abrir el juego no lo reactiva.
 
 ## Cómo se prueba
