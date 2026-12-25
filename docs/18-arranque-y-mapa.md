@@ -14,7 +14,7 @@ Leído en el código de [DeeperWorld](https://github.com/MineInAbyss/DeeperWorld
 
 ## Arranque desde un juego normal
 
-**Probado en el juego** sin que el banco controle al worker (`--arranque`): 2 workers con mochilas (`2026-12-25-…-arranque-x2-…`) y un cierre del juego a mitad de sector (`…-arranque-x1-…-corte`), las dos válidas. Sin probar: F8, la expulsión y volver a entrar tras un reinicio.
+**Probado en el juego** sin que el banco controle al worker (`--arranque`): 2 workers con mochilas (`2026-12-25-…-arranque-x2-…`) y un cierre del juego a mitad de sector (`…-arranque-x1-…-corte`), y un reinicio del servidor a mitad de sector (`2026-12-25-22-41-52-…-reinicio`): volvió solo y rompió otra vez a los 45 s del apagado, 30 de ellos de espera programada. Las tres válidas. Sin probar en el juego: F8, la expulsión y el cambio de mundo.
 
 1. Cada instancia tiene un archivo `config/worker.json` con la dirección del orquestador y el token que dio el dashboard al darla de alta. **Sin ese archivo el mod no hace nada.**
 2. Al entrar en el servidor se conecta solo y espera. Quien reparte el trabajo es el dashboard: hasta que se inicia el proyecto, el worker está quieto.
@@ -30,3 +30,4 @@ El servidor público tiene un proxy que, si se cae el principal, pasa a los juga
 - Si el juego cambia de servidor **dentro de la misma conexión**, el worker suelta el control y avisa en pantalla hasta pulsar F8.
 - Al volver a entrar solo, compara la huella del mundo (dimensión y semilla cifrada que manda el servidor) con la de antes. Si no coincide, hace lo mismo.
 - Dos servidores con la misma semilla no se distinguen por la huella.
+- Falsas alarmas posibles: que el servidor reconfigure la conexión sin cambiar de mundo, o caerse tras pasar por un portal. El worker se queda suelto, sin riesgo, hasta pulsar F8.

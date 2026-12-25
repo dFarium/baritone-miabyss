@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ServerEvent } from "../src/metrics.ts";
-import { evaluateOrchestrated, orchestratedTerrain, parseSectors, type AssignmentRow, type OrchestratedData, type SectorRow } from "../src/orchestrated.ts";
+import { evaluateOrchestrated, joinSummaries, orchestratedTerrain, parseSectors, type AssignmentRow, type OrchestratedData, type SectorRow } from "../src/orchestrated.ts";
 import { arena, sunken, surroundings } from "../src/terrain.ts";
 
 /** Dos pisos de un sector: caja x 448..463, y 36..42, z 0..15. */
@@ -270,4 +270,13 @@ test("rampa con fluidos: solo se tolera lo que ardió junto a la lava puesta, y 
   const cut = { ...data, test: "corte" as const, cutWorker: "W1", interrupted: true };
   assert.ok(evaluateOrchestrated(cut).motivos.includes("el corte no cayó durante la rampa"));
   assert.deepEqual(evaluateOrchestrated({ ...cut, assignments: [row(4, -1, "mine", 50, 90, { end: "expired" }), ...data.assignments] }).motivos, []);
+});
+
+test("las dos partes de un reinicio se suman, y en el suelo queda solo lo del final", () => {
+  const part = (drops: number, ground: number) => ({ ticks: 10, seconds: 1, breaks: drops, msptP95: drops, msptMax: ground,
+    drops: { "minecraft:cobblestone": drops }, ground: { "minecraft:cobblestone": ground }, despawned: {}, pickupAge: null, pickupTimer: null });
+  const whole = joinSummaries(part(5, 2), part(3, 1));
+  assert.deepEqual([whole.breaks, whole.msptP95, whole.msptMax], [8, 5, 2]);
+  assert.deepEqual(whole.drops, { "minecraft:cobblestone": 8 });
+  assert.deepEqual(whole.ground, { "minecraft:cobblestone": 1 });
 });

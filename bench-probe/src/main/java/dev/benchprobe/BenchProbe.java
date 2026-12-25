@@ -55,6 +55,19 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 		getServer().getPluginManager().registerEvents(this, this);
 	}
 
+	/** El servidor se apaga a mitad de una corrida (`--prueba=reinicio`): el resumen queda en disco para el runner. */
+	@Override
+	public void onDisable() {
+		if (run == null) return;
+		Path file = getDataPath().resolve(run.name + ".summary.json");
+		try {
+			Files.createDirectories(file.getParent());
+			Files.writeString(file, finish());
+		} catch (IOException error) {
+			getSLF4JLogger().error("No se pudo guardar {}", file, error);
+		}
+	}
+
 	@Override
 	public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
 		if (args.length == 2 && args[0].equals("start") && args[1].matches("[\\w.-]+")) {

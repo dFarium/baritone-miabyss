@@ -256,7 +256,7 @@ Nada automatizado se conecta al servidor de Mine in Abyss hasta completar los tr
 - [x] Configurar desde el dashboard el servidor de destino, el área y el depósito, con lista de servidores permitidos.
 - [ ] Que el mod acepte el servidor de destino. Hasta la tarea real, solo 127.0.0.1.
 - [x] Arrancar el worker desde un juego normal ([docs/18](docs/18-arranque-y-mapa.md)).
-- [ ] Volver solo tras un reinicio del servidor, y no trabajar si el proxy lo pasa a otro mundo.
+- [x] Volver solo tras un reinicio del servidor, y no trabajar si el proxy lo pasa a otro mundo (esto último, solo con pruebas automáticas).
 - [ ] 👤 Coordenadas del área en el mapa nuevo.
 - [x] 👤 Cuota de stone: unos 10 cofres dobles, 34.560 bloques. Todo lo demás se conserva.
 - [ ] 👤 Armar el depósito y el cuarto seguro.

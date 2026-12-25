@@ -16,7 +16,7 @@ import { chestSlotQuery, readPick, pickItem, PICK_TYPES, playerSlotQuery, restoc
 import { parseClear, type ClientTick, type ItemCounts, type PluginSummary, type ServerEvent } from "./metrics.ts";
 import { PROFILES, startNetwork } from "./network.ts";
 import { BREAD, COUNTED, foodChestCommands, HASTE_POTION, potionChestCommands, START_FOOD, type Counted, type SuppliesData } from "./supplies.ts";
-import { BASIN_DEPTH, BLOCKS, evaluateOrchestrated, interrupts, LAYER, ORCHESTRATED_TESTS, orchestratedTerrain, parseSectors, SECTOR, TOLERANCE_AFTER_MS, TOLERANCE_BEFORE_MS,
+import { BASIN_DEPTH, BLOCKS, evaluateOrchestrated, interrupts, joinSummaries, LAYER, ORCHESTRATED_TESTS, orchestratedTerrain, parseSectors, SECTOR, TOLERANCE_AFTER_MS, TOLERANCE_BEFORE_MS,
   STONES, type AssignmentRow, type OrchestratedTest, type RampData, type SectorRow, type StorageData, type WallsData } from "./orchestrated.ts";
 import { buildOrchestrator, launchSim, startStack, type Stack } from "./orchestrator-stack.ts";
 import { launch, waitForExit, type ManagedProcess } from "./process.ts";
@@ -30,7 +30,9 @@ import { parseVariant, variantDir } from "./variants.ts";
 
 /**
  * Workers con el controlador `orquestado` contra el orquestador real (docs/12).
- * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo|cofre-lleno|cofres-llenos|paredes|rampa-fluidos|sin-picos|correccion]
+ * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo|cofre-lleno|cofres-llenos|paredes|rampa-fluidos|sin-picos|correccion|reinicio]
+ * `reinicio` (con --arranque, 1 worker y dos sectores o más): a mitad del segundo sector apaga el servidor con `stop` y
+ * lo vuelve a arrancar con el mismo mundo; el worker debe volver solo y terminar.
  * `correccion` (con --deposito=2, 1 worker): a mitad del segundo sector pausa, quita el primer cofre de piedra y pone
  * otro servidor de destino: no debe romper nada y avisa una vez; al corregirlo sigue y usa el segundo cofre (docs/13).
  * [--deposito=N] [--paredes] [--compactar] [--mochilas=N]
@@ -138,6 +140,9 @@ if (test === "amenaza" || test === "inofensivo" || test === "muerte") {
   const needed = test === "muerte" ? 2 : 1;
   if (!sheltering || count !== needed || columns * rows < 2) throw new Error(`--prueba=${test} necesita --seguro, --workers=${needed} y dos sectores o más`);
 }
+if (test === "reinicio" && (!startup || count !== 1 || columns * rows * layers < 2)) {
+  throw new Error("--prueba=reinicio necesita --arranque, --workers=1 y dos sectores o más");
+}
 const supplyFlag = (name: string, least: number, most: number): number | null => {
   if (process.argv.includes(`--${name}`)) throw new Error(`--${name}=N: falta la cantidad`);
   if (flag(name) === undefined) return null;
@@ -152,7 +157,7 @@ const supplied = potions !== null || bread !== null;
 // Se juzgan enteras con los ticks del cliente; en el relevo, además, el segundo no esperaría a que se le llame.
 if (startup && (supplied || sheltering || test === "relevo")) throw new Error("--arranque no admite --pociones, --comida, --seguro ni --prueba=relevo");
 // Sin prisa se tarda bastante más.
-const seconds = Number(flag("segundos") ?? 300 + Math.ceil((potions === 0 ? 300 : 150) * columns * rows * layers / count) + (rampMode ? 15 * height : 0) + 60 * packs);
+const seconds = Number(flag("segundos") ?? 300 + Math.ceil((potions === 0 ? 300 : 150) * columns * rows * layers / count) + (rampMode ? 15 * height : 0) + 60 * packs + (test === "reinicio" ? 420 : 0));
 const terrain = orchestratedTerrain(columns, rows, height);
 const walls = test === "paredes" || process.argv.includes("--paredes");
 if (walls && rehearsal) throw new Error("--paredes es solo para el juego");
@@ -244,6 +249,8 @@ let stack: Stack | null = null;
 let memory: ReturnType<typeof watchMemory> | null = null;
 /** Comando del servidor; en el ensayo no hay servidor y no se llama. */
 const rcon = (command: string) => server!.rcon.command(command);
+/** Siempre igual: tras un reinicio se conserva el mundo, el puerto y la configuración (la contraseña de RCON cambia). */
+const launchServer = () => startServer(variant, { maxPlayers: MAX_WORKERS + 2, heap: "2G", backpacks: packsJar });
 
 /** Con `--arranque` no hay canal que avise del cierre del juego. */
 let gameLost: (error: Error) => void = () => undefined;
@@ -558,6 +565,55 @@ async function runOnce(name: string): Promise<boolean> {
     const events = Number(await orchestrator.query(`SELECT count(*) FROM events WHERE kind = 'worker_dead' AND worker_id = ${id} AND project_id = ${Number(project)}`));
     death = { worker: w.name, sheltered, reactivated, events };
   };
+  const probeFile = (file: string) => join(serverDir, "plugins", "BenchProbe", file);
+  const readEvents = async (file: string): Promise<ServerEvent[]> =>
+    (await readFile(probeFile(`${file}.jsonl`), "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l) as ServerEvent);
+  /** La primera parte de la corrida, ya cerrada por el reinicio. */
+  let restart: { readonly stopped: number; readonly summary: PluginSummary; readonly events: ServerEvent[]; readonly restored: string[] } | null = null;
+  /** Apaga el servidor y lo vuelve a arrancar. No se le dice nada al cliente: tiene que volver solo. */
+  const restartServer = async (w: Worker) => {
+    const connected = async () => (await orchestrator.api<{ name: string; connected: boolean }[]>("GET", "/workers"))
+      .some((l) => l.name === w.name && l.connected);
+    const until = async (what: string, ready: () => Promise<boolean>, limit: number) => {
+      for (const deadline = performance.now() + limit * 1_000; !done; await sleep(500)) {
+        if (await ready()) return;
+        if (performance.now() > deadline) throw new Error(`reinicio: ${w.name} no ${what} en ${limit} s`);
+      }
+    };
+    cutWorker = w.name;
+    rmSync(probeFile(`${name}.summary.json`), { force: true });
+    const stopped = Date.now();
+    await server!.stop();
+    server = null;
+    // El resumen y los eventos los deja el plugin al apagarse.
+    const summary = JSON.parse(await readFile(probeFile(`${name}.summary.json`), "utf8")) as PluginSummary;
+    // Dónde estaban el jugador y los objetos vale solo al final.
+    const events = (await readEvents(name)).filter((e) => e.type !== "ground" && e.type !== "player");
+    await until("perdió el servidor", async () => !await connected(), 30);
+    // Si la corrida ya se dio por fallida, no se abre otro servidor que nadie cerraría.
+    if (done) return;
+    server = await launchServer();
+    const reply = await rcon(`bench start ${name}-2`);
+    if (!reply.startsWith("ok")) throw new Error(`bench start: ${reply}`);
+    // Esperas de 30, 60 y 120 s, por si el servidor tarda en volver.
+    await until("volvió a entrar solo", connected, 420);
+    const restored: string[] = [];
+    const effects = await rcon(`data get entity ${w.name} active_effects`);
+    for (const [wanted, effect, command] of [[potions === null, "haste", `haste ${seconds + 600} 1`], [bread === null, "saturation", "saturation infinite 0 true"]] as const) {
+      if (!wanted || effects.includes(`minecraft:${effect}`)) continue;
+      await rcon(`effect give ${w.name} minecraft:${command}`);
+      restored.push(effect);
+    }
+    if (spares === null && await countItems(server.rcon, "minecraft:netherite_pickaxe", w.name) < picks) {
+      for (const [slot, pick] of (picks === 2 ? [SILK_PICKAXE, FORTUNE_PICKAXE] : [PICKAXE]).entries()) {
+        await rcon(`item replace entity ${w.name} hotbar.${slot} with ${pick}`);
+      }
+      restored.push("pico");
+    }
+    restart = { stopped, summary, events, restored };
+    await until("volvió a romper", async () =>
+      ((JSON.parse(await rcon("bench status")) as { players: Record<string, { breaks: number }> }).players[w.name]?.breaks ?? 0) > 0, 120);
+  };
   const inState = async (states: string) => (await orchestrator.query(`SELECT coalesce(string_agg(name, ','), '') FROM workers WHERE state IN (${states})`))
     .trim().split(",").filter(Boolean);
   const waitingSince = new Map<string, number>();
@@ -741,6 +797,14 @@ async function runOnce(name: string): Promise<boolean> {
         const due = rehearsal ? sectors.some((s) => s.status === "mining") && elapsed >= 2 : (status!.players[workers[0]!.name]?.breaks ?? 0) >= cutAt;
         if (interrupts(test) && !interruption && due) {
           console.log(`  ${test} a los ${elapsed} s`);
+          if (test === "reinicio") {
+            // Aquí y no en paralelo: con el servidor apagado este bucle no tiene a quién preguntar.
+            interruption = restartServer(workers[0]!);
+            await interruption;
+            interruptedDone = true;
+            lastChange = performance.now();
+            continue;
+          }
           interruption = (test === "corte" ? cut(workers[0]!, 0) : test === "relevo" ? takeOver()
             : test === "amenaza" || test === "inofensivo" ? expose(workers[0]!, THREAT_MODELS[test])
             : test === "muerte" ? slay(workers[0]!) : test === "correccion" ? correct(workers[0]!) : orchestrator.restart())
@@ -823,13 +887,13 @@ async function runOnce(name: string): Promise<boolean> {
     await attempt(async () => {
       await drain();
       plugin = JSON.parse(await rcon("bench stop")) as PluginSummary;
+      if (restart) plugin = joinSummaries(restart.summary, plugin);
       if (bread !== null) await rcon("difficulty peaceful");
       // El servidor conserva las reglas entre corridas.
       if (test === "muerte") await rcon("gamerule keep_inventory false");
       if (threat === null && (test === "amenaza" || test === "inofensivo")) await rcon(removeThreat);
-      const path = join(serverDir, "plugins", "BenchProbe", `${name}.jsonl`);
-      events = (await readFile(path, "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l) as ServerEvent);
-      await copyFile(path, join(dir, "server-events.jsonl"));
+      events = restart ? [...restart.events, ...await readEvents(`${name}-2`)] : await readEvents(name);
+      await writeFile(join(dir, "server-events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n") + "\n");
       left = await countSolid(server!.rcon, box);
       if (walls) {
         const open: string[] = [];
@@ -965,7 +1029,11 @@ async function runOnce(name: string): Promise<boolean> {
     metrics = { valida: false, motivos: [] as string[] };
   }
   const motivos = [...failure ? [failure.message] : [], ...metrics.motivos, ...memory && memory.lowest() < 1.5 * 2 ** 30 ? ["faltó memoria"] : []];
-  const result = { ...metrics, ...storage ? { deposito: storage } : {}, valida: motivos.length === 0, motivos, msptP95: summary?.msptP95 ?? null, msptMax: summary?.msptMax ?? null };
+  // TypeScript no sigue las asignaciones hechas dentro de las funciones.
+  const restarted = restart as { stopped: number; events: ServerEvent[]; restored: string[] } | null;
+  const resumed = restarted && events.slice(restarted.events.length).find((e) => e.type === "break" && !e.cancelled);
+  const reinicio = restarted && { segundosHastaRomper: resumed ? Math.round((resumed.ms! - restarted.stopped) / 1e3) : null, repuesto: restarted.restored };
+  const result = { ...metrics, ...reinicio && { reinicio }, ...storage ? { deposito: storage } : {}, valida: motivos.length === 0, motivos, msptP95: summary?.msptP95 ?? null, msptMax: summary?.msptMax ?? null };
   if (failure) await writeFile(join(dir, "fallo.txt"), `${failure.stack ?? failure.message}\n`);
   await writeFile(join(dir, "summary.json"), JSON.stringify(result, null, 2));
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
@@ -987,7 +1055,7 @@ try {
     await writeFile(w.token, created.token);
   }
   if (!rehearsal) {
-    [server, network] = await Promise.all([startServer(variant, { maxPlayers: MAX_WORKERS + 2, heap: "2G", backpacks: packsJar }), startNetwork()]);
+    [server, network] = await Promise.all([launchServer(), startNetwork()]);
     memory = watchMemory((free) => {
       for (const w of workers) w.game?.child.kill();
       cancel(new Error(`freno de memoria: quedan ${(free / 2 ** 30).toFixed(1)} GB libres`));

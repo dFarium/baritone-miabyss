@@ -3,7 +3,7 @@
  * servidor (`bench-probe`) y la base del orquestador, nunca con lo que diga el cliente.
  */
 import { backpackProblems, type BackpacksData } from "./backpacks.ts";
-import type { ClientTick, ItemCounts, ServerEvent } from "./metrics.ts";
+import type { ClientTick, ItemCounts, PluginSummary, ServerEvent } from "./metrics.ts";
 import { arena, PASS_HEIGHT, sunken, type Box, type Terrain, type Vec3 } from "./terrain.ts";
 import { LOOSE, ORES } from "./walls.ts";
 import { cellKey, rampCells } from "./ramp.ts";
@@ -25,11 +25,11 @@ export const BASIN_DEPTH = 20;
 export const TOLERANCE_BEFORE_MS = 100;
 export const TOLERANCE_AFTER_MS = 500;
 
-export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo", "cofre-lleno", "cofres-llenos", "paredes", "rampa-fluidos", "sin-picos", "amenaza", "inofensivo", "muerte", "correccion"] as const;
+export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo", "cofre-lleno", "cofres-llenos", "paredes", "rampa-fluidos", "sin-picos", "amenaza", "inofensivo", "muerte", "correccion", "reinicio"] as const;
 export type OrchestratedTest = typeof ORCHESTRATED_TESTS[number];
 /** Las que hacen algo a mitad de la corrida; las de cofres solo preparan el depósito. */
 export const interrupts = (test: OrchestratedTest): boolean =>
-  ["corte", "orquestador", "relevo", "amenaza", "inofensivo", "muerte", "correccion"].includes(test);
+  ["corte", "orquestador", "relevo", "amenaza", "inofensivo", "muerte", "correccion", "reinicio"].includes(test);
 /** Los dos tipos de piedra: cada uno con su cuota; valen para parchar y van a los cofres de piedra o a la lava. */
 export const STONES = ["minecraft:stone", "minecraft:cobblestone"] as const;
 const [STONE, COBBLE] = STONES;
@@ -178,6 +178,30 @@ export interface OrchestratedData {
   readonly backpacks?: BackpacksData | null;
   /** Con `--arranque` no hay ticks del cliente: lo que sale de ellos no se juzga. */
   readonly sinTicks?: boolean;
+}
+
+/**
+ * El resumen de `bench-probe` de una corrida partida en dos por un reinicio del servidor. Lo que ocurre se suma; lo que
+ * queda en el suelo es solo lo del final, porque lo de la primera parte sigue en el mundo. Edades y MSPT, lo peor.
+ */
+export function joinSummaries(first: PluginSummary, second: PluginSummary): PluginSummary {
+  const sum = (a: ItemCounts = {}, b: ItemCounts = {}): ItemCounts => {
+    const total: Record<string, number> = { ...a };
+    for (const [type, count] of Object.entries(b)) total[type] = (total[type] ?? 0) + count;
+    return total;
+  };
+  return {
+    ...second,
+    ticks: first.ticks + second.ticks,
+    seconds: first.seconds + second.seconds,
+    breaks: first.breaks + second.breaks,
+    msptP95: Math.max(first.msptP95, second.msptP95),
+    msptMax: Math.max(first.msptMax ?? 0, second.msptMax ?? 0),
+    drops: sum(first.drops, second.drops),
+    despawned: sum(first.despawned, second.despawned),
+    burned: sum(first.burned, second.burned),
+    deposited: sum(first.deposited, second.deposited),
+  };
 }
 
 export interface OrchestratedMetrics extends SuppliesMetrics, SafetyMetrics {
@@ -396,7 +420,8 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     for (const a of own.filter((a) => a.end !== "completed")) {
       // Al matar un juego su plazo vence y el sector se reparte otra vez: una sola vez y solo el suyo.
       // Al morir suelta el sector sin terminar: lo mismo, también una sola vez.
-      if ((data.test === "corte" || data.test === "relevo" || data.test === "muerte") && a.worker === data.cutWorker && extra === 0) {
+      // Con el servidor apagado, igual.
+      if ((data.test === "corte" || data.test === "relevo" || data.test === "muerte" || data.test === "reinicio") && a.worker === data.cutWorker && extra === 0) {
         extra++;
         // En el relevo, otro worker termina el sector a medias, entrando desde arriba.
         if (data.test === "relevo" && !own.some((b) => b.kind === "mine" && b.end === "completed" && b.worker !== data.cutWorker)) {

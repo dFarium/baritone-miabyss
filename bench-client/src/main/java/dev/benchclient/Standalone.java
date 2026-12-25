@@ -3,6 +3,7 @@ package dev.benchclient;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.benchclient.core.Rejoin;
 import dev.benchclient.core.WorkerFile;
+import dev.benchclient.core.WorldWatch;
 import dev.benchclient.mixin.DisconnectedScreenAccess;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -15,10 +16,12 @@ import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.network.protocol.game.CommonPlayerSpawnInfo;
 
 /**
  * El worker en un juego normal, con `config/worker.json` en vez del runner (docs/18): arranca solo al entrar, se suelta
@@ -36,6 +39,9 @@ public final class Standalone {
 	private final WorkerFile file;
 	private final String problem;
 	private final Rejoin rejoin = new Rejoin();
+	private final WorldWatch world = new WorldWatch();
+	/** Soltado porque el juego pasó a otro mundo; lo borra F8. */
+	private boolean moved;
 	private OrchestratedController controller;
 	/** Soltado con F8, o detenido por un error: hasta que se pulse F8. */
 	private boolean released;
@@ -73,7 +79,7 @@ public final class Standalone {
 		if (halting && mc.player != null) halting = !Travel.halt(mc);
 		long now = System.nanoTime() / 1_000_000;
 		Screen screen = mc.gui.screen();
-		boolean world = mc.player != null && mc.level != null && mc.gameMode != null;
+		boolean playing = mc.player != null && mc.level != null && mc.gameMode != null;
 		if (screen instanceof DisconnectedScreen disconnected && disconnected != seen) {
 			seen = disconnected;
 			stop(mc);
@@ -83,7 +89,7 @@ public final class Standalone {
 			rejoin.disconnected(code, reason.getString(), now);
 			BenchClient.LOGGER.info("Desconectado ({}): {}", code == null ? "texto literal" : code, rejoin.state());
 		}
-		if (!world) {
+		if (!playing) {
 			if (inside) {
 				inside = false;
 				stop(mc);
@@ -107,6 +113,18 @@ public final class Standalone {
 			stop(mc);
 			say(mc, "Worker detenido por un error: " + error.getMessage() + " (F8 para reintentar)");
 		}
+	}
+
+	/** Cada paquete de entrada en un mundo; el respawn y el cambio de dimensión usan otro. */
+	public void login(ClientPacketListener listener, CommonPlayerSpawnInfo spawn) {
+		if (!world.login(listener.getConnection(), spawn.dimension().identifier().toString(), spawn.seed(),
+			rejoin.state() == Rejoin.State.CONNECTING)) return;
+		Minecraft mc = Minecraft.getInstance();
+		released = true;
+		moved = true;
+		stop(mc);
+		BenchClient.LOGGER.warn("El juego pasó a otro mundo: el worker se suelta hasta pulsar F8");
+		say(mc, "Worker suelto: el juego cambió de mundo (F8 para volver a tomarlo)");
 	}
 
 	private void entered(Minecraft mc, long now) {
@@ -138,6 +156,7 @@ public final class Standalone {
 
 	private void toggle(Minecraft mc) {
 		released = !released;
+		moved = false;
 		if (released) stop(mc);
 		waited = 0;
 		settled = 0;
@@ -175,7 +194,7 @@ public final class Standalone {
 	/** El texto en pantalla, o null. */
 	private String status() {
 		if (rejoin.state() == Rejoin.State.EXPELLED) return "Worker: fuera, expulsado";
-		if (released) return "Worker: suelto (F8)";
+		if (released) return moved ? "Worker: suelto, cambió el mundo (F8)" : "Worker: suelto (F8)";
 		if (rejoin.state() == Rejoin.State.WAITING) {
 			return "Worker: volviendo a entrar en " + rejoin.secondsLeft(System.nanoTime() / 1_000_000) + " s";
 		}

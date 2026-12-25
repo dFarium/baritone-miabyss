@@ -4,6 +4,7 @@ import dev.benchclient.BenchClient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundDamageEventPacket;
+import net.minecraft.network.protocol.game.ClientboundLoginPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerCombatKillPacket;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -13,6 +14,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /** Solo lee. Al final del método ya se está en el hilo del juego. */
 @Mixin(ClientPacketListener.class)
 abstract class PacketListenerMixin {
+	@Inject(method = "handleLogin", at = @At("TAIL"))
+	private void bench$login(ClientboundLoginPacket packet, CallbackInfo ci) {
+		if (BenchClient.standalone() != null) BenchClient.standalone().login((ClientPacketListener) (Object) this, packet.commonPlayerSpawnInfo());
+	}
+
 	@Inject(method = "handleDamageEvent", at = @At("TAIL"))
 	private void bench$damage(ClientboundDamageEventPacket packet, CallbackInfo ci) {
 		var player = Minecraft.getInstance().player;
