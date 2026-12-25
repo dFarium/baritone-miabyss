@@ -16,6 +16,7 @@
 - `docs/12-mod-y-orquestador.md`: conexión del mod con el orquestador.
 - `docs/13-dashboard.md`: diseño del dashboard (parte 8).
 - `docs/14-herramientas.md`: picos, tipo de piedra y compactado (parte 6).
+- `docs/15-pociones-y-comida.md`: pociones de Haste II y comida (parte 6).
 - `docs/resultados/`: mediciones y sesiones analizadas.
 - `bench-client/`: mod que ejecuta los controladores del benchmark, incluido el propio. Solo actúa en 127.0.0.1.
 - `orchestrator/`: orquestador en .NET 10 con PostgreSQL. Pruebas desde esa carpeta: `dotnet test --solution Orchestrator.slnx`.
