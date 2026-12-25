@@ -392,11 +392,15 @@ public class RuleTests(PostgresCluster cluster)
         Assert.Equal(Reply.Rejected("stale_assignment"), await rig.Complete(worker));
     }
 
+    /// <summary>Solo las órdenes: la pausa y la reanudación mandan además la configuración.</summary>
+    private static async Task<List<Notice>> Commands(Rig rig, string action) =>
+        (await rig.Engine.ChangeStatus(rig.Project, action)).Where(n => n.Type == "CommandIssued").ToList();
+
     [Fact]
     public async Task Commands_AreRepeatedUntilAcknowledgedOrSuperseded()
     {
         await using var rig = await Rig.Create(cluster, 2);
-        var pause = await rig.Engine.ChangeStatus(rig.Project, "pause");
+        var pause = await Commands(rig, "pause");
         rig.Clock.Advance(4.9);
         Assert.Empty(await rig.Engine.CommandsToResend(rig.Workers));
         rig.Clock.Advance(0.1);
@@ -409,7 +413,7 @@ public class RuleTests(PostgresCluster cluster)
         rig.Clock.Advance(5);
         Assert.Equal(pause[1].Id, Assert.Single(await rig.Engine.CommandsToResend(rig.Workers)).Id);
 
-        var resume = await rig.Engine.ChangeStatus(rig.Project, "resume");
+        var resume = await Commands(rig, "resume");
         rig.Clock.Advance(5);
         Assert.Equal(resume.Select(n => n.Id), (await rig.Engine.CommandsToResend(rig.Workers)).Select(n => n.Id).Order());
     }
@@ -461,7 +465,7 @@ public class RuleTests(PostgresCluster cluster)
         await rig.Dispatch();
         var worker = rig.Workers[0];
 
-        var pause = await rig.Engine.ChangeStatus(rig.Project, "pause");
+        var pause = await Commands(rig, "pause");
         Assert.Equal(rig.Workers, pause.Select(n => n.WorkerId));
         Assert.Equal(Reply.Ok, await rig.Heartbeat(worker));
         await rig.Complete(worker);

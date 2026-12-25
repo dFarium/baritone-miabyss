@@ -33,7 +33,8 @@ public record TaskAcknowledgedBody;
 public record TaskProgressBody(int BlocksCleared, Position? Position = null);
 /// <summary>Clean solo tiene sentido en un repaso: false si encontró bloques u objetos valiosos.</summary>
 public record TaskCompletedBody(int BlocksCleared, bool? Clean = null);
-public record WorkerStateChangedBody(string State);
+/// <summary>Alert: un aviso al usuario, threat_persists o dead_stranded.</summary>
+public record WorkerStateChangedBody(string State, string? Alert = null);
 public record ItemCount(string Item, int Count);
 public record DepositMadeBody(long ProjectId, IReadOnlyList<ItemCount> Items);
 public record WorkerStoppedBody(string Reason);

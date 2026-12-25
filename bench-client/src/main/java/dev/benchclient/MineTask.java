@@ -99,7 +99,9 @@ final class MineTask implements Task {
 			lanes.rewatch();
 		}
 		lanes.tick(mc);
-		if (Double.isNaN(x) || Math.hypot(mc.player.getX() - x, mc.player.getZ() - z) > MOVED) mark();
+		// En el aire no: a un punto de trabajo sin suelo no se puede volver.
+		if (mc.player.onGround() && (Double.isNaN(x) || Math.hypot(mc.player.getX() - x, mc.player.getZ() - z) > MOVED
+			|| Math.abs(mc.player.getY() - y) >= Travel.LEVEL)) mark();
 	}
 
 	private boolean noPick() {
@@ -118,7 +120,8 @@ final class MineTask implements Task {
 	@Override
 	public void release() {
 		// A medio volver se conserva el punto al que iba.
-		if (travel == null) mark();
+		// Una emergencia lo suelta aunque esté cayendo: entonces vale el último punto pisado.
+		if (travel == null && mc.player.onGround()) mark();
 		travel = null;
 		// Suelta las teclas y, ante una emergencia, también el bloque a medias.
 		lanes.stop(mc);

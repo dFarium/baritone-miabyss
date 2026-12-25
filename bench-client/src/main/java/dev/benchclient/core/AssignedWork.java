@@ -70,6 +70,10 @@ public final class AssignedWork {
 	private Long progressed;
 	private String state;
 	private String fatal;
+	private long workerId;
+	/** Murió: no trabaja hasta que el usuario lo reactive. */
+	private boolean dead;
+	private boolean reactivated;
 
 	public AssignedWork(Port port, LongSupplier clock) {
 		this.port = port;
@@ -96,6 +100,7 @@ public final class AssignedWork {
 		JsonObject body = welcome.body();
 		selfStopNanos = (long) (body.getAsJsonObject("timings").get("selfStopSeconds").getAsDouble() * 1e9);
 		config = body.getAsJsonObject("config");
+		if (body.has("workerId")) workerId = body.get("workerId").getAsLong();
 		paused = config != null && config.get("projectStatus").getAsString().equals("paused");
 		closed.addAll(welcome.closed());
 		Assignment given = null;
@@ -138,6 +143,13 @@ public final class AssignedWork {
 				acknowledge(id);
 				return;
 			}
+			case "reactivate" -> {
+				// Se confirma ya: detrás puede venir el trabajo nuevo.
+				if (dead) reactivated = true;
+				dead = false;
+				acknowledge(id);
+				return;
+			}
 			case "stop" -> {
 				next = null;
 				if (current != null) drop("stop");
@@ -166,6 +178,12 @@ public final class AssignedWork {
 		dropping = null;
 		progressed = null;
 		if (current == null) return;
+		// Un reparto que ya venía en camino al morir se devuelve.
+		if (dead) {
+			stopped("dead", current.id, current.generation);
+			close();
+			return;
+		}
 		port.holding(current.id, current.generation);
 		port.send("TaskAcknowledged", new JsonObject(), current.id, current.generation);
 	}
@@ -192,13 +210,62 @@ public final class AssignedWork {
 		expire();
 		if (!still) return;
 		if (dropping != null) {
-			JsonObject body = new JsonObject();
-			body.addProperty("reason", dropping);
-			port.send("WorkerStopped", body, current.id, current.generation);
+			stopped(dropping, current.id, current.generation);
 			close();
 		}
 		commands.forEach(this::acknowledge);
 		commands.clear();
+	}
+
+	private void stopped(String reason, Long assignment, Integer generation) {
+		JsonObject body = new JsonObject();
+		body.addProperty("reason", reason);
+		port.send("WorkerStopped", body, assignment, generation);
+	}
+
+	/** El worker murió: avisa enseguida, con o sin asignación, y suelta el sector. */
+	public void die() {
+		dead = true;
+		reactivated = false;
+		next = null;
+		if (current == null) {
+			stopped("dead", null, null);
+			return;
+		}
+		stopped("dead", current.id, current.generation);
+		close();
+	}
+
+	/** Ya estaba muerto al abrir el juego: se avisó entonces. */
+	public void restoreDead() {
+		dead = true;
+	}
+
+	public boolean dead() {
+		return dead;
+	}
+
+	/** True una sola vez tras la orden de reactivación. */
+	public boolean takeReactivation() {
+		boolean taken = reactivated;
+		reactivated = false;
+		return taken;
+	}
+
+	public long workerId() {
+		return workerId;
+	}
+
+	public boolean projectPaused() {
+		return config != null && config.get("projectStatus").getAsString().equals("paused");
+	}
+
+	/** Un aviso al usuario que no es un cambio de estado. */
+	public void alert(String alert) {
+		JsonObject body = new JsonObject();
+		body.addProperty("state", state == null ? "WAITING_FOR_ASSIGNMENT" : state);
+		body.addProperty("alert", alert);
+		port.send("WorkerStateChanged", body, null, null);
 	}
 
 	/** Entrega la asignación. `clean` solo en un repaso; si no, null. */

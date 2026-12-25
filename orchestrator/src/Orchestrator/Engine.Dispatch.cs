@@ -35,7 +35,7 @@ public sealed partial class Engine
             var ids = connected.ToArray();
             var idle = (await db.Workers
                     .Where(w => ids.Contains(w.Id)
-                                && w.State != "DEAD" && w.State != "WAITING_FOR_OPERATOR" && w.State != "ERROR"
+                                && w.DeadAt == null && w.State != "DEAD" && w.State != "WAITING_FOR_OPERATOR" && w.State != "ERROR"
                                 && !db.Assignments.Any(a => a.WorkerId == w.Id && a.EndedAt == null))
                     .OrderBy(w => w.Id)
                     .Select(w => new { w.Id, w.LastLayer, w.LastIx, w.LastIz })

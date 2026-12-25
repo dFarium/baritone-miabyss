@@ -19,6 +19,7 @@ import { BASIN_DEPTH, BLOCKS, evaluateOrchestrated, interrupts, LAYER, ORCHESTRA
   STONES, type AssignmentRow, type OrchestratedTest, type RampData, type SectorRow, type StorageData, type WallsData } from "./orchestrated.ts";
 import { buildOrchestrator, launchSim, startStack, type Stack } from "./orchestrator-stack.ts";
 import { launch, waitForExit, type ManagedProcess } from "./process.ts";
+import { inRoom, removeThreat, safeRoom, summonThreat, THREAT_MODELS, THREAT_SECONDS, type SafetyData } from "./safe.ts";
 import { findJava, startServer, type BenchServer } from "./server.ts";
 import { gameCommand, MAX_WORKERS } from "./team.ts";
 import { countSolid, fill, parseTest, prepareTerrain, prepareWorld, TOP_Y, volume, type Vec3 } from "./terrain.ts";
@@ -51,6 +52,11 @@ import { parseVariant, variantDir } from "./variants.ts";
  * `rampa-fluidos` (con --rampa=excavar, 1 worker y --alto=16 o más): pone en roca pegada a la rampa agua y lava, al
  * lado y encima, y quita un apoyo. `corte` con --rampa=excavar mata el juego a la mitad de las roturas de la rampa.
  * `relevo` (con --workers=2): W2 no recibe trabajo hasta que, cortado W1, su sector a medias queda libre.
+ * `--seguro` (con `--deposito` y sin `--rampa`): cuarto seguro junto al nicho, con puerta y un sitio por worker (docs/16).
+ * `amenaza` e `inofensivo` (con --seguro y 1 worker): a mitad del segundo sector aparece 20 s el modelo de un mob sobre
+ * el worker; del primero debe retirarse y volver tras 30 s de calma, y al segundo no debe hacerle caso.
+ * `muerte` (con --seguro y 2 workers): se mata a W1 a mitad de su sector; W2 termina, W1 acaba en el cuarto sin
+ * trabajar y el banco lo reactiva por la API.
  * Con --ensayo no abre Minecraft: usa `SimMain` como cliente, para probar el montaje.
  */
 const count = Number(flag("workers") ?? 1);
@@ -109,6 +115,13 @@ const stoneChests = Math.ceil(Math.min(kept, columns * rows * SECTOR * SECTOR * 
 if (chestsPerCategory && chestsPerCategory < stoneChests) throw new Error(`--deposito=${chestsPerCategory} no basta para la piedra de esta área: hacen falta ${stoneChests}`);
 if (test === "cofre-lleno" && chestsPerCategory < 2) throw new Error("--prueba=cofre-lleno necesita --deposito=2 o más");
 if (test === "cofres-llenos" && !chestsPerCategory) throw new Error("--prueba=cofres-llenos necesita --deposito=N");
+const sheltering = process.argv.includes("--seguro");
+if (sheltering && !chestsPerCategory) throw new Error("--seguro necesita --deposito=N");
+if (sheltering && rampMode) throw new Error("--seguro solo está resuelto sin --rampa");
+if (test === "amenaza" || test === "inofensivo" || test === "muerte") {
+  const needed = test === "muerte" ? 2 : 1;
+  if (!sheltering || count !== needed || columns * rows < 2) throw new Error(`--prueba=${test} necesita --seguro, --workers=${needed} y dos sectores o más`);
+}
 const supplyFlag = (name: string, least: number, most: number): number | null => {
   if (process.argv.includes(`--${name}`)) throw new Error(`--${name}=N: falta la cantidad`);
   if (flag(name) === undefined) return null;
@@ -144,7 +157,7 @@ const SIM_SECTOR_SECONDS = 6;
 const SIM_REOPEN_SECONDS = 16;
 
 const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
-const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}${RAMP.side === "north" ? "" : `-${RAMP.side}`}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}${picks === 2 ? "-2p" : ""}${quota !== null ? `-q${quota}` : ""}${secondQuota !== null ? `-c${secondQuota}` : ""}${compacting ? "-compactar" : ""}${spares !== null ? `-recambio${spares}` : ""}${potions !== null ? `-pociones${potions}` : ""}${bread !== null ? `-comida${bread}` : ""}`);
+const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}${RAMP.side === "north" ? "" : `-${RAMP.side}`}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}${picks === 2 ? "-2p" : ""}${quota !== null ? `-q${quota}` : ""}${secondQuota !== null ? `-c${secondQuota}` : ""}${compacting ? "-compactar" : ""}${sheltering ? "-seguro" : ""}${spares !== null ? `-recambio${spares}` : ""}${potions !== null ? `-pociones${potions}` : ""}${bread !== null ? `-comida${bread}` : ""}`);
 const tokens = join(session, "tokens");
 await mkdir(tokens, { recursive: true });
 const removeTokens = () => rmSync(tokens, { recursive: true, force: true });
@@ -266,9 +279,12 @@ async function runOnce(name: string): Promise<boolean> {
     steps = (await orchestrator.api<{ config: { ramp: Vec3[] } }>("GET", `/projects/${probe.id}`)).config.ramp;
   }
   const consumables = [...potions !== null ? ["potions" as const] : [], ...bread !== null ? ["food" as const] : []];
-  const niche = !chestsPerCategory ? null
+  const depot = !chestsPerCategory ? null
     : rampMode ? rampNiche(box, steps, chestsPerCategory, station, compacting, spares !== null, consumables)
     : nicheSite(box, chestsPerCategory, station, compacting, spares !== null, consumables);
+  const safe = sheltering ? safeRoom(box, count) : null;
+  // El cuarto se talla y se prepara con el nicho; sus huecos tampoco son pared.
+  const niche = depot && safe ? { ...depot, carve: [...depot.carve, ...safe.carve], setup: [...depot.setup, ...safe.setup] } : depot;
   /** Lo que no es pared: la puerta o el nicho del depósito y la rampa. */
   const openings = [...niche?.carve ?? [], ...rampBoxes(steps)];
   const fluids = test === "rampa-fluidos" ? rampFluids(box, steps, niche?.carve) : null;
@@ -291,6 +307,7 @@ async function runOnce(name: string): Promise<boolean> {
         const reply = await rcon(command);
         if (!reply.startsWith("Changed the block")) throw new Error(`${command}: ${reply}`);
       }
+      if (safe && !/^Test passed/i.test(await rcon(`execute if block ${safe.door.x} ${safe.door.y} ${safe.door.z} minecraft:oak_door`))) throw new Error("No quedó puesta la puerta del cuarto seguro");
       const stone = niche.chests.filter((c) => c.category === "stone");
       const filled = test === "cofre-lleno" ? fillerCommands(stone[0]!, 2) : test === "cofres-llenos" ? stone.flatMap((c) => fillerCommands(c)) : [];
       for (const command of filled) {
@@ -307,6 +324,14 @@ async function runOnce(name: string): Promise<boolean> {
         ...bread !== null ? foodChestCommands(niche.food!, bread) : []]) {
         const reply = await rcon(command);
         if (!reply.startsWith("Replaced")) throw new Error(`No se pudo llenar el cofre de consumibles: ${reply}`);
+      }
+    }
+    if (test === "muerte") {
+      // Reaparece dentro del nicho, desde donde llega a pie al cuarto; los picos no se sueltan.
+      for (const [command, expected] of [["gamerule keep_inventory true", "true"],
+        [`spawnpoint ${workers[0]!.name} ${box.min.x + 1} ${box.min.y} ${box.min.z - 3}`, "Set"]] as const) {
+        const reply = await rcon(command);
+        if (!reply.includes(expected)) throw new Error(`${command}: ${reply}`);
       }
     }
     // En pacífico el hambre no baja.
@@ -345,6 +370,8 @@ async function runOnce(name: string): Promise<boolean> {
       ...niche.tools ? [{ category: "tools", chest: niche.tools.chest, stand: niche.tools.stand }] : [],
       ...niche.potions ? [{ category: "potions", chest: niche.potions.chest, stand: niche.potions.stand }] : [],
       ...niche.food ? [{ category: "food", chest: niche.food.chest, stand: niche.food.stand }] : [],
+      // Del sitio seguro solo cuenta `stand`.
+      ...(safe?.stands ?? []).map((stand) => ({ category: "safe", chest: stand, stand })),
     ] || undefined,
     stoneQuota: stoneQuota ?? undefined,
     cobbleQuota: cobbleQuota ?? undefined,
@@ -353,6 +380,12 @@ async function runOnce(name: string): Promise<boolean> {
     // La puerta, el nicho y la rampa no son pared: si no, el worker los tapiaría.
     openings: openings.length > 0 ? openings : undefined,
   });
+
+  if (safe) {
+    const { config } = await orchestrator.api<{ config: { storage: { category: string }[] } }>("GET", `/projects/${project}`);
+    const declared = config.storage.filter((s) => s.category === "safe").length;
+    if (declared !== safe.stands.length) throw new Error(`El orquestador tiene ${declared} sitios seguros y se declararon ${safe.stands.length}`);
+  }
 
   /** Fallos de los clientes: su aviso de error o su cierre. */
   let clientFail: (error: Error) => void;
@@ -390,6 +423,60 @@ async function runOnce(name: string): Promise<boolean> {
   const removed = workers.map((): Record<string, number> => ({}));
   let waited: { worker: string; seconds: number } | null = null;
   let pickWait: PicksData["waited"] = null;
+  let threat: SafetyData["threat"] = null;
+  let death: SafetyData["death"] = null;
+  let doorClosed: SafetyData["doorClosed"] = null;
+  const position = async (w: Worker): Promise<[number, number, number]> => {
+    const reply = await rcon(`data get entity ${w.name} Pos`);
+    const found = /\[(-?[\d.]+)d, (-?[\d.]+)d, (-?[\d.]+)d\]/.exec(reply);
+    if (!found) throw new Error(`No se pudo leer la posición: ${reply}`);
+    return [Number(found[1]), Number(found[2]), Number(found[3])];
+  };
+  /** Pone el modelo de un mob a la vista del worker y lo quita pasado un rato. */
+  const expose = async (w: Worker, model: string) => {
+    const command = summonThreat(await position(w), model);
+    const from = Date.now();
+    const reply = await rcon(command);
+    if (!reply.startsWith("Summoned")) throw new Error(`${command}: ${reply}`);
+    await sleep(THREAT_SECONDS * 1_000);
+    const removed = await rcon(removeThreat);
+    if (!removed.startsWith("Killed")) throw new Error(`${removeThreat}: ${removed}`);
+    threat = { from, to: Date.now() };
+    if (test === "amenaza") doorClosed = await shut(w, 25_000);
+  };
+  /** Con el worker ya dentro, la puerta tiene que quedar cerrada. */
+  const shut = async (w: Worker, limit: number) => {
+    const { x, y, z } = safe!.door;
+    for (const deadline = Date.now() + limit; !done && Date.now() < deadline; await sleep(500)) {
+      if (inRoom(safe!.room, await position(w)) && /^Test passed/i.test(await rcon(`execute if block ${x} ${y} ${z} minecraft:oak_door[open=false]`))) return true;
+    }
+    return false;
+  };
+  const slay = async (w: Worker) => {
+    cutWorker = w.name;
+    const reply = await rcon(`kill ${w.name}`);
+    if (!reply.startsWith("Killed")) throw new Error(`kill ${w.name}: ${reply}`);
+  };
+  /** Con el piso ya cerrado: el muerto tiene que estar en el cuarto y volver a estar disponible al reactivarlo. */
+  const revive = async (w: Worker) => {
+    const poll = async (ready: () => Promise<boolean>, limit: number) => {
+      for (const deadline = performance.now() + limit; !done;) {
+        if (await ready()) return true;
+        if (performance.now() > deadline) break;
+        await sleep(500);
+      }
+      return false;
+    };
+    const sheltered = await poll(async () => inRoom(safe!.room, await position(w)), 60_000);
+    doorClosed = await shut(w, 10_000);
+    // `w.name` es W1, puesto por el propio banco.
+    const id = Number(await orchestrator.query(`SELECT id FROM workers WHERE name = '${w.name}'`));
+    await orchestrator.api("POST", `/workers/${id}/reactivate`);
+    const reactivated = await poll(async () => Number(await orchestrator.query(
+      `SELECT count(*) FROM workers WHERE id = ${id} AND dead_at IS NULL AND state <> 'DEAD'`)) === 1, 30_000);
+    const events = Number(await orchestrator.query(`SELECT count(*) FROM events WHERE kind = 'worker_dead' AND worker_id = ${id} AND project_id = ${Number(project)}`));
+    death = { worker: w.name, sheltered, reactivated, events };
+  };
   const inState = async (states: string) => (await orchestrator.query(`SELECT coalesce(string_agg(name, ','), '') FROM workers WHERE state IN (${states})`))
     .trim().split(",").filter(Boolean);
   const waitingSince = new Map<string, number>();
@@ -553,7 +640,9 @@ async function runOnce(name: string): Promise<boolean> {
         const due = rehearsal ? sectors.some((s) => s.status === "mining") && elapsed >= 2 : (status!.players[workers[0]!.name]?.breaks ?? 0) >= cutAt;
         if (interrupts(test) && !interruption && due) {
           console.log(`  ${test} a los ${elapsed} s`);
-          interruption = (test === "corte" ? cut(workers[0]!, 0) : test === "relevo" ? takeOver() : orchestrator.restart())
+          interruption = (test === "corte" ? cut(workers[0]!, 0) : test === "relevo" ? takeOver()
+            : test === "amenaza" || test === "inofensivo" ? expose(workers[0]!, THREAT_MODELS[test])
+            : test === "muerte" ? slay(workers[0]!) : orchestrator.restart())
             .then(() => { interruptedDone = true; }, (error: unknown) => { interruptionError = error; });
         }
         if (elapsed % 20 === 0) console.log(`  ${elapsed} s | ${sectors.filter((s) => s.status === "verified").length}/${sectors.length} verificados, ${sectors.filter((s) => s.status === "mining" || s.status === "verifying").length} en curso | roturas ${Object.values(status?.players ?? {}).reduce((sum, p) => sum + p.breaks, 0)}`);
@@ -579,6 +668,7 @@ async function runOnce(name: string): Promise<boolean> {
     }
     await interruption;
     if (interruptionError) throw interruptionError;
+    if (test === "muerte") await revive(workers[0]!);
     // Las últimas roturas y objetos siguen en camino; con consumibles, además, puede estar comiendo.
     await sleep(supplied ? 5_000 : 2_000);
   };
@@ -635,6 +725,9 @@ async function runOnce(name: string): Promise<boolean> {
       await drain();
       plugin = JSON.parse(await rcon("bench stop")) as PluginSummary;
       if (bread !== null) await rcon("difficulty peaceful");
+      // El servidor conserva las reglas entre corridas.
+      if (test === "muerte") await rcon("gamerule keep_inventory false");
+      if (threat === null && (test === "amenaza" || test === "inofensivo")) await rcon(removeThreat);
       const path = join(serverDir, "plugins", "BenchProbe", `${name}.jsonl`);
       events = (await readFile(path, "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l) as ServerEvent);
       await copyFile(path, join(dir, "server-events.jsonl"));
@@ -755,7 +848,7 @@ async function runOnce(name: string): Promise<boolean> {
 
   const summary = plugin as PluginSummary | null;
   const data = {
-    box, test, supplies: supplyData as SuppliesData | null, picks: pickData as PicksData | null, storage: storage as StorageData | null, walls: repaired as WallsData | null, ramp: ramp as RampData | null, cutWorker, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
+    box, test, safety: safe ? { room: safe.room, threat: threat as SafetyData["threat"], doorClosed, death: death as SafetyData["death"] } : null, supplies: supplyData as SuppliesData | null, picks: pickData as PicksData | null, storage: storage as StorageData | null, walls: repaired as WallsData | null, ramp: ramp as RampData | null, cutWorker, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
     drops: summary?.drops ?? {}, collected: collected as ItemCounts, ground: summary?.ground ?? {}, despawned: summary?.despawned ?? {},
     workers: await Promise.all(workers.map(async (w, i) => ({ name: w.name, ticks: (await Promise.all(tickFiles[i]!.map(readTicks))).flat() }))),
   };
@@ -771,7 +864,7 @@ async function runOnce(name: string): Promise<boolean> {
   if (failure) await writeFile(join(dir, "fallo.txt"), `${failure.stack ?? failure.message}\n`);
   await writeFile(join(dir, "summary.json"), JSON.stringify(result, null, 2));
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
-    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, picos: picks, cuota: quota, cuotaCobble: secondQuota, compactar: compacting, recambio: spares, pociones: potions, comida: bread, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
+    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, picos: picks, cuota: quota, cuotaCobble: secondQuota, compactar: compacting, recambio: spares, seguro: sheltering, pociones: potions, comida: bread, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
     topeSegundos: seconds, toleranciaMs: { antes: TOLERANCE_BEFORE_MS, despues: TOLERANCE_AFTER_MS }, artefactos: hashes,
   }, null, 2));
   const line = `${name}: ${result.valida ? "válida" : `DESCARTADA: ${motivos.join("; ")}`}`;

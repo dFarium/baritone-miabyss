@@ -204,6 +204,21 @@ try {
   await page.waitForTimeout(200);
   expected = null;
 
+  // Muerte y reactivación: el worker dado de alta a mano avisa de que murió
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws/worker`, { headers: { Authorization: `Bearer ${token}` } });
+  await new Promise((done, fail) => Object.assign(socket, { onopen: done, onerror: fail }));
+  const say = (seq, type, body) => socket.send(JSON.stringify({ v: 1, id: `muerte-${seq}`, seq, type, body }));
+  say(1, 'WorkerRegistered', { clientVersion: 'recorrido' });
+  say(2, 'WorkerStopped', { reason: 'dead' });
+  const manual = page.locator('.workers tbody tr', { hasText: 'manual' });
+  await until('el worker muerto se ve como tal', async () => (await manual.textContent()).includes('Muerto'));
+  await until('aviso de muerte', () => page.locator('.alerts', { hasText: 'manual murió' }).isVisible());
+  await shot('5-muerto', false);
+  await button('Reactivar manual').click();
+  await until('reactivado, sin el botón', async () => (await button('Reactivar manual').count()) === 0);
+  socket.close();
+  await until('vuelve a figurar desconectado', async () => (await manual.getAttribute('data-connected')) === 'false');
+
   // Desconectar uno
   const before = await rows(true).count();
   tell('desconectar 2');

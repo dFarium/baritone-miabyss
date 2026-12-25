@@ -73,10 +73,13 @@ export interface Worker {
   sector?: SectorRef | null;
   blocks?: number | null;
   sectorBlocks?: number | null;
+  /** Murió y no recibe trabajo hasta que se le reactive. */
+  dead: boolean;
 }
 
 export interface Alert {
-  kind: 'quota_reached' | 'rework' | 'repeated_rework' | 'lease_expired' | 'worker_disconnected' | 'WAITING_FOR_OPERATOR';
+  kind: 'quota_reached' | 'rework' | 'repeated_rework' | 'lease_expired' | 'worker_disconnected' | 'WAITING_FOR_OPERATOR'
+    | 'worker_dead' | 'threat_persists' | 'dead_stranded';
   workerId?: number | null;
   layer?: number | null;
   sector?: SectorRef | null;

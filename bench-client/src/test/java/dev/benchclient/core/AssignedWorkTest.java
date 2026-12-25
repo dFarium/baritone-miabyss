@@ -59,6 +59,34 @@ class AssignedWorkTest {
 	}
 
 	@Test
+	void alMorirSueltaElSectorYNoTomaOtroHastaQueLoReactiven() {
+		welcome(null);
+		assign(5);
+		work.die();
+		assertNull(work.assignment());
+		assertNull(held);
+		assertEquals(List.of("TaskAcknowledged 5", "WorkerStopped 5"), sent);
+		// Un reparto que venía en camino se devuelve sin empezarlo.
+		assign(6);
+		assertNull(work.assignment());
+		assertEquals("WorkerStopped 6", sent.getLast());
+		command(9, "resume");
+		assertTrue(work.dead());
+		command(10, "reactivate");
+		assertTrue(!work.dead() && work.takeReactivation() && !work.takeReactivation());
+		assertEquals("CommandAcknowledged", sent.getLast());
+		assign(7);
+		assertNotNull(work.assignment());
+	}
+
+	@Test
+	void sinAsignacionLaMuerteTambienSeAvisa() {
+		welcome(null);
+		work.die();
+		assertEquals(List.of("WorkerStopped"), sent);
+	}
+
+	@Test
 	void aLosSieteSegundosDelUltimoEnvioConfirmadoSeSueltaYSoloAvisaAlParar() {
 		welcome(null);
 		assign(5);

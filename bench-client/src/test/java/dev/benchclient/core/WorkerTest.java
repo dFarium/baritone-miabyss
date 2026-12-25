@@ -97,6 +97,21 @@ class WorkerTest {
 	}
 
 	@Test
+	void laEmergenciaNoEsperaAQueLaOtraPuedaSoltarseYTambienActuaEnPausa() {
+		worker.add(mining);
+		tick();
+		mining.canYield = false;
+		Fake safety = new Fake("huye", Task.Priority.EMERGENCY);
+		worker.add(safety);
+		assertEquals(List.of("suelta excava", "toma huye", "huye"), tick());
+		worker.pause();
+		assertEquals(List.of("huye"), tick());
+		safety.wants = false;
+		assertEquals(List.of("suelta huye"), tick());
+		assertEquals(Worker.State.PAUSED, worker.state());
+	}
+
+	@Test
 	void nadieActuaHastaQueLaSoltadaTermineDeFrenar() {
 		worker.add(mining);
 		tick();

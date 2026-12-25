@@ -17,7 +17,10 @@ export interface ClientTick {
   readonly order?: string;
   /** Un viaje al depósito empieza (motivo y casillas libres) o termina el traspaso (montones). */
   readonly deposit?: { readonly reason?: string; readonly free?: number; readonly stacks?: number; readonly burned?: number; readonly picks?: number };
-  /** Solo con pociones o comida en juego: reloj de pared, hambre, vida y lo consumido o que faltó. */
+  /** Retirada, vuelta, muerte o reactivación del tick en que ocurre (docs/16). */
+  readonly safety?: { readonly retreat?: string; readonly back?: boolean; readonly distance?: number; readonly calmSeconds?: number;
+    readonly died?: { readonly cause: string; readonly x: number; readonly y: number; readonly z: number }; readonly reactivated?: boolean };
+  /** Reloj de pared: con pociones o comida en juego (con hambre, vida y lo consumido o que faltó) o durante una retirada. */
   readonly ms?: number;
   readonly food?: number;
   readonly health?: number;

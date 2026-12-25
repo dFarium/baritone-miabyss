@@ -37,7 +37,8 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 10. ~~Dos picos y una cuota por tipo de piedra ([docs/14](docs/14-herramientas.md))~~ (hecho, con 1 worker).
 11. ~~Compactar minerales y recambio de picos~~ (hechos) ([docs/14](docs/14-herramientas.md)).
 12. ~~Pociones y comida ([docs/15](docs/15-pociones-y-comida.md))~~ (hechas, con 1 worker).
-13. Seguridad con cuarto seguro ([docs/16](docs/16-seguridad.md)); después, mochilas.
+13. ~~Seguridad con cuarto seguro ([docs/16](docs/16-seguridad.md))~~ (hecha, con mobs simulados).
+14. Mochilas.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -183,11 +184,12 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [x] Suministro desde un cofre `tools`; los repara el usuario. El área gasta unos 296 picos de netherite.
 
 ### Seguridad (§16)
-- [ ] ThreatMonitor: pasivos, dóciles, hostiles y desconocidos, sin fiarse del tipo vanilla.
-- [ ] Retirada inmediata al cuarto seguro, sin combate, y vuelta automática cuando la zona esté despejada, con umbrales contra oscilaciones.
-- [ ] Alerta si la amenaza dura más de 5 minutos.
-- [ ] Muerte: registrar, reaparecer, ir al cuarto seguro, avisar y quedar detenido hasta que el usuario lo reactive (confirmado el 2026-12-25).
-- [ ] Salud, hambre, caídas, maldición y física de Cartridge.
+- [x] ThreatMonitor: pasivos, dóciles, hostiles y desconocidos, sin fiarse del tipo vanilla.
+- [x] Retirada inmediata al cuarto seguro, sin combate, y vuelta automática cuando la zona esté despejada, con umbrales contra oscilaciones.
+- [x] Alerta si la retirada dura más de 5 minutos (solo con prueba automática).
+- [x] Muerte: registrar, reaparecer, ir al cuarto seguro, avisar y quedar detenido hasta que el usuario lo reactive (confirmado el 2026-12-25).
+- [ ] Probar en el juego la retirada por poca vida y comer en el cuarto. [Resultados](docs/resultados/2026-12-25-seguridad.md).
+- [ ] Caídas, maldición y física de Cartridge.
 - [ ] Probar la hipótesis del techo: con roca a menos de 20 bloques por encima no deberían aparecer mobs (docs/03 §8).
 
 **Terminada cuando** un worker completa una pasada entera sin intervención.

@@ -139,5 +139,11 @@ public static class OrchestratorApp
         app.MapPost("/workers", async (CreateWorkerRequest request, Engine engine) =>
             Results.Json(await engine.CreateWorker(request.Name), statusCode: 201));
         app.MapGet("/workers", (Engine engine, WorkerHub hub) => engine.ListWorkers(hub.Connected));
+        app.MapPost("/workers/{id:long}/reactivate", async (long id, Engine engine, WorkerHub hub) =>
+        {
+            await hub.Send(await engine.Reactivate(id));
+            await hub.Dispatch();
+            return await engine.ListWorkers(hub.Connected);
+        });
     }
 }

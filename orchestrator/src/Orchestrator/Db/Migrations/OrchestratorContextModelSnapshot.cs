@@ -139,7 +139,7 @@ namespace Orchestrator.Db.Migrations
 
                     b.ToTable("commands", null, t =>
                         {
-                            t.HasCheckConstraint("commands_kind_check", "kind IN ('pause','resume','stop')");
+                            t.HasCheckConstraint("commands_kind_check", "kind IN ('pause','resume','stop','reactivate')");
                         });
                 });
 
@@ -656,7 +656,7 @@ namespace Orchestrator.Db.Migrations
 
                     b.ToTable("storage_locations", null, t =>
                         {
-                            t.HasCheckConstraint("storage_locations_category_check", "category IN ('stone','valuables','potions','food','tools','lava','crafting')");
+                            t.HasCheckConstraint("storage_locations_category_check", "category IN ('stone','valuables','potions','food','tools','lava','crafting','safe')");
                         });
                 });
 
@@ -672,6 +672,10 @@ namespace Orchestrator.Db.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset?>("DeadAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("dead_at");
 
                     b.Property<int?>("LastIx")
                         .HasColumnType("integer")

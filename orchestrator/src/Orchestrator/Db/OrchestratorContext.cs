@@ -129,6 +129,7 @@ public sealed class OrchestratorContext(DbContextOptions<OrchestratorContext> op
             e.Property(x => x.LastSeenAt).HasColumnName("last_seen_at");
             e.Property(x => x.ProgressSavedAt).HasColumnName("progress_saved_at");
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.Property(x => x.DeadAt).HasColumnName("dead_at");
             e.HasAlternateKey(x => x.Name).HasName("workers_name_key");
             e.HasAlternateKey(x => x.TokenHash).HasName("workers_token_hash_key");
         });
@@ -177,7 +178,7 @@ public sealed class OrchestratorContext(DbContextOptions<OrchestratorContext> op
         {
             e.ToTable("commands", t =>
             {
-                t.HasCheckConstraint("commands_kind_check", "kind IN ('pause','resume','stop')");
+                t.HasCheckConstraint("commands_kind_check", "kind IN ('pause','resume','stop','reactivate')");
             });
             e.HasKey(x => x.Id).HasName("commands_pkey");
             e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
@@ -238,7 +239,7 @@ public sealed class OrchestratorContext(DbContextOptions<OrchestratorContext> op
         {
             e.ToTable("storage_locations", t =>
             {
-                t.HasCheckConstraint("storage_locations_category_check", "category IN ('stone','valuables','potions','food','tools','lava','crafting')");
+                t.HasCheckConstraint("storage_locations_category_check", "category IN ('stone','valuables','potions','food','tools','lava','crafting','safe')");
             });
             e.HasKey(x => x.Id).HasName("storage_locations_pkey");
             e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();

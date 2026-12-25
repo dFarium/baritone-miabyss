@@ -6,7 +6,7 @@ import java.util.List;
 
 /** Elige una sola tarea por tick: así nunca hay dos moviendo al jugador. Ver docs/07-base-worker.md. */
 public final class Worker {
-	public enum State { MINING, NAVIGATING, DEPOSITING, WAITING, WAITING_FOR_OPERATOR, PAUSED }
+	public enum State { MINING, NAVIGATING, DEPOSITING, WAITING, WAITING_FOR_OPERATOR, PAUSED, RETREATING, WAITING_FOR_SAFETY, DEAD }
 
 	private final List<Task> tasks = new ArrayList<>();
 	private Task current;

@@ -108,7 +108,8 @@ public sealed partial class Engine
 
                 // Una orden nueva deja sin efecto las que aún no se habían confirmado.
                 DateTimeOffset? now = Now;
-                await db.Commands.Where(c => c.AcknowledgedAt == null && c.SupersededAt == null)
+                // La reactivación es de un worker, no del proyecto: sigue en pie.
+                await db.Commands.Where(c => c.AcknowledgedAt == null && c.SupersededAt == null && c.Kind != "reactivate")
                     .ExecuteUpdateAsync(s => s.SetProperty(c => c.SupersededAt, now));
                 if (action == "start")
                 {
@@ -121,13 +122,42 @@ public sealed partial class Engine
                     .ToList();
                 db.Commands.AddRange(commands);
                 await db.SaveChangesAsync();
-                return commands.Select(c => CommandNotice(c.Id, c.WorkerId, action, projectId)).ToList();
+                var notices = commands.Select(c => CommandNotice(c.Id, c.WorkerId, action, projectId)).ToList();
+                // Con la configuración los workers saben que la pausa es del proyecto y van a esperar al cuarto seguro.
+                if (action != "stop")
+                {
+                    project.Status = to;
+                    notices.AddRange(await ConfigNotices(db, project, $"{action}-{Now.UtcTicks}"));
+                }
+                return notices;
             });
         }
         catch (Exception e) when (UniqueViolation(e) is not null)
         {
             throw new ApiException(409, "ya hay otro proyecto en marcha o en pausa");
         }
+    }
+
+    /// <summary>El usuario devuelve al trabajo a un worker que murió.</summary>
+    public async Task<List<Notice>> Reactivate(long workerId)
+    {
+        return await database.InTransaction(async db =>
+        {
+            var project = await LockActiveProject(db) ?? await db.Projects.OrderByDescending(p => p.Id).FirstOrDefaultAsync();
+            var revived = await db.Workers.Where(w => w.Id == workerId && w.DeadAt != null)
+                .ExecuteUpdateAsync(s => s.SetProperty(w => w.DeadAt, (DateTimeOffset?)null));
+            if (revived == 0)
+                throw await db.Workers.AnyAsync(w => w.Id == workerId)
+                    ? new ApiException(409, "el worker no está detenido por una muerte")
+                    : new ApiException(404, "no existe el worker");
+            await AddEvent(db, "worker_reactivated", project?.Id, workerId);
+            // Sin ningún proyecto no hay orden que mandar; solo puede pasar si nunca trabajó.
+            if (project is null) return new List<Notice>();
+            var command = new Command { ProjectId = project.Id, WorkerId = workerId, Kind = "reactivate", CreatedAt = Now, SentAt = Now };
+            db.Commands.Add(command);
+            await db.SaveChangesAsync();
+            return [CommandNotice(command.Id, workerId, command.Kind, project.Id)];
+        });
     }
 
     private static Notice CommandNotice(long id, long workerId, string command, long projectId) =>
@@ -210,7 +240,8 @@ public sealed partial class Engine
             var project = await FindProject(db, projectId) ?? throw new ApiException(404, "no existe el proyecto");
             var layers = await ReadLayers(db, projectId);
             var alerts = await ReadAlerts(db.Events
-                .Where(e => e.ProjectId == projectId && (e.Kind == "repeated_rework" || e.Kind == "quota_reached" || e.Kind == "WAITING_FOR_OPERATOR"))
+                .Where(e => e.ProjectId == projectId && (e.Kind == "repeated_rework" || e.Kind == "quota_reached" || e.Kind == "WAITING_FOR_OPERATOR"
+                    || e.Kind == "worker_dead" || e.Kind == "threat_persists" || e.Kind == "dead_stranded"))
                 .OrderBy(e => e.Id));
             return new ProjectView(project.Id, project.Name, project.Status, await Config(db, project), layers, alerts);
         });

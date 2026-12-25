@@ -8,7 +8,8 @@ public static class Planner
 {
     private const int MaxOpenings = 256;
     const int MaxSectors = 100_000;
-    private static readonly string[] Categories = ["stone", "valuables", "potions", "food", "tools", "lava", "crafting"];
+    private static readonly string[] Categories = ["stone", "valuables", "potions", "food", "tools", "lava", "crafting", "safe"];
+    private const int MaxSafeSpots = 8;
 
     /// <summary>De arriba hacia abajo; el último piso se queda con lo que sobre.</summary>
     public static IEnumerable<LayerPlan> Layers(Box box, int height)
@@ -104,6 +105,10 @@ public static class Planner
         if (crafting.Count > 1) errors.Add("storage: como mucho una mesa de trabajo");
         if (crafting.Any(s => s is { Chest: { } table, Stand: { } stand } && stand == table))
             errors.Add("storage: el punto donde pararse no puede ser la casilla de la mesa de trabajo");
+
+        // El cuarto seguro: cada entrada es un sitio donde esperar, `stand`; `chest` no se usa.
+        if ((request.Storage ?? []).Count(s => s?.Category == "safe") > MaxSafeSpots)
+            errors.Add($"storage: como mucho {MaxSafeSpots} sitios en el cuarto seguro");
 
         var openings = request.Openings ?? [];
         if (openings.Count > MaxOpenings) errors.Add($"openings: como mucho {MaxOpenings}");

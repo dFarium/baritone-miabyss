@@ -1,0 +1,240 @@
+package dev.benchclient;
+
+import com.google.gson.JsonObject;
+import dev.benchclient.core.Task;
+import dev.benchclient.core.Threats;
+import dev.benchclient.core.Worker;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * La retirada al cuarto seguro ante una amenaza, la espera ahí sin trabajo y la vuelta tras morir
+ * (docs/16-seguridad.md). Tiene prioridad de emergencia: no espera a que la otra tarea pueda soltarse.
+ */
+final class SafetyTask implements Task {
+	/** Sin asignación o con el proyecto en pausa más de esto, se va a esperar al cuarto. */
+	private static final int STANDBY_TICKS = 100;
+	/** El camino al cuarto se mira como mucho una vez por segundo. */
+	private static final int CHECK_TICKS = 20;
+	/** Si Baritone no encontró camino, no se insiste enseguida: cada intento quitaría el control a la excavación. */
+	private static final int RETRY_TICKS = 200;
+	/** Tras reaparecer, los trozos del mundo tardan en llegar. */
+	private static final int STRANDED_TICKS = 60;
+	private static final double THERE = 0.6;
+	/** Cada cuánto se mira si quedó abierta la puerta del cuarto. */
+	private static final int DOOR_TICKS = 20;
+
+	/** Lo que necesita saber de quien la usa. `spot` es el sitio propio en el cuarto, o null sin cuarto declarado. */
+	record Context(Supplier<DepositTask.Depot> spot, Predicate<DepositTask.Depot> onFoot, BooleanSupplier dead,
+		BooleanSupplier idle, BooleanSupplier paused, BooleanSupplier others, BooleanSupplier hungry, BooleanSupplier working, Consumer<String> alert) {}
+
+	private final Minecraft mc;
+	private final Context context;
+	private final ThreatMonitor monitor;
+	private final Threats.Alarm alarm = new Threats.Alarm();
+	private Travel travel;
+	private long ticks;
+	private long checked = -CHECK_TICKS;
+	private long blockedUntil;
+	private boolean reachable;
+	/** Hay una amenaza en este tick. */
+	private boolean threatened;
+	/** Cuándo se puede volver a tocar la puerta. */
+	private long doorAt;
+	private int idleTicks;
+	private int deadTicks;
+	private boolean strandedSaid;
+	private JsonObject note;
+
+	SafetyTask(Minecraft mc, Context context) {
+		this.mc = mc;
+		this.context = context;
+		monitor = new ThreatMonitor(mc);
+	}
+
+	boolean retreating() {
+		return alarm.active();
+	}
+
+	/** Quieta, sin nada a medias: se puede confirmar una orden o soltar un sector. */
+	boolean standing() {
+		return travel == null && mc.player.onGround();
+	}
+
+	/** Lo que hay que anotar en el tick, una sola vez. */
+	JsonObject takeNote() {
+		JsonObject taken = note;
+		note = null;
+		return taken;
+	}
+
+	/** Olvida la retirada en curso y lo que llevaba contado tras morir. */
+	void died() {
+		alarm.reset();
+		travel = null;
+		deadTicks = 0;
+		blockedUntil = 0;
+		strandedSaid = false;
+	}
+
+	@Override
+	public Priority priority() {
+		return Priority.EMERGENCY;
+	}
+
+	@Override
+	public void observe() {
+		ticks++;
+		LocalPlayer player = mc.player;
+		boolean dead = context.dead().getAsBoolean();
+		idleTicks = context.idle().getAsBoolean() ? idleTicks + 1 : 0;
+		int hurtBy = BenchClient.takeHurtBy();
+		if (!dead) watch(player, hurtBy);
+		boolean wanted = dead || alarm.active() || idleTicks >= STANDBY_TICKS;
+		if (!wanted) {
+			checked = ticks - CHECK_TICKS;
+			return;
+		}
+		DepositTask.Depot spot = context.spot().get();
+		if (ticks - checked >= CHECK_TICKS && player.onGround()) {
+			checked = ticks;
+			reachable = spot != null && (there(spot) || ticks >= blockedUntil && context.onFoot().test(spot));
+		}
+		if (!dead) {
+			deadTicks = 0;
+		} else if (++deadTicks > STRANDED_TICKS && !strandedSaid && (spot == null || !reachable)) {
+			strandedSaid = true;
+			BenchClient.LOGGER.warn("Muerto y sin camino al cuarto seguro: se queda donde está");
+			context.alert().accept("dead_stranded");
+		}
+	}
+
+	private void watch(LocalPlayer player, int hurtBy) {
+		Threats.Sighting seen = monitor.look();
+		// El daño de un jugador no es un mob; un atacante que el cliente no conoce, sí.
+		boolean hit = hurtBy >= 0 && hurtBy != player.getId() && !(mc.level.getEntity(hurtBy) instanceof Player);
+		threatened = seen != null || hit;
+		boolean was = alarm.active();
+		boolean persists = alarm.tick(threatened, player.getHealth(), context.working().getAsBoolean());
+		if (alarm.active() != was) {
+			note = new JsonObject();
+			if (was) {
+				note.addProperty("back", true);
+				BenchClient.LOGGER.info("Sin amenazas: vuelve al trabajo");
+			} else {
+				String cause = seen != null ? seen.mob() : hit ? "daño" : "vida baja";
+				note.addProperty("retreat", cause);
+				if (seen != null) note.addProperty("distance", seen.distance());
+				note.addProperty("calmSeconds", alarm.calmNeeded() / 20);
+				checked = ticks - CHECK_TICKS;
+				BenchClient.LOGGER.warn("Amenaza ({}): retirada", cause);
+				if (context.spot().get() == null) BenchClient.LOGGER.warn("Sin cuarto seguro declarado: espera quieto");
+			}
+		}
+		if (persists) context.alert().accept("threat_persists");
+	}
+
+	@Override
+	public boolean wants() {
+		if (context.dead().getAsBoolean()) return true;
+		DepositTask.Depot spot = context.spot().get();
+		// Sin cuarto se queda quieto; sin camino sigue excavando, que es lo que le abre la salida.
+		if (alarm.active()) {
+			// Ya a salvo y sin nada cerca cede para comer: sin hambre cubierta la vida no vuelve.
+			if (spot != null && there(spot) && !threatened && context.hungry().getAsBoolean()) return false;
+			return spot == null || reachable;
+		}
+		return spot != null && reachable && idleTicks >= STANDBY_TICKS && !context.others().getAsBoolean();
+	}
+
+	@Override
+	public boolean canYield() {
+		return mc.player.onGround();
+	}
+
+	@Override
+	public Worker.State state() {
+		if (context.dead().getAsBoolean()) return Worker.State.DEAD;
+		if (alarm.active()) return travel != null ? Worker.State.RETREATING : Worker.State.WAITING_FOR_SAFETY;
+		if (travel != null) return Worker.State.NAVIGATING;
+		return context.paused().getAsBoolean() ? Worker.State.PAUSED : Worker.State.WAITING;
+	}
+
+	@Override
+	public void take() {
+		Walker.stop(mc);
+		travel = null;
+	}
+
+	@Override
+	public void tick() {
+		Walker.stop(mc);
+		DepositTask.Depot spot = context.spot().get();
+		if (spot == null || !reachable) return;
+		if (travel == null) {
+			if (there(spot)) {
+				closeDoor(mc.player);
+				return;
+			}
+			travel = new Travel(spot.x(), spot.y(), spot.z());
+		}
+		try {
+			if (travel.tick(mc, null)) travel = null;
+		} catch (IllegalStateException error) {
+			BenchClient.LOGGER.warn("Sin camino al cuarto seguro: {}", error.getMessage());
+			travel = null;
+			reachable = false;
+			blockedUntil = ticks + RETRY_TICKS;
+		}
+	}
+
+	/**
+	 * Baritone abre las puertas de madera y no las cierra. La cierra uno solo, el más cercano: dos clics a la vez la
+	 * volverían a abrir. Con alguien en el hueco se espera.
+	 */
+	private void closeDoor(LocalPlayer player) {
+		if (ticks < doorAt) return;
+		doorAt = ticks + DOOR_TICKS;
+		for (BlockPos pos : BlockPos.betweenClosed(player.blockPosition().offset(-4, 0, -4), player.blockPosition().offset(4, 0, 4))) {
+			BlockState state = mc.level.getBlockState(pos);
+			if (!(state.getBlock() instanceof DoorBlock door) || !door.type().canOpenByHand() || !state.getValue(DoorBlock.OPEN)) continue;
+			Vec3 at = Vec3.atBottomCenterOf(pos);
+			double own = player.position().distanceTo(at);
+			boolean leave = mc.level.players().stream().anyMatch(other -> other != player
+				&& (other.position().distanceTo(at) < 1.5 || other.position().distanceTo(at) < own));
+			BlockHitResult hit = leave ? null : Miner.aim(player, pos.immutable());
+			if (hit == null) continue;
+			Miner.look(player, hit.getLocation());
+			mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
+			return;
+		}
+	}
+
+	private boolean there(DepositTask.Depot spot) {
+		LocalPlayer player = mc.player;
+		return player.onGround() && Math.hypot(spot.x() - player.getX(), spot.z() - player.getZ()) < THERE
+			&& Math.abs(spot.y() - player.getY()) < Travel.LEVEL;
+	}
+
+	@Override
+	public void release() {
+		Walker.stop(mc);
+		travel = null;
+	}
+
+	@Override
+	public boolean released() {
+		return Travel.halt(mc);
+	}
+}

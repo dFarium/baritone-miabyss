@@ -296,10 +296,14 @@ public sealed partial class Engine
 
     private async Task<Reply> Stopped(OrchestratorContext db, long workerId, Envelope m)
     {
-        Protocol.Read<WorkerStoppedBody>(m.Body);
+        var body = Protocol.Read<WorkerStoppedBody>(m.Body);
+        var projectId = m.Assignment is null ? null : await ProjectOfAssignment(db, m.Assignment);
+        if (projectId is not null) await LockProject(db, projectId.Value);
+        // La muerte vale aunque la asignación ya no sea suya: se anota antes de mirarla.
+        if (body.Reason == "dead")
+            await MarkDead(db, workerId, projectId ?? (await LockActiveProject(db))?.Id);
         if (m.Assignment is null) return Reply.Ok;
-        if (await ProjectOfAssignment(db, m.Assignment) is not { } projectId) return Reply.Rejected("stale_assignment");
-        await LockProject(db, projectId);
+        if (projectId is null) return Reply.Rejected("stale_assignment");
         DateTimeOffset? now = Now;
         var ended = await Fence(db, workerId, m)
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.EndedAt, now).SetProperty(a => a.EndReason, "stopped"));
@@ -309,10 +313,23 @@ public sealed partial class Engine
         return Reply.Ok;
     }
 
+    /// <summary>Una sola alerta por muerte; una reactivación que aún no llegó ya no vale.</summary>
+    private async Task MarkDead(OrchestratorContext db, long workerId, long? projectId)
+    {
+        DateTimeOffset? now = Now;
+        var marked = await db.Workers.Where(w => w.Id == workerId && w.DeadAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(w => w.DeadAt, now));
+        if (marked == 0) return;
+        await db.Commands.Where(c => c.WorkerId == workerId && c.Kind == "reactivate" && c.AcknowledgedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.SupersededAt, now));
+        await AddEvent(db, "worker_dead", projectId, workerId);
+    }
+
     private async Task<Reply> StateChanged(OrchestratorContext db, long workerId, long sessionId, Envelope m)
     {
         var body = Protocol.Read<WorkerStateChangedBody>(m.Body);
-        if (!WorkerStates.All.Contains(body.State)) return Reply.Rejected("invalid_message");
+        if (!WorkerStates.All.Contains(body.State) || body.Alert is not (null or "threat_persists" or "dead_stranded"))
+            return Reply.Rejected("invalid_message");
         // Un estado que llega tarde no pisa al más nuevo de la misma sesión.
         long? session = sessionId;
         const string waiting = "WAITING_FOR_OPERATOR";
@@ -326,6 +343,14 @@ public sealed partial class Engine
                 .SetProperty(w => w.StateSeq, m.Seq));
         if (changed == 1 && body.State == waiting && !alreadyWaiting)
             await AddEvent(db, waiting, await Active(db).Select(p => (long?)p.Id).FirstOrDefaultAsync(), workerId);
+        if (body.Alert is { } alert)
+        {
+            // Atrapado tras morir se avisa una vez por muerte, aunque el juego se reinicie y lo repita.
+            var repeated = alert == "dead_stranded" && await db.Events.AnyAsync(e => e.Kind == alert && e.WorkerId == workerId
+                && db.Workers.Any(w => w.Id == workerId && e.CreatedAt >= w.DeadAt));
+            if (!repeated)
+                await AddEvent(db, alert, await Active(db).Select(p => (long?)p.Id).FirstOrDefaultAsync(), workerId);
+        }
         return Reply.Ok;
     }
 

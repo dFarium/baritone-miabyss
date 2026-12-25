@@ -38,6 +38,7 @@ public sealed partial class Engine
                 // Sin un estado informado no se muestra el valor de relleno de la tabla.
                 State = w.StateSession != null ? w.State : null,
                 w.LastSeenAt,
+                w.DeadAt,
                 Task = a!.Kind,
                 Layer = (int?)a!.Sector.Layer.Number,
                 Ix = (int?)a!.Sector.Ix,
@@ -49,14 +50,16 @@ public sealed partial class Engine
                       * (a.Sector.Layer.MaxY - a.Sector.Layer.MinY + 1)),
             }).ToListAsync();
         var workers = rows.Select(r => new DashboardWorker(r.Id, r.Name, connected.Contains(r.Id),
-            connected.Contains(r.Id) ? r.State : null, r.LastSeenAt, r.Task, r.Layer,
+            // Muerto se ve aunque su juego esté cerrado: sigue detenido.
+            r.DeadAt != null ? "DEAD" : connected.Contains(r.Id) ? r.State : null, r.LastSeenAt, r.Task, r.Layer,
             r.Ix is { } ix && r.Iz is { } iz ? new SectorRef(ix, iz) : null,
             // Cero es que aún no ha informado de nada.
-            r.Blocks == 0 ? null : r.Blocks, r.SectorBlocks)).ToList();
+            r.Blocks == 0 ? null : r.Blocks, r.SectorBlocks, r.DeadAt != null)).ToList();
 
         var events = db.Events.Where(e => e.Kind == "quota_reached" || e.Kind == "rework" || e.Kind == "repeated_rework"
                                           || e.Kind == "lease_expired" || e.Kind == "worker_disconnected"
-                                          || e.Kind == "WAITING_FOR_OPERATOR");
+                                          || e.Kind == "WAITING_FOR_OPERATOR"
+                                          || e.Kind == "worker_dead" || e.Kind == "threat_persists" || e.Kind == "dead_stranded");
         if (project is null)
             events = events.Where(e => e.ProjectId == null);
         else

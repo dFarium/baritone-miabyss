@@ -18,6 +18,16 @@ public final class BenchClient implements ClientModInitializer {
 	/** El worker está bebiendo o comiendo: el juego no debe soltar el objeto. */
 	public static boolean holdingUse;
 
+	/** La entidad que causó el último daño propio, o −1; y el mensaje de la muerte, o null. */
+	public static int hurtBy = -1;
+	public static String died;
+
+	static int takeHurtBy() {
+		int taken = hurtBy;
+		hurtBy = -1;
+		return taken;
+	}
+
 	private static Control control;
 	private static Run run;
 	private static boolean ready;

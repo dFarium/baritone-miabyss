@@ -10,6 +10,7 @@ import dev.benchclient.core.Link;
 import dev.benchclient.core.Outbox;
 import dev.benchclient.core.Pace;
 import dev.benchclient.core.Supplies;
+import dev.benchclient.core.Task;
 import dev.benchclient.core.Walls;
 import dev.benchclient.core.Worker;
 import java.io.IOException;
@@ -20,9 +21,13 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * El worker que obedece al orquestador: excava o repasa el sector asignado y, sin asignación vigente, no rompe
@@ -56,6 +61,15 @@ final class OrchestratedController implements Controller {
 	private final List<DepositTask.Depot> potions = new ArrayList<>();
 	private final List<DepositTask.Depot> food = new ArrayList<>();
 	private final ConsumeTask consume;
+	private final SafetyTask safety;
+	/** Los sitios del cuarto seguro; vacía sin cuarto. */
+	private List<DepositTask.Depot> safes = List.of();
+	/** Existe mientras el worker está muerto: así cerrar el juego no lo reactiva. */
+	private final Path deadFile;
+	/** Lo de la muerte que toca anotar en un tick. */
+	private JsonObject deathNote;
+	/** Hasta cuándo no se vuelve a pedir la reaparición. */
+	private long respawnAt;
 	/** Bloques que quedan, contados como mucho una vez por segundo. */
 	private int blocksLeft;
 	private long countedAt = -20;
@@ -79,12 +93,26 @@ final class OrchestratedController implements Controller {
 			Outbox outbox = new Outbox(Path.of(message.get("state").getAsString()));
 			link = new Link(message.get("server").getAsString(), token, "0.1.0", outbox, System::nanoTime,
 				Link.Timing.DEFAULT, BenchClient.LOGGER::warn);
+			Path state = Path.of(message.get("state").getAsString());
+			deadFile = state.resolveSibling(state.getFileName() + ".dead");
 		} catch (IOException error) {
 			throw new UncheckedIOException("No se pudo leer el token o los pendientes", error);
 		}
 		work = new AssignedWork(link, System::nanoTime);
 		consume = new ConsumeTask(mc, this::status);
 		worker.add(consume);
+		if (Files.exists(deadFile)) work.restoreDead();
+		safety = new SafetyTask(mc, new SafetyTask.Context(this::safeSpot, depot -> onFoot(depot.x(), Mth.floor(depot.y()), depot.z()),
+			work::dead, () -> work.config() != null && (working == null || work.projectPaused()), work::paused,
+			() -> !work.paused() && (consume.wants() || deposit != null && deposit.wants()),
+			() -> consume.wants() && consume.priority() == Task.Priority.HEALTH,
+			() -> worker.current() != null && (worker.current() == mine || worker.current() == ramp), work::alert));
+		worker.add(safety);
+	}
+
+	/** El sitio propio en el cuarto, siempre el mismo; null sin cuarto. */
+	private DepositTask.Depot safeSpot() {
+		return safes.isEmpty() ? null : safes.get((int) Math.floorMod(work.workerId(), (long) safes.size()));
 	}
 
 	/** Lo que necesita saber `ConsumeTask` para decidir. */
@@ -131,15 +159,27 @@ final class OrchestratedController implements Controller {
 		for (Link.Event event; (event = link.poll()) != null;) work.receive(event);
 		if (work.fatal() != null) throw new IllegalStateException("El orquestador rechaza este cliente: " + work.fatal());
 		LocalPlayer player = mc.player;
-		work.update(worker.idle() && player.onGround() && player.getDeltaMovement().horizontalDistance() < STILL);
+		if (work.takeReactivation()) reactivate();
+		if ((BenchClient.died != null || player.isDeadOrDying()) && !work.dead()) die(player);
+		BenchClient.died = null;
+		if (player.isDeadOrDying()) {
+			respawn(player);
+			return;
+		}
+		if (mc.gui.screen() instanceof DeathScreen) mc.gui.setScreen(null);
+		// Esperando en el cuarto se está tan quieto como sin tarea.
+		boolean quiet = worker.idle() || worker.current() == safety && safety.standing();
+		work.update(quiet && player.onGround() && player.getDeltaMovement().horizontalDistance() < STILL);
+		readSafes();
 
 		// Antes de cada tick de la excavación: sin asignación vigente se suelta aquí mismo.
 		AssignedWork.Assignment given = work.assignment();
 		if (working != null && (given == null || given.id() != working.id())) drop();
-		if (given != null && working == null) begin(given);
+		// De camino al cuarto no se planea la entrada al sector; sin camino, sí: excavar abre la salida.
+		if (given != null && working == null && !(safety.retreating() && worker.current() == safety)) begin(given);
 		addDeposit();
 
-		if (work.paused()) worker.pause();
+		if (work.paused() || work.dead()) worker.pause();
 		else worker.resume();
 		worker.observe();
 		worker.tick();
@@ -157,12 +197,54 @@ final class OrchestratedController implements Controller {
 		} else if (ramp != null && work.progressDue()) {
 			work.progress(Math.max(0, initial - ramp.remaining()), player.getBlockX(), player.getBlockY(), player.getBlockZ());
 		}
-		work.state(switch (worker.state()) {
+		work.state(work.dead() ? "DEAD" : switch (worker.state()) {
 			case WAITING -> "WAITING_FOR_ASSIGNMENT";
 			// Comer sin asignación sigue siendo esperarla.
 			case MINING -> worker.current() == consume && working == null ? "WAITING_FOR_ASSIGNMENT" : "MINING";
 			default -> worker.state().name();
 		});
+	}
+
+	/** Anota dónde y de qué, suelta el sector y deja de trabajar. */
+	private void die(LocalPlayer player) {
+		JsonObject death = new JsonObject();
+		death.addProperty("cause", BenchClient.died == null ? "desconocida" : BenchClient.died);
+		death.addProperty("x", player.getBlockX());
+		death.addProperty("y", player.getBlockY());
+		death.addProperty("z", player.getBlockZ());
+		BenchClient.LOGGER.warn("El worker murió y queda detenido: {}", death);
+		try {
+			Files.writeString(deadFile, death.toString());
+		} catch (IOException error) {
+			BenchClient.LOGGER.warn("No se pudo guardar la muerte", error);
+		}
+		worker.halt();
+		if (working != null) drop();
+		work.die();
+		safety.died();
+		deathNote = new JsonObject();
+		deathNote.add("died", death);
+	}
+
+	private void respawn(LocalPlayer player) {
+		worker.halt();
+		Walker.stop(mc);
+		Travel.halt(mc);
+		work.state("DEAD");
+		if (ticks < respawnAt) return;
+		respawnAt = ticks + 40;
+		player.respawn();
+	}
+
+	private void reactivate() {
+		try {
+			Files.deleteIfExists(deadFile);
+		} catch (IOException error) {
+			BenchClient.LOGGER.warn("No se pudo borrar la marca de muerte", error);
+		}
+		BenchClient.LOGGER.info("Reactivado por el usuario");
+		deathNote = new JsonObject();
+		deathNote.addProperty("reactivated", true);
 	}
 
 	private void drop() {
@@ -357,7 +439,7 @@ final class OrchestratedController implements Controller {
 			public boolean open(int x, int y, int z) {
 				// Lo de fuera de la zona de trabajo cuenta como pared: por ahí no hay camino que interese.
 				return x >= around.minX() && x <= around.maxX() && z >= around.minZ() && z <= around.maxZ()
-					&& !solid(new BlockPos(x, y, z));
+					&& passable(new BlockPos(x, y, z));
 			}
 		});
 	}
@@ -374,6 +456,7 @@ final class OrchestratedController implements Controller {
 		for (DepositTask.Depot chest : tools) points.add(chest.chest());
 		for (DepositTask.Depot chest : potions) points.add(chest.chest());
 		for (DepositTask.Depot chest : food) points.add(chest.chest());
+		for (DepositTask.Depot spot : safes) points.add(spot.chest());
 		int minX = Integer.MAX_VALUE;
 		int minZ = Integer.MAX_VALUE;
 		int maxX = Integer.MIN_VALUE;
@@ -406,8 +489,28 @@ final class OrchestratedController implements Controller {
 		return mc.level.hasChunkAt(feet) && solid(feet.below()) && !solid(feet) && !solid(feet.above());
 	}
 
+	/** Una puerta de madera o de valla cerrada también se cruza: Baritone la abre. */
+	private boolean passable(BlockPos pos) {
+		BlockState state = mc.level.getBlockState(pos);
+		return state.getBlock() instanceof DoorBlock door && door.type().canOpenByHand() || state.getBlock() instanceof FenceGateBlock
+			|| !solid(pos);
+	}
+
 	private boolean solid(BlockPos pos) {
 		return !mc.level.getBlockState(pos).getCollisionShape(mc.level, pos).isEmpty();
+	}
+
+	/** Los sitios `safe` salen de la configuración; el cofre no importa, solo dónde pararse. */
+	private void readSafes() {
+		if (!safes.isEmpty() || work.config() == null) return;
+		List<DepositTask.Depot> found = new ArrayList<>();
+		for (JsonElement entry : work.config().getAsJsonArray("storage")) {
+			JsonObject storage = entry.getAsJsonObject();
+			if (!storage.get("category").getAsString().equals("safe")) continue;
+			BlockPos stand = position(storage.getAsJsonObject("stand"));
+			found.add(new DepositTask.Depot(stand, stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5, ChestChoice.Category.STONE));
+		}
+		safes = found;
 	}
 
 	/** El depósito sale de la configuración, que llega con la bienvenida. */
@@ -461,6 +564,8 @@ final class OrchestratedController implements Controller {
 		if (ramp != null && worker.current() == ramp) return ramp.activity();
 		if (deposit != null && worker.current() == deposit) return "deposito";
 		if (worker.current() == consume) return consume.activity();
+		if (work.dead()) return "muerto";
+		if (worker.current() == safety) return safety.retreating() ? "retirada" : "en el cuarto";
 		return work.paused() ? "pausa" : "sin objetivo";
 	}
 
@@ -474,6 +579,11 @@ final class OrchestratedController implements Controller {
 		if (working != null) tick.addProperty("assignment", working.id());
 		JsonObject note = deposit == null ? null : deposit.takeNote();
 		if (note != null) tick.add("deposit", note);
+		JsonObject safe = deathNote != null ? deathNote : safety.takeNote();
+		deathNote = null;
+		if (safe != null) tick.add("safety", safe);
+		// El banco juzga la reacción y las roturas con el reloj del servidor.
+		if (safe != null || safety.retreating()) tick.addProperty("ms", System.currentTimeMillis());
 		if (!consume.active()) return;
 		// El banco juzga con la hora de las roturas del servidor: hace falta el mismo reloj.
 		tick.addProperty("ms", System.currentTimeMillis());
@@ -493,6 +603,7 @@ final class OrchestratedController implements Controller {
 		if (lanes != null) lanes.stop(mc);
 		if (mc.player != null) {
 			consume.release();
+			safety.release();
 			if (ramp != null) ramp.release();
 			Walker.stop(mc);
 			Travel.halt(mc);

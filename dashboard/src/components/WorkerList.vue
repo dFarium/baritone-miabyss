@@ -13,6 +13,8 @@ const name = ref('');
 const created = ref<{ name: string; token: string } | null>(null);
 const copied = ref(false);
 const { busy, error, run } = useAction();
+const revive = useAction();
+const reactivate = (w: Worker) => revive.run(() => api('POST', `/workers/${w.id}/reactivate`));
 
 async function add() {
   copied.value = false;
@@ -48,7 +50,10 @@ const task = (w: Worker) => (w.task ? (w.task === 'mine' ? 'Excavar' : 'Repasar'
                 <span aria-hidden="true">{{ w.connected ? '●' : '✕' }}</span> {{ w.connected ? 'Conectado' : 'Desconectado' }}
               </span>
             </td>
-            <td data-label="Estado">{{ workerState(w.state) }}</td>
+            <td data-label="Estado">
+              {{ workerState(w.state) }}
+              <button v-if="w.dead" :disabled="revive.busy.value" :aria-label="`Reactivar ${w.name}`" @click="reactivate(w)">Reactivar</button>
+            </td>
             <td data-label="Sector">
               <template v-if="w.sector">{{ task(w) }} {{ w.layer! < 0 ? 'Rampa' : `${sectorName(w.sector)} · ${layerName(w.layer!)}` }}</template>
               <span v-else class="muted">ninguno</span>
@@ -66,6 +71,7 @@ const task = (w: Worker) => (w.task ? (w.task === 'mine' ? 'Excavar' : 'Repasar'
       </table>
     </div>
     <p v-else class="muted">Todavía no hay ninguno dado de alta.</p>
+    <p v-if="revive.error.value" class="error" role="alert">{{ revive.error.value }}</p>
 
     <form class="add" @submit.prevent="add">
       <label><span>Nombre del worker nuevo</span><input v-model.trim="name" name="worker" required autocomplete="off" /></label>

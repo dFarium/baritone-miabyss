@@ -7,6 +7,7 @@ import { arena, PASS_HEIGHT, sunken, type Box, type Terrain, type Vec3 } from ".
 import { LOOSE, ORES } from "./walls.ts";
 import { cellKey, rampCells } from "./ramp.ts";
 import { durability, pickProblems, type PicksData } from "./picks.ts";
+import { evaluateSafety, type SafetyData, type SafetyMetrics } from "./safe.ts";
 import { evaluateSupplies, type SuppliesData, type SuppliesMetrics } from "./supplies.ts";
 
 /** Lado de los sectores y alto de los pisos del orquestador. */
@@ -23,10 +24,11 @@ export const BASIN_DEPTH = 20;
 export const TOLERANCE_BEFORE_MS = 100;
 export const TOLERANCE_AFTER_MS = 500;
 
-export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo", "cofre-lleno", "cofres-llenos", "paredes", "rampa-fluidos", "sin-picos"] as const;
+export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo", "cofre-lleno", "cofres-llenos", "paredes", "rampa-fluidos", "sin-picos", "amenaza", "inofensivo", "muerte"] as const;
 export type OrchestratedTest = typeof ORCHESTRATED_TESTS[number];
-/** Las que cortan o reinician algo a mitad; las de cofres solo preparan el depósito. */
-export const interrupts = (test: OrchestratedTest): boolean => test === "corte" || test === "orquestador" || test === "relevo";
+/** Las que hacen algo a mitad de la corrida; las de cofres solo preparan el depósito. */
+export const interrupts = (test: OrchestratedTest): boolean =>
+  ["corte", "orquestador", "relevo", "amenaza", "inofensivo", "muerte"].includes(test);
 /** Los dos tipos de piedra: cada uno con su cuota; valen para parchar y van a los cofres de piedra o a la lava. */
 export const STONES = ["minecraft:stone", "minecraft:cobblestone"] as const;
 const [STONE, COBBLE] = STONES;
@@ -169,9 +171,11 @@ export interface OrchestratedData {
   readonly picks?: PicksData | null;
   /** Null sin `--pociones` ni `--comida`. */
   readonly supplies?: SuppliesData | null;
+  /** Null sin `--seguro`. */
+  readonly safety?: SafetyData | null;
 }
 
-export interface OrchestratedMetrics extends SuppliesMetrics {
+export interface OrchestratedMetrics extends SuppliesMetrics, SafetyMetrics {
   readonly valida: boolean;
   readonly motivos: string[];
   readonly segundos: number;
@@ -381,7 +385,8 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     }
     for (const a of own.filter((a) => a.end !== "completed")) {
       // Al matar un juego su plazo vence y el sector se reparte otra vez: una sola vez y solo el suyo.
-      if ((data.test === "corte" || data.test === "relevo") && a.worker === data.cutWorker && extra === 0) {
+      // Al morir suelta el sector sin terminar: lo mismo, también una sola vez.
+      if ((data.test === "corte" || data.test === "relevo" || data.test === "muerte") && a.worker === data.cutWorker && extra === 0) {
         extra++;
         // En el relevo, otro worker termina el sector a medias, entrando desde arriba.
         if (data.test === "relevo" && !own.some((b) => b.kind === "mine" && b.end === "completed" && b.worker !== data.cutWorker)) {
@@ -471,6 +476,8 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
 
   const supplies = evaluateSupplies(data.supplies ?? null, data.workers, breaks);
   motivos.push(...supplies.motivos);
+  const safety = evaluateSafety(data.test, data.safety ?? null, data.workers, breaks, assignments, TOLERANCE_AFTER_MS);
+  motivos.push(...safety.motivos);
 
   const starts = assignments.map((a) => a.from);
   const times = breaks.map((e) => e.ms ?? 0);
@@ -500,6 +507,7 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     mineralEntero: whole,
     cambiosDePico: swaps,
     ...supplies.metrics,
+    ...safety.metrics,
     durabilidadMinima: data.picks ? Math.min(...[...data.picks.held, ...data.picks.chest].map(durability)) : null,
     workers: data.workers.map(({ name, ticks }) => ({
       nombre: name,

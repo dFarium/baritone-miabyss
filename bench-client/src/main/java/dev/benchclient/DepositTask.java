@@ -318,12 +318,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		}
 		note = new JsonObject();
 		note.addProperty("stacks", transfer.delivered());
-		Map<String, Integer> delivered = new LinkedHashMap<>(before);
-		counts().forEach((item, count) -> delivered.merge(item, -count, Integer::sum));
-		delivered.values().removeIf(count -> count <= 0);
-		// Uno por cofre: lo que salió del inventario aquí.
-		onDelivered.accept(delivered);
-		if (!delivered.isEmpty()) stuck = false;
+		if (!report().isEmpty()) stuck = false;
 		choice.visited(target, transfer.full());
 		transfer = null;
 		finishIfDone();
@@ -707,9 +702,20 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		return kinds;
 	}
 
+	/** Uno por cofre: lo que salió del inventario aquí. */
+	private Map<String, Integer> report() {
+		Map<String, Integer> delivered = new LinkedHashMap<>(before);
+		counts().forEach((item, count) -> delivered.merge(item, -count, Integer::sum));
+		delivered.values().removeIf(count -> count <= 0);
+		onDelivered.accept(delivered);
+		return delivered;
+	}
+
 	@Override
 	public void release() {
 		Walker.stop(mc);
+		// Lo que ya pasó al cofre se anota aunque el traspaso quede a medias.
+		if (transfer != null) report();
 		// Al cerrar, lo que haya en la cuadrícula vuelve al inventario.
 		if (transfer != null || compact != null || swap != null || restock != null) close();
 		travel = null;

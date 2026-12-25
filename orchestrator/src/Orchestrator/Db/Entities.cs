@@ -74,6 +74,8 @@ public sealed class Worker
     public DateTimeOffset? LastSeenAt { get; set; }
     public DateTimeOffset? ProgressSavedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+    /// <summary>Murió y el usuario no lo ha reactivado: no recibe trabajo.</summary>
+    public DateTimeOffset? DeadAt { get; set; }
 }
 
 public sealed class WorkerSession

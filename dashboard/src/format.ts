@@ -85,5 +85,11 @@ export function alertText(alert: Alert, workerName: (id: number) => string): str
       return `${who} se desconectó`;
     case 'WAITING_FOR_OPERATOR':
       return `${who}: depósito lleno o esperando ayuda`;
+    case 'worker_dead':
+      return `${who} murió: queda detenido hasta que lo reactives`;
+    case 'threat_persists':
+      return `${who}: lleva más de 5 minutos retirado`;
+    case 'dead_stranded':
+      return `${who} no puede llegar al cuarto seguro tras morir`;
   }
 }
