@@ -54,12 +54,16 @@ public sealed partial class Engine
             r.DeadAt != null ? "DEAD" : connected.Contains(r.Id) ? r.State : null, r.LastSeenAt, r.Task, r.Layer,
             r.Ix is { } ix && r.Iz is { } iz ? new SectorRef(ix, iz) : null,
             // Cero es que aún no ha informado de nada.
-            r.Blocks == 0 ? null : r.Blocks, r.SectorBlocks, r.DeadAt != null)).ToList();
+            r.Blocks == 0 ? null : r.Blocks, r.SectorBlocks, r.DeadAt != null,
+            // Sin conexión no se muestra: sería un dato viejo presentado como actual.
+            connected.Contains(r.Id) && statuses.TryGetValue(r.Id, out var last) ? last.Status : null)).ToList();
 
         var events = db.Events.Where(e => e.Kind == "quota_reached" || e.Kind == "rework" || e.Kind == "repeated_rework"
                                           || e.Kind == "lease_expired" || e.Kind == "worker_disconnected"
                                           || e.Kind == "WAITING_FOR_OPERATOR"
-                                          || e.Kind == "worker_dead" || e.Kind == "threat_persists" || e.Kind == "dead_stranded");
+                                          || e.Kind == "worker_dead" || e.Kind == "threat_persists" || e.Kind == "dead_stranded"
+                                          || e.Kind == "no_potions" || e.Kind == "no_food" || e.Kind == "no_pick"
+                                          || e.Kind == "storage_full");
         if (project is null)
             events = events.Where(e => e.ProjectId == null);
         else

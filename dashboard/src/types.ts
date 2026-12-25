@@ -31,6 +31,21 @@ export interface Position {
   z: number;
 }
 
+export type SiteCategory = 'stone' | 'valuables' | 'potions' | 'food' | 'tools' | 'lava' | 'crafting' | 'safe';
+
+/** Cómo está el jugador según su último latido; lo que no se sabe no llega. */
+export interface WorkerStatus {
+  position: Position;
+  health: number;
+  food: number;
+  freeSlots: number;
+  hasteSeconds?: number | null;
+  pickDurability?: number | null;
+  potions?: number | null;
+  foodItems?: number | null;
+  packFreeSlots?: number | null;
+}
+
 export interface Config {
   projectId: number;
   revision: number;
@@ -45,6 +60,7 @@ export interface Config {
   quotaReached: boolean;
   box: { min: Position; max: Position };
   sectorSize: number;
+  storage: { category: SiteCategory; chest: Position; stand: Position }[];
 }
 
 export interface Project {
@@ -75,11 +91,13 @@ export interface Worker {
   sectorBlocks?: number | null;
   /** Murió y no recibe trabajo hasta que se le reactive. */
   dead: boolean;
+  /** Solo con el worker conectado. */
+  status?: WorkerStatus | null;
 }
 
 export interface Alert {
   kind: 'quota_reached' | 'rework' | 'repeated_rework' | 'lease_expired' | 'worker_disconnected' | 'WAITING_FOR_OPERATOR'
-    | 'worker_dead' | 'threat_persists' | 'dead_stranded';
+    | 'worker_dead' | 'threat_persists' | 'dead_stranded' | 'no_potions' | 'no_food' | 'no_pick' | 'storage_full';
   workerId?: number | null;
   layer?: number | null;
   sector?: SectorRef | null;

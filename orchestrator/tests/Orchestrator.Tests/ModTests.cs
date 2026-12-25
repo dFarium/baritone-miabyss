@@ -48,6 +48,12 @@ public class ModRunTests(PostgresCluster cluster)
         var id = await service.StartProject(1, 1);
         worker.Start(service.Port, 4);
         await worker.Wait("DIG_START");
+        // El estado que el mod pone en el latido llega tal cual al dashboard.
+        var limit = DateTime.UtcNow.AddSeconds(10);
+        WorkerStatus? status;
+        while ((status = (await service.Dashboard()).Workers[0].Status) is null && DateTime.UtcNow < limit)
+            await Task.Delay(100);
+        Assert.Equal(new WorkerStatus(new Position(1, 2, 3), 20, 18, 30, 0, null, 3, 32, null), status);
 
         (await service.Http.PutAsJsonAsync($"/projects/{id}/config", new UpdateConfigRequest(MaxBlocksPerSecond: 12.5)))
             .EnsureSuccessStatusCode();

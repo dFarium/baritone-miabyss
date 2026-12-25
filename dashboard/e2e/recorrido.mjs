@@ -136,6 +136,14 @@ try {
   });
   const tell = (line) => simulator.stdin.write(line + '\n');
   await until('8 workers conectados', async () => (await rows(true).count()) === 8);
+  const sim1 = page.locator('.workers tbody tr', { hasText: /sim-\w+-1\b/ });
+  await until('cada worker muestra cómo está', async () => (await page.locator('.workers .player').count()) === 8);
+  check(
+    (await sim1.locator('[data-item="health"]').textContent()).includes('6/20') &&
+      (await sim1.locator('.player .bad', { hasText: 'bajo' }).count()) === 3,
+    'vida, hambre y pico bajos se marcan con texto además del color',
+  );
+  check((await sim1.locator('[data-item="packs"]').count()) === 0, 'sin mochilas no se muestra el dato');
 
   // Iniciar
   await button('Iniciar').click();
@@ -213,11 +221,16 @@ try {
   const manual = page.locator('.workers tbody tr', { hasText: 'manual' });
   await until('el worker muerto se ve como tal', async () => (await manual.textContent()).includes('Muerto'));
   await until('aviso de muerte', () => page.locator('.alerts', { hasText: 'manual murió' }).isVisible());
+  say(3, 'Heartbeat', { status: { position: { x: 1, y: 2, z: 3 }, health: 4, food: 2, freeSlots: 0, pickDurability: 3 } });
+  say(4, 'WorkerStateChanged', { state: 'WAITING_FOR_OPERATOR', alert: 'storage_full' });
+  await until('el estado del worker manual llega', () => manual.locator('.player').isVisible());
+  await until('aviso de depósito lleno, en palabras', () => page.locator('.alerts li[data-kind="storage_full"]').isVisible());
   await shot('5-muerto', false);
   await button('Reactivar manual').click();
   await until('reactivado, sin el botón', async () => (await button('Reactivar manual').count()) === 0);
   socket.close();
   await until('vuelve a figurar desconectado', async () => (await manual.getAttribute('data-connected')) === 'false');
+  check((await manual.locator('.player').count()) === 0, 'al desconectarse no se muestran datos viejos');
 
   // Desconectar uno
   const before = await rows(true).count();
@@ -247,6 +260,33 @@ try {
   await button('Sí, detener').click();
   await until('detenido', async () => (await status.textContent()).includes('Detenido'));
   await until('nadie conserva sector', async () => (await busyWorkers()) === 0);
+
+  // Logística: el formulario no declara sitios, así que el proyecto se crea por la API
+  const spot = (category, x) => ({ category, chest: { x, y: 0, z: 40 }, stand: { x, y: 0, z: 41 } });
+  const made = await fetch(`${url}/projects`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Con depósito',
+      box: { min: { x: 0, y: 0, z: 0 }, max: { x: 31, y: 4, z: 31 } },
+      layerHeight: 5,
+      sectorSize: 16,
+      activeWorkers: 8,
+      maxBlocksPerSecond: 20,
+      stoneQuota: 100,
+      cobbleQuota: 100,
+      storage: [spot('stone', 1), spot('stone', 3), spot('potions', 5), spot('safe', 7)],
+    }),
+  });
+  check(made.ok, `proyecto con sitios creado (${made.status})`);
+  const logistics = page.locator('.logistics');
+  await until('los sitios aparecen por categoría', async () => (await logistics.locator('[data-category]').count()) === 3);
+  const listed = await logistics.textContent();
+  check(
+    ['Cofres de piedra', '1, 0, 40', '3, 0, 40', 'Pociones', 'Cuarto seguro', '7, 0, 41'].every((t) => listed.includes(t)),
+    'con nombres y coordenadas; del cuarto, dónde pararse',
+  );
+  await shot('7-logistica');
 
   log(`errores de red esperados e ignorados: ${ignored.length}`);
   ignored.slice(0, 3).forEach((e) => log(`  ${e.slice(0, 160)}`));

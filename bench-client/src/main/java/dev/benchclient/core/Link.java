@@ -66,6 +66,8 @@ public final class Link implements AssignedWork.Port, AutoCloseable {
 	private volatile boolean closed;
 	private volatile boolean fatal;
 	private volatile Holding holding;
+	/** El cuerpo de `status` del latido, o null. Se sustituye entero: nunca se modifica uno ya entregado. */
+	private volatile JsonObject status;
 	private volatile Long confirmed;
 
 	/** `server` es `127.0.0.1:puerto`; cualquier otra dirección se rechaza. El token no se registra nunca. */
@@ -100,6 +102,11 @@ public final class Link implements AssignedWork.Port, AutoCloseable {
 	@Override
 	public void holding(Long assignment, Integer generation) {
 		holding = assignment == null ? null : new Holding(assignment, generation);
+	}
+
+	/** Cómo está el jugador: va en los latidos siguientes. */
+	public void status(JsonObject value) {
+		status = value;
 	}
 
 	@Override
@@ -198,7 +205,10 @@ public final class Link implements AssignedWork.Port, AutoCloseable {
 					if (beat == null || now - beat >= heartbeat) {
 						beat = now;
 						Holding held = holding;
-						transmit(socket, envelope("Heartbeat", new JsonObject(), held == null ? null : held.assignment,
+						JsonObject beatBody = new JsonObject();
+						JsonObject vitals = status;
+						if (vitals != null) beatBody.add("status", vitals);
+						transmit(socket, envelope("Heartbeat", beatBody, held == null ? null : held.assignment,
 							held == null ? null : held.generation), seq, waiting);
 					}
 				}

@@ -229,12 +229,14 @@ Diseño: [docs/13](docs/13-dashboard.md). Lo sirve el orquestador en `http://127
 - [x] Progreso global, por capas y por sectores: volumen despejado, no bloques minados.
 - [x] Cambiar en marcha cuántos workers trabajan y su cadencia, por si el staff pide bajarla (pedido del usuario, 2026-12-24).
 - [x] Workers: estado, sector, avance y conexión.
-- [ ] Workers: posición, salud, hambre, durabilidad, Haste e inventario.
-- [ ] Logística: depósitos, estación de espera, zonas seguras y saturación.
+- [x] Workers: posición, salud, hambre, durabilidad, Haste e inventario.
+- [x] Logística: sitios declarados y aviso de depósito lleno. No se ve cuánto queda en cada cofre.
 - [x] Métricas: ritmo y tiempo restante estimado.
 - [ ] Métricas: bloques por poción, tiempos y latencia.
 - [x] Alertas: cuota llena, sectores que se rehacen, plazos vencidos y desconexiones.
-- [ ] Alertas: ataques, muertes, falta de pociones o comida, herramientas, saturación y tareas estancadas.
+- [x] Alertas: amenazas largas, muertes, falta de pociones o comida, herramientas y saturación.
+- [ ] Alertas: tareas estancadas.
+- [ ] Declarar y corregir depósito, cuarto seguro, accesos y servidor de destino desde la página (docs/13, paso 2).
 
 ## Parte 9: validación — §22, fase 7
 

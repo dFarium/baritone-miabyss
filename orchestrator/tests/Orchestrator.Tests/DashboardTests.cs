@@ -151,10 +151,15 @@ public class DashboardTests(PostgresCluster cluster)
             await browser.Until(s => s.Project!.Status == status);
         }
 
+        var hurt = new WorkerStatus(new Position(1, 2, 3), 7, 18, 30);
+        await worker.Send("Heartbeat", new HeartbeatBody(hurt), null);
+        await browser.Until(s => s.Workers[0].Status == hurt);
+
         await worker.Drop();
         var gone = await browser.Until(s => !s.Workers[0].Connected &&
                                             s.Alerts.Any(a => a.Kind == "worker_disconnected" && a.WorkerId == created.Id));
         Assert.Null(gone.Workers[0].State);
+        Assert.Null(gone.Workers[0].Status);
 
         // Quien llega después recibe el estado completo aunque nada cambie.
         await using var late = await Browser.Open(host);
@@ -317,6 +322,42 @@ public class DashboardTests(PostgresCluster cluster)
         await rig.Engine.ChangeStatus(rig.Project, "resume");
         rig.Clock.Advance(5);
         Assert.Null((await Read()).Progress.BlocksPerSecond);
+    }
+
+    [Fact]
+    public async Task Status_IsKeptOnlyInMemoryAndOnlyWhileConnected()
+    {
+        await using var rig = await Rig.Create(cluster, 1, Rig.Grid(1, 1));
+        var worker = rig.Workers[0];
+        var status = new WorkerStatus(new Position(1, 2, 3), 20, 18, 30, PickDurability: 60);
+        Task<Reply> Beat(WorkerStatus? value) => rig.Send(worker, "Heartbeat", new HeartbeatBody(value));
+        async Task<WorkerStatus?> Shown(bool connected = true) =>
+            (await rig.Engine.Dashboard(connected ? new HashSet<long> { worker } : [])).Workers[0].Status;
+
+        Assert.Equal(Reply.Ok, await Beat(status));
+        Assert.Equal(status, await Shown());
+        Assert.Null(await Shown(connected: false));
+        // Un latido sin estado no borra el anterior.
+        Assert.Equal(Reply.Ok, await Beat(null));
+        Assert.Equal(status, await Shown());
+
+        foreach (var bad in new[]
+                 {
+                     status with { Health = 21 }, status with { Food = -1 }, status with { FreeSlots = 37 },
+                     status with { PickDurability = 101 }, status with { HasteSeconds = -1 },
+                     status with { PackFreeSlots = 973 },
+                 })
+            Assert.Equal(Reply.Rejected("invalid_message"), await Beat(bad));
+        Assert.Equal(status, await Shown());
+
+        // Otra conexión empieza sin datos, y un reinicio los pierde hasta el siguiente latido.
+        await rig.Register(worker);
+        Assert.Null(await Shown());
+        await Beat(status);
+        rig.Restart();
+        Assert.Null(await Shown());
+        await Beat(status);
+        Assert.Equal(status, await Shown());
     }
 
     [Fact]

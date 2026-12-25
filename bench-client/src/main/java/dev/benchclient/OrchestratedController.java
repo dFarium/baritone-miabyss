@@ -9,14 +9,17 @@ import dev.benchclient.core.Flood;
 import dev.benchclient.core.Link;
 import dev.benchclient.core.Outbox;
 import dev.benchclient.core.Pace;
+import dev.benchclient.core.PickChoice;
 import dev.benchclient.core.Supplies;
 import dev.benchclient.core.Task;
+import dev.benchclient.core.Vitals;
 import dev.benchclient.core.Walls;
 import dev.benchclient.core.Worker;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -63,6 +66,10 @@ final class OrchestratedController implements Controller {
 	private final List<DepositTask.Depot> potions = new ArrayList<>();
 	private final List<DepositTask.Depot> food = new ArrayList<>();
 	private final ConsumeTask consume;
+	/** Avisos de este tick, que salen junto al estado. */
+	private final ArrayDeque<String> alerts = new ArrayDeque<>();
+	private final Supplies.Once noPick = new Supplies.Once();
+	private final Supplies.Once storageFull = new Supplies.Once();
 	private final SafetyTask safety;
 	/** Los sitios del cuarto seguro; vacía sin cuarto. */
 	private List<DepositTask.Depot> safes = List.of();
@@ -102,7 +109,7 @@ final class OrchestratedController implements Controller {
 			throw new UncheckedIOException("No se pudo leer el token o los pendientes", error);
 		}
 		work = new AssignedWork(link, System::nanoTime);
-		consume = new ConsumeTask(mc, this::status);
+		consume = new ConsumeTask(mc, this::status, alerts::add);
 		worker.add(consume);
 		if (Files.exists(deadFile)) work.restoreDead();
 		safety = new SafetyTask(mc, new SafetyTask.Context(this::safeSpot, depot -> onFoot(depot.x(), Mth.floor(depot.y()), depot.z()),
@@ -170,6 +177,8 @@ final class OrchestratedController implements Controller {
 			return;
 		}
 		if (mc.gui.screen() instanceof DeathScreen) mc.gui.setScreen(null);
+		// Una vez por segundo: el latido sale cada dos y contar las mochilas lee sus componentes.
+		if (ticks % 20 == 1) link.status(vitals(player).json());
 		// Esperando en el cuarto se está tan quieto como sin tarea.
 		boolean quiet = worker.idle() || worker.current() == safety && safety.standing();
 		work.update(quiet && player.onGround() && player.getDeltaMovement().horizontalDistance() < STILL);
@@ -203,12 +212,30 @@ final class OrchestratedController implements Controller {
 		} else if (ramp != null && work.progressDue()) {
 			work.progress(Math.max(0, initial - ramp.remaining()), player.getBlockX(), player.getBlockY(), player.getBlockZ());
 		}
+		watchSupplies(player);
 		work.state(work.dead() ? "DEAD" : switch (worker.state()) {
 			case WAITING -> "WAITING_FOR_ASSIGNMENT";
 			// Comer sin asignación sigue siendo esperarla.
 			case MINING -> worker.current() == consume && working == null ? "WAITING_FOR_ASSIGNMENT" : "MINING";
 			default -> worker.state().name();
-		});
+		}, alerts.poll());
+		while (!alerts.isEmpty()) work.alert(alerts.poll());
+	}
+
+	/** Los avisos de pico y de depósito; los de pociones y comida salen de `ConsumeTask`. */
+	private void watchSupplies(LocalPlayer player) {
+		boolean without = Miner.exhausted(player) && (deposit == null || deposit.noSpare());
+		// Sin sector que excavar no se avisa, ni se da por resuelta la causa.
+		if ((!without || working != null && !working.verify()) && noPick.report(without)) alerts.add("no_pick");
+		if (storageFull.report(deposit != null && deposit.storageFull())) alerts.add("storage_full");
+	}
+
+	private Vitals vitals(LocalPlayer player) {
+		var pick = Miner.picks(player.getInventory()).stream().mapToDouble(PickChoice.Pick::durability).min();
+		return new Vitals(player.getBlockX(), player.getBlockY(), player.getBlockZ(), player.getHealth(),
+			player.getFoodData().getFoodLevel(), DepositTask.free(player), ConsumeTask.hasteTicks(player),
+			pick.isPresent() ? pick.getAsDouble() : null, ConsumeTask.count(player, Supplies.Kind.POTION),
+			ConsumeTask.count(player, Supplies.Kind.FOOD), deposit == null ? null : deposit.packFree());
 	}
 
 	/** Anota dónde y de qué, suelta el sector y deja de trabajar. */

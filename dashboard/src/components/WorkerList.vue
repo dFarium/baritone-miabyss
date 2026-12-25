@@ -4,6 +4,7 @@ import { useAction } from '../action';
 import { api } from '../api';
 import { duration, layerName, NO_DATA, sectorName, whole, workerState } from '../format';
 import type { Worker } from '../types';
+import PlayerStatus from './PlayerStatus.vue';
 
 const props = defineProps<{ workers: Worker[]; since: (iso: string) => number }>();
 const connected = computed(() => props.workers.filter((w) => w.connected).length);
@@ -40,6 +41,7 @@ const task = (w: Worker) => (w.task ? (w.task === 'mine' ? 'Excavar' : 'Repasar'
             <th scope="col">Sector</th>
             <th scope="col">Avance del sector</th>
             <th scope="col">Último latido</th>
+            <th scope="col">Jugador</th>
           </tr>
         </thead>
         <tbody>
@@ -66,6 +68,10 @@ const task = (w: Worker) => (w.task ? (w.task === 'mine' ? 'Excavar' : 'Repasar'
               <span v-else class="muted">{{ w.sector ? NO_DATA : '—' }}</span>
             </td>
             <td data-label="Último latido">{{ w.lastSeenAt ? `hace ${duration(since(w.lastSeenAt))}` : NO_DATA }}</td>
+            <td data-label="Jugador">
+              <PlayerStatus v-if="w.status" :status="w.status" />
+              <span v-else class="muted">{{ w.connected ? NO_DATA : '—' }}</span>
+            </td>
           </tr>
         </tbody>
       </table>

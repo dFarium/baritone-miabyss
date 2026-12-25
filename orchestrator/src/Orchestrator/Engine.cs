@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Orchestrator.Db;
@@ -5,13 +6,15 @@ using Orchestrator.Db;
 namespace Orchestrator;
 
 /// <summary>
-/// Reglas de reparto y de estados, sin saber nada del transporte. No guarda nada en memoria:
-/// todo sale de la base de datos. Los cambios de sectores se hacen con la fila del proyecto tomada.
+/// Reglas de reparto y de estados, sin saber nada del transporte. Salvo el último estado de cada jugador, no guarda
+/// nada en memoria: todo sale de la base de datos. Los cambios de sectores se hacen con la fila del proyecto tomada.
 /// </summary>
 public sealed partial class Engine(IDbContextFactory<OrchestratorContext> database, TimeProvider time,
     OrchestratorOptions options, ILogger<Engine> logger)
 {
     private DateTimeOffset Now => time.GetUtcNow();
+
+    private readonly ConcurrentDictionary<long, (long Session, WorkerStatus Status)> statuses = new();
 
     private static Box BoxOf(Project p) => new(new Position(p.MinX, p.MinY, p.MinZ), new Position(p.MaxX, p.MaxY, p.MaxZ));
 

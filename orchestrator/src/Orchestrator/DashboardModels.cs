@@ -12,7 +12,8 @@ public record DashboardProject(long Id, string Name, string Status, ProjectConfi
 
 public record DashboardWorker(
     long Id, string Name, bool Connected, string? State, DateTimeOffset? LastSeenAt,
-    string? Task, int? Layer, SectorRef? Sector, int? Blocks, int? SectorBlocks, bool Dead);
+    string? Task, int? Layer, SectorRef? Sector, int? Blocks, int? SectorBlocks, bool Dead,
+    WorkerStatus? Status = null);
 
 public record DashboardState(DateTimeOffset ServerTime, DashboardProject? Project, IReadOnlyList<DashboardWorker> Workers,
     IReadOnlyList<AlertView> Alerts);

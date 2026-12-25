@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import AlertList from './components/AlertList.vue';
 import CreateProject from './components/CreateProject.vue';
 import LayerMap from './components/LayerMap.vue';
+import LogisticsPanel from './components/LogisticsPanel.vue';
 import ProgressPanel from './components/ProgressPanel.vue';
 import ProjectHeader from './components/ProjectHeader.vue';
 import SettingsPanel from './components/SettingsPanel.vue';
@@ -57,5 +58,6 @@ const showCreate = computed(() => live.state !== null && (!project.value || crea
       </div>
     </template>
     <WorkerList :workers="workers" :since="since" />
+    <LogisticsPanel v-if="project" :config="project.config" />
   </main>
 </template>

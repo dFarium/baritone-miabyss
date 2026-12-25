@@ -40,7 +40,7 @@ Cada worker excava a la cadencia del proyecto multiplicada por `--velocidad` y d
 | `POST /projects/{id}/start`, `pause`, `resume`, `stop` | Solo puede haber un proyecto en marcha o en pausa |
 | `PUT /projects/{id}/config` | `activeWorkers`, `maxBlocksPerSecond`, `stoneQuota`, `cobbleQuota`; cada cambio es una revisión. La configuración lleva lo depositado y si está llena cada una (`stoneReached`, `cobbleReached`); `quotaReached` y el aviso `quota_reached` son de las dos llenas |
 | `POST /workers` | `{name}`. Devuelve el token **una sola vez** |
-| `POST /workers/{id}/reactivate` | Devuelve al trabajo a un worker que murió (409 si no lo está). Las alertas son `worker_dead`, `threat_persists` y `dead_stranded` |
+| `POST /workers/{id}/reactivate` | Devuelve al trabajo a un worker que murió (409 si no lo está). Las alertas de los workers son `worker_dead`, `threat_persists`, `dead_stranded`, `no_potions`, `no_food`, `no_pick` y `storage_full` |
 | `GET /workers` | Estado, conexión y asignación de cada worker |
 | `/hub/dashboard` | SignalR: envía `state` (estado completo) al conectar y cuando cambia, como mucho una vez por segundo; `unavailable` si no puede leer la base |
 | `/ws/worker` | WebSocket de los workers, con `Authorization: Bearer <token>` |
@@ -52,13 +52,14 @@ La API no pide credencial: confía en los programas de este PC. De los navegador
 Hay un ejemplo de cada mensaje en `contracts/v1/`.
 
 1. El primer mensaje es `WorkerRegistered`. La respuesta `Welcome` manda: si trae una asignación, se sigue esa; cualquier otra que tuviera se suelta y se confirma con `WorkerStopped`. Después llegan las órdenes pendientes.
-2. `Heartbeat` cada 2 s, **también sin trabajo** (a quien calla más de 10 s no se le asigna nada). Con asignación, lleva `assignment` y `generation`.
+2. `Heartbeat` cada 2 s, **también sin trabajo** (a quien calla más de 10 s no se le asigna nada). Con asignación, lleva `assignment` y `generation`. Puede llevar `status` (`Heartbeat.status.json`): `position`, `health` y `food` (0 a 20) y `freeSlots`; opcionales `hasteSeconds`, `pickDurability` (% del pico más gastado de la barra), `potions`, `foodItems` y `packFreeSlots`. Fuera de rango se rechaza el latido entero. El orquestador solo guarda el último en memoria y lo muestra mientras el worker está conectado.
 3. Si pasan 7 s sin confirmación, contados desde que **envió** el último mensaje confirmado, se detiene solo.
 4. Un mensaje sin `Ack` se reintenta con el mismo `id`. Tras reconectar, **primero lo pendiente y después el primer latido**: hasta ese latido no recibe trabajo nuevo. Un `TaskCompleted` atrasado vale mientras nadie más haya tomado el sector.
 5. Un `Ack` con `rejected` sobre su asignación (`stale_assignment`, `lease_expired`, `project_stopped`) significa soltarla y enviar `WorkerStopped`.
 6. `TaskAssigned` puede llegar en cualquier momento, incluso antes del `Ack` de la tarea anterior, y puede repetir la de la bienvenida.
 7. Una orden sin `CommandAcknowledged` se repite cada 5 s con el mismo `id`.
 8. En un repaso, `TaskCompleted` lleva `clean`: `false` si encontró algo.
+9. Un aviso va en `alert` de `WorkerStateChanged`, una vez por causa hasta que desaparezca. Si llega junto a `WAITING_FOR_OPERATOR` con `no_food`, `no_pick` o `storage_full`, no se añade además el aviso genérico de espera.
 
 ## Reparto
 

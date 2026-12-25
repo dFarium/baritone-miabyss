@@ -23,6 +23,8 @@ public sealed partial class Engine
     /// </summary>
     public async Task<Registration> Register(long workerId)
     {
+        // Al volver a registrarse, lo que dijo la conexión anterior ya no es actual.
+        statuses.TryRemove(workerId, out _);
         return await database.InTransaction(async db =>
         {
             var project = await LockActiveProject(db);
@@ -81,6 +83,9 @@ public sealed partial class Engine
 
     public Task CloseSession(long sessionId) => database.InTransaction(async db =>
     {
+        // Solo lo de esta sesión: la que la reemplazó puede haber informado ya.
+        foreach (var stale in statuses.Where(s => s.Value.Session == sessionId))
+            statuses.TryRemove(stale);
         DateTimeOffset? now = Now;
         await db.WorkerSessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.DisconnectedAt, now));
         var workerId = await db.WorkerSessions.Where(s => s.Id == sessionId).Select(s => (long?)s.WorkerId).FirstOrDefaultAsync();
@@ -115,7 +120,7 @@ public sealed partial class Engine
             {
                 reply = message.Type switch
                 {
-                    "Heartbeat" => await Heartbeat(db, workerId, message),
+                    "Heartbeat" => await Heartbeat(db, workerId, sessionId, message),
                     "TaskAcknowledged" => await Acknowledge(db, workerId, message),
                     "TaskProgress" => await Progress(db, workerId, message),
                     "TaskCompleted" => await Complete(db, workerId, message),
@@ -148,9 +153,14 @@ public sealed partial class Engine
     private static async Task<Reply> FenceFailure(OrchestratorContext db, long workerId, Envelope m) => Reply.Rejected(
         await Fence(db, workerId, m).AnyAsync() ? "lease_expired" : "stale_assignment");
 
-    private async Task<Reply> Heartbeat(OrchestratorContext db, long workerId, Envelope m)
+    private async Task<Reply> Heartbeat(OrchestratorContext db, long workerId, long sessionId, Envelope m)
     {
-        Protocol.Read<HeartbeatBody>(m.Body);
+        if (Protocol.Read<HeartbeatBody>(m.Body).Status is { } status)
+        {
+            if (!status.Valid) return Reply.Rejected("invalid_message");
+            // Vale aunque después se rechace el plazo: es cómo está el jugador, no la asignación.
+            statuses[workerId] = (sessionId, status);
+        }
         if (m.Assignment is null) return Reply.Ok;
         var now = Now;
         var lease = now + options.Lease;
@@ -328,7 +338,7 @@ public sealed partial class Engine
     private async Task<Reply> StateChanged(OrchestratorContext db, long workerId, long sessionId, Envelope m)
     {
         var body = Protocol.Read<WorkerStateChangedBody>(m.Body);
-        if (!WorkerStates.All.Contains(body.State) || body.Alert is not (null or "threat_persists" or "dead_stranded"))
+        if (!WorkerStates.All.Contains(body.State) || body.Alert is not null && !WorkerAlerts.All.Contains(body.Alert))
             return Reply.Rejected("invalid_message");
         // Un estado que llega tarde no pisa al más nuevo de la misma sesión.
         long? session = sessionId;
@@ -341,7 +351,8 @@ public sealed partial class Engine
                 .SetProperty(w => w.State, body.State)
                 .SetProperty(w => w.StateSession, session)
                 .SetProperty(w => w.StateSeq, m.Seq));
-        if (changed == 1 && body.State == waiting && !alreadyWaiting)
+        if (changed == 1 && body.State == waiting && !alreadyWaiting
+            && !(body.Alert is { } cause && WorkerAlerts.ExplainWaiting.Contains(cause)))
             await AddEvent(db, waiting, await Active(db).Select(p => (long?)p.Id).FirstOrDefaultAsync(), workerId);
         if (body.Alert is { } alert)
         {

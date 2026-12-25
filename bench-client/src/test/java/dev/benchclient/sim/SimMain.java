@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import dev.benchclient.core.AssignedWork;
 import dev.benchclient.core.Link;
 import dev.benchclient.core.Outbox;
+import dev.benchclient.core.Vitals;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
@@ -75,6 +76,7 @@ public final class SimMain {
 	}
 
 	private void run() throws Exception {
+		link.status(new Vitals(1, 2, 3, 20, 18, 30, 0, null, 3, 32, null).json());
 		link.start();
 		while (work.fatal() == null) {
 			tick();

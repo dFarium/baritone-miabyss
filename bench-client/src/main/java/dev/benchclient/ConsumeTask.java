@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -41,6 +42,8 @@ final class ConsumeTask implements Task {
 
 	private final Minecraft mc;
 	private final Supplier<Supplies.Status> status;
+	/** Avisos al usuario. */
+	private final Consumer<String> alert;
 	/** Hay cofres o se ha llevado alguno encima: sin eso no se hace ni se avisa nada. */
 	private final boolean[] active = new boolean[Supplies.Kind.values().length];
 	private final long[] retryAt = new long[Supplies.Kind.values().length];
@@ -59,9 +62,10 @@ final class ConsumeTask implements Task {
 	private int previous = -1;
 	private JsonObject note;
 
-	ConsumeTask(Minecraft mc, Supplier<Supplies.Status> status) {
+	ConsumeTask(Minecraft mc, Supplier<Supplies.Status> status, Consumer<String> alert) {
 		this.mc = mc;
 		this.status = status;
+		this.alert = alert;
 	}
 
 	/** Hay cofres de este tipo en el depósito. */
@@ -119,6 +123,7 @@ final class ConsumeTask implements Task {
 	private void warn(Supplies.Kind about, boolean missing, String text) {
 		if (!notices[about.ordinal()].report(missing)) return;
 		BenchClient.LOGGER.warn(text);
+		alert.accept(about == Supplies.Kind.POTION ? "no_potions" : "no_food");
 		note = new JsonObject();
 		note.addProperty("missing", about.name().toLowerCase(java.util.Locale.ROOT));
 	}

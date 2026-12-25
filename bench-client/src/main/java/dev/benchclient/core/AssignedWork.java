@@ -305,10 +305,16 @@ public final class AssignedWork {
 
 	/** Avisa el estado del worker cuando cambia. */
 	public void state(String value) {
-		if (value.equals(state)) return;
+		state(value, null);
+	}
+
+	/** Con un aviso, los dos van juntos: así el orquestador sabe por qué se está esperando y no avisa dos veces. */
+	public void state(String value, String alert) {
+		if (alert == null && value.equals(state)) return;
 		state = value;
 		JsonObject body = new JsonObject();
 		body.addProperty("state", value);
+		if (alert != null) body.addProperty("alert", alert);
 		port.send("WorkerStateChanged", body, null, null);
 	}
 

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.Extensions.DependencyInjection;
 using System.Net.Sockets;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
@@ -41,6 +42,9 @@ public sealed class LiveService : IAsyncDisposable
         Http?.Dispose();
         Http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{Port}"), Timeout = TimeSpan.FromSeconds(20) };
     }
+
+    public Task<DashboardState> Dashboard() => app!.Services.GetRequiredService<Engine>()
+        .Dashboard(app.Services.GetRequiredService<WorkerHub>().Connected);
 
     public async Task Stop()
     {

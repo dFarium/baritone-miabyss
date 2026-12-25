@@ -92,6 +92,32 @@ public class SafetyTests(PostgresCluster cluster)
     }
 
     [Fact]
+    public async Task Alerts_AKnownCauseReplacesTheGenericWaiting()
+    {
+        await using var rig = await Rig.Create(cluster, 1);
+        var worker = rig.Workers[0];
+        Task<Reply> Report(string state, string? alert = null) =>
+            rig.Send(worker, "WorkerStateChanged", new WorkerStateChangedBody(state, alert));
+
+        Assert.Equal(Reply.Ok, await Report("MINING", "no_potions"));
+        Assert.Equal(Reply.Ok, await Report("MINING", "no_food"));
+        foreach (var cause in new[] { "no_pick", "storage_full" })
+        {
+            Assert.Equal(Reply.Ok, await Report("MINING"));
+            Assert.Equal(Reply.Ok, await Report("WAITING_FOR_OPERATOR", cause));
+        }
+        Assert.Equal(0, await Events(rig, "WAITING_FOR_OPERATOR"));
+        string[] causes = ["no_potions", "no_food", "no_pick", "storage_full"];
+        Assert.Equal(causes, (await rig.Engine.GetProject(rig.Project)).Alerts.Select(a => a.Kind));
+        Assert.Equal(causes.Reverse(), (await rig.Engine.Dashboard(new HashSet<long>())).Alerts.Select(a => a.Kind));
+
+        // Las pociones no explican una espera: el aviso genérico sigue.
+        await Report("MINING");
+        await Report("WAITING_FOR_OPERATOR", "no_potions");
+        Assert.Equal(1, await Events(rig, "WAITING_FOR_OPERATOR"));
+    }
+
+    [Fact]
     public void SafeRoom_HasUpToEightSpots()
     {
         StorageLocation[] Spots(int count) =>

@@ -136,7 +136,7 @@ public sealed class SimulatedWorker(int number, string name, string token, Uri a
                 if (heartbeat == 0 || Stopwatch.GetElapsedTime(heartbeat) >= TimeSpan.FromSeconds(2))
                 {
                     heartbeat = Stopwatch.GetTimestamp();
-                    await Send(socket, "Heartbeat", new HeartbeatBody(), stopped ? null : task, stop);
+                    await Send(socket, "Heartbeat", new HeartbeatBody(Status()), stopped ? null : task, stop);
                 }
 
                 var next = task is null ? "WAITING_FOR_ASSIGNMENT" : paused || stopped ? "PAUSED" : "MINING";
@@ -168,6 +168,15 @@ public sealed class SimulatedWorker(int number, string name, string token, Uri a
             socket.Abort();
             await reader;
         }
+    }
+
+    /// <summary>Datos inventados pero estables por worker; el primero va herido, hambriento y con el pico al límite.</summary>
+    private WorkerStatus Status()
+    {
+        var at = task?.Body.Box.Min ?? new Position(Number, 0, 0);
+        var low = Number == 1;
+        return new WorkerStatus(at, low ? 6 : 20, low ? 5 : 18, 36 - Number % 30, task is null ? 0 : 150,
+            low ? 8 : 70, low ? 0 : 3, low ? 0 : 32, Number % 2 == 0 ? 108 : null);
     }
 
     private void Apply(ProjectConfig? config)

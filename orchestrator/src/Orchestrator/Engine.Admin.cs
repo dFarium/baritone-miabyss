@@ -241,7 +241,8 @@ public sealed partial class Engine
             var layers = await ReadLayers(db, projectId);
             var alerts = await ReadAlerts(db.Events
                 .Where(e => e.ProjectId == projectId && (e.Kind == "repeated_rework" || e.Kind == "quota_reached" || e.Kind == "WAITING_FOR_OPERATOR"
-                    || e.Kind == "worker_dead" || e.Kind == "threat_persists" || e.Kind == "dead_stranded"))
+                    || e.Kind == "worker_dead" || e.Kind == "threat_persists" || e.Kind == "dead_stranded"
+                    || e.Kind == "no_potions" || e.Kind == "no_food" || e.Kind == "no_pick" || e.Kind == "storage_full"))
                 .OrderBy(e => e.Id));
             return new ProjectView(project.Id, project.Name, project.Status, await Config(db, project), layers, alerts);
         });

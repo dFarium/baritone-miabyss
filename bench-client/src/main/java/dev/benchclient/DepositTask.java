@@ -27,6 +27,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.tags.FluidTags;
@@ -96,6 +97,10 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private int checked;
 	/** Todos llenos y sin haber entregado nada desde entonces. */
 	private boolean stuck;
+	/** Todos los cofres que tocan están llenos; dura hasta que se consiga entregar algo, reintentos incluidos. */
+	private boolean full;
+	/** Sin pico servible y sin recambio en los cofres `tools`; dura hasta que haya uno. */
+	private boolean spareMissing;
 	/** Ticks que faltan para volver a probar. */
 	private int retry;
 	/** Lo entregado en cada viaje, por nombre de objeto. */
@@ -186,6 +191,21 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		food = List.copyOf(foodChests);
 	}
 
+	boolean storageFull() {
+		return full;
+	}
+
+	/** No hay de dónde sacar un pico de recambio. Solo tiene sentido sin ninguno servible. */
+	boolean noSpare() {
+		return tools.isEmpty() || spareMissing;
+	}
+
+	/** Casillas libres entre todas las mochilas utilizables, o null sin ninguna. */
+	Integer packFree() {
+		List<Pack> packs = usablePacks();
+		return packs.isEmpty() ? null : packs.stream().mapToInt(pack -> 27 - pack.content.size()).sum();
+	}
+
 	/** Parado esperando a que alguien haga sitio o reponga. */
 	boolean waiting() {
 		return stuck;
@@ -250,6 +270,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	public void observe() {
 		ticks++;
 		settle();
+		if (spareMissing && !Miner.exhausted(mc.player)) spareMissing = false;
 		if (travel != null || transfer != null || burn != null || compact != null || swap != null || restock != null || packs != null) return;
 		boolean deliverable = !pendingKinds().isEmpty();
 		if (reason == null && swapPending()) request("picos");
@@ -373,7 +394,10 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		}
 		note = new JsonObject();
 		note.addProperty("stacks", transfer.delivered());
-		if (!report().isEmpty()) stuck = false;
+		if (!report().isEmpty()) {
+			stuck = false;
+			full = false;
+		}
 		choice.visited(target, transfer.full());
 		transfer = null;
 		finishIfDone();
@@ -725,6 +749,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			if (!wanted.isEmpty()) {
 				note.addProperty("noSpare", wanted.toString());
 				BenchClient.LOGGER.warn("Sin pico de recambio en los cofres tools: {}", wanted);
+				if (Miner.exhausted(mc.player)) spareMissing = true;
 			}
 		}
 		finishIfDone();
@@ -879,7 +904,10 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		}
 		note = new JsonObject();
 		note.addProperty("burned", burn.burned());
-		if (burn.burned() > 0) stuck = false;
+		if (burn.burned() > 0) {
+			stuck = false;
+			full = false;
+		}
 		// Sin poder usarla cuenta como llena: se sigue con lo que quede.
 		choice.visited(target, burn.unavailable());
 		burn = null;
@@ -958,6 +986,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		if (next.isEmpty()) {
 			// Todos llenos: no se tira nada; se espera junto al último a que alguien haga sitio.
 			stuck = true;
+			full = true;
 			retry = RETRY_TICKS;
 			return false;
 		}
@@ -980,6 +1009,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		announced = false;
 		compactDone = false;
 		stuck = false;
+		full = false;
 		retry = 0;
 		blocked = false;
 		atDepot = false;
@@ -1186,7 +1216,12 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	}
 
 	private int free() {
-		return (int) mc.player.getInventory().getNonEquipmentItems().stream().filter(ItemStack::isEmpty).count();
+		return free(mc.player);
+	}
+
+	/** Casillas libres del inventario. */
+	static int free(LocalPlayer player) {
+		return (int) player.getInventory().getNonEquipmentItems().stream().filter(ItemStack::isEmpty).count();
 	}
 
 	private String inventoryText() {

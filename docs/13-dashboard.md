@@ -21,7 +21,7 @@ Fecha: 2026-12-24. Primera versión, con workers simulados. Cubre la especificac
 
 ## Ampliación (2026-12-25)
 
-**Diseño; sin programar.** Va en dos pasos.
+Va en dos pasos. El primero está hecho y sus datos se vieron llegar desde el juego (`bench/runs/2026-12-25-…-sin-picos-…-mochilas2`); de los avisos nuevos, solo `no_pick` se provocó allí. El segundo está sin programar.
 
 ### Paso 1: ver cómo está cada worker
 
@@ -33,7 +33,8 @@ Fecha: 2026-12-24. Primera versión, con workers simulados. Cubre la especificac
 ### Paso 2: configurar la tarea real
 
 - Declarar y corregir desde la página los cofres, la mesa, la lava, el cuarto seguro, los accesos y la rampa, al crear el proyecto y también con él en pausa. Hasta ahora solo se podía por la API.
-- El servidor de destino, con una lista de servidores permitidos. **El mod sigue bloqueado a 127.0.0.1** hasta que llegue la tarea real: la página lo dirá.
+- Con el proyecto en pausa se corrigen los sitios y los accesos. El área y la rampa no: de ellas sale el reparto en sectores.
+- El servidor de destino, elegido de una lista de servidores permitidos que se edita en la página. Si el worker está en otro, no trabaja y avisa (`wrong_server`). **El mod sigue bloqueado a 127.0.0.1** hasta que llegue la tarea real: la página lo dirá.
 
 ## Cómo se prueba
 

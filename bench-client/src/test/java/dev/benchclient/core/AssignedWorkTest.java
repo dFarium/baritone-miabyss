@@ -59,6 +59,14 @@ class AssignedWorkTest {
 	}
 
 	@Test
+	void unAvisoViajaConElEstadoAunqueNoHayaCambiado() {
+		work.state("MINING");
+		work.state("MINING");
+		work.state("MINING", "no_potions");
+		assertEquals(List.of("WorkerStateChanged", "WorkerStateChanged"), sent);
+	}
+
+	@Test
 	void alMorirSueltaElSectorYNoTomaOtroHastaQueLoReactiven() {
 		welcome(null);
 		assign(5);
