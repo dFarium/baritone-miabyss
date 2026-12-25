@@ -238,7 +238,7 @@ public sealed class OrchestratorContext(DbContextOptions<OrchestratorContext> op
         {
             e.ToTable("storage_locations", t =>
             {
-                t.HasCheckConstraint("storage_locations_category_check", "category IN ('stone','valuables','potions','food','tools')");
+                t.HasCheckConstraint("storage_locations_category_check", "category IN ('stone','valuables','potions','food','tools','lava')");
             });
             e.HasKey(x => x.Id).HasName("storage_locations_pkey");
             e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();

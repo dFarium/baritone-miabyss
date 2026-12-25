@@ -2,7 +2,7 @@
  * La rampa al fondo en `bench:orq` (docs/08). El trazado lo da el orquestador en la configuración: aquí solo se
  * derivan sus casillas y el nicho de los cofres al final. El nicho solo está resuelto para la rampa por el norte.
  */
-import { MAX_CHESTS, type Niche, type NicheChest } from "./niche.ts";
+import { LAVA_GAP, lavaStation, MAX_CHESTS, type Niche, type NicheChest } from "./niche.ts";
 import type { Box, Vec3 } from "./terrain.ts";
 
 /** Casillas que se despejan en cada peldaño. */
@@ -20,7 +20,7 @@ export const rampBoxes = (steps: readonly Vec3[]): Box[] =>
   steps.map((s) => ({ min: { ...s, y: s.y - 1 }, max: { ...s, y: s.y + HEIGHT - 1 } }));
 
 /** Como `nicheSite`, pero al final de la rampa y hacia fuera de ella, a la altura de su último peldaño. */
-export function rampNiche({ min, max }: Box, steps: readonly Vec3[], perCategory: number): Niche {
+export function rampNiche({ min, max }: Box, steps: readonly Vec3[], perCategory: number, burning = false): Niche {
   if (!Number.isInteger(perCategory) || perCategory < 1 || perCategory > MAX_CHESTS) {
     throw new Error(`--deposito debe estar entre 1 y ${MAX_CHESTS}`);
   }
@@ -34,6 +34,16 @@ export function rampNiche({ min, max }: Box, steps: readonly Vec3[], perCategory
   const carve = [room(x0, x0 + width - 1, back, min.z - 3)];
   // Desde la primera fila hay que atravesar la segunda.
   if (end.z === min.z - 1) carve.push(room(end.x, end.x, min.z - 2, min.z - 2));
+  // La estación, pasado el último cofre por el este; si se sale del lado del área, por el oeste.
+  let lava: ReturnType<typeof lavaStation> | null = null;
+  if (burning) {
+    const east = x0 + width - 1 + LAVA_GAP;
+    const west = x0 - LAVA_GAP;
+    if (east <= max.x) lava = lavaStation(east, end.y, back, min.z - 3, x0 + width, east - 1);
+    else if (west >= min.x) lava = lavaStation(west, end.y, back, min.z - 3, west + 1, x0 - 1);
+    else throw new Error("La estación de lava no cabe junto a los cofres: usa menos cofres o más sectores en X");
+    carve.push(...lava.carve);
+  }
   const supports = rampSupports(steps);
   const broken = supports.find((s) => carve.some(({ min: a, max: b }) =>
     s.x >= a.x && s.x <= b.x && s.y >= a.y && s.y <= b.y && s.z >= a.z && s.z <= b.z));
@@ -45,8 +55,9 @@ export function rampNiche({ min, max }: Box, steps: readonly Vec3[], perCategory
   }));
   return {
     carve,
-    setup: chests.flatMap(({ halves }) => halves.map((p, side) =>
-      `setblock ${p.x} ${p.y} ${p.z} minecraft:chest[facing=south,type=${side === 0 ? "right" : "left"}]`)),
+    setup: [...chests.flatMap(({ halves }) => halves.map((p, side) =>
+      `setblock ${p.x} ${p.y} ${p.z} minecraft:chest[facing=south,type=${side === 0 ? "right" : "left"}]`)), ...lava?.setup ?? []],
     chests,
+    ...lava && { lava: lava.station },
   };
 }

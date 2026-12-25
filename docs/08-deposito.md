@@ -51,15 +51,28 @@ Pruebas en el juego, desde `bench/` (la rampa por el norte; con `--deposito`, lo
 
 Conserva el pico, las pociones, la comida y **64 de piedra** para parchar (cantidad provisional). Deja todo lo demás.
 
-## Piedra sobrante
+## Piedra sobrante: la estación de lava
 
-Con la cuota llena, la piedra que se recoge al pasar hay que sacarla del inventario. Aprobado por el usuario (2026-12-24):
+Decisión del usuario (2026-12-25): la cuota máxima es de **10 cofres dobles (34.560)** y la piedra que sobre se destruye en una **estación de lava fija junto al depósito**. Sustituye a lo aprobado el 2026-12-24 (soltarla en una zona terminada y, después, un cubo de lava por worker): así nadie lleva lava, no se abre ningún hueco en el piso y no queda piedra suelta que se vuelva a recoger.
 
-1. **Primero, lo simple:** soltarla en una zona ya terminada, sin volver a recogerla. Desaparece sola a los 5 minutos.
-2. **Después, destruirla con lava.** Propuesta: cada worker lleva un cubo. En el suelo del piso abre un hueco de un bloque, pone la lava, tira la piedra y recoge la lava. El hueco la contiene y el bloque picado es del piso siguiente. En el último piso no se hace: ese bloque ya está fuera del área.
-   - Riesgos por probar: que el worker caiga dentro, que se queme algo valioso, que quede lava sin recoger y que el servidor no deje ponerla.
-   - Solo se tira cuando no quedan objetos valiosos cerca, y el piso no se cierra con lava puesta.
-3. **El cactus se descarta de momento:** necesita arena, no se puede poner sobre piedra y habría que moverlo en cada piso.
+**La construye el usuario una vez** y la declara en `storage` con la categoría `lava`: `chest` es la casilla de la lava y `stand`, donde se para el worker. Una como máximo, y solo si hay algún cofre `stone`. Sin ella todo sigue como antes. **Probada en el juego** con 1 y 4 workers ([resultados](resultados/2026-12-25-estacion-de-lava.md)).
+
+Forma recomendada, de fuera hacia el fondo: casilla para pararse, **un bloque de 1 de alto** y la lava detrás, encerrada por los otros tres lados. El bloque evita que un worker empujado por otro caiga dentro. **Los cofres, a 4 casillas o más de la lava:** la lava prende fuego cerca de la madera hasta a 3 (según las reglas del juego; no lo hemos medido).
+
+### Cuándo se tira
+
+| Situación | La piedra va a |
+|---|---|
+| Cuota sin llenar | Los cofres `stone`, en orden |
+| Cuota sin llenar, pero todos los de `stone` llenos | La lava |
+| Cuota llena | La lava; si no se puede usar, los cofres `stone` con sitio |
+| Nada de lo anterior | Espera en `WAITING_FOR_OPERATOR` y lo reintenta cada 15 s |
+
+- Solo se tira `cobblestone`, y solo por encima de las 64 de reserva. Lo valioso nunca tiene la lava como destino, aunque su cofre esté lleno.
+- Antes de tirar se comprueba que en la casilla hay lava y que un objeto lanzado desde ahí cae dentro. Si no, la estación se da por no disponible y no se tira nada.
+- Un montón cada 3 ticks, como los clics del cofre, con el inventario confirmado después por el servidor.
+- Uno a la vez: si está ocupada, el siguiente espera a unos pasos.
+- Lo destruido no se anota en `deposits`: la cuota cuenta solo lo guardado.
 
 ## Cómo deposita
 

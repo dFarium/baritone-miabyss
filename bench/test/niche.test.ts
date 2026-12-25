@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fillerCommands, nicheSite } from "../src/niche.ts";
+import { fillerCommands, LAVA_GAP, nicheSite } from "../src/niche.ts";
 import { orchestratedTerrain } from "../src/orchestrated.ts";
 import type { Vec3 } from "../src/terrain.ts";
 
@@ -30,4 +30,26 @@ test("el relleno deja las casillas pedidas y el número de cofres está acotado"
   assert.ok(partial.at(-1)!.endsWith("container.24 with minecraft:dirt 64"));
   assert.throws(() => nicheSite(box, 0));
   assert.throws(() => nicheSite(box, 4));
+});
+
+test("la estación de lava va al este, a 4 de los cofres, con roca a los lados y detrás y la lava lo último", () => {
+  assert.equal(nicheSite(box, 1).lava, undefined);
+  for (const n of [1, 2, 3]) {
+    const { carve, chests, setup, lava } = nicheSite(box, n, true);
+    const { chest, block, stand } = lava!;
+    const carved = (x: number, y: number, z: number) => carve.some(({ min: a, max: b }) =>
+      x >= a.x && x <= b.x && y >= a.y && y <= b.y && z >= a.z && z <= b.z);
+    const lastHalf = Math.max(...chests.flatMap((c) => c.halves.map((p) => p.x)));
+    assert.equal(chest.x - lastHalf, LAVA_GAP);
+    assert.deepEqual([chest.y, chest.z], [box.min.y, chests[0]!.halves[0].z]);
+    assert.deepEqual([block, stand], [{ ...chest, z: chest.z + 1 }, { ...chest, z: chest.z + 2 }]);
+    for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1]] as const) assert.ok(!carved(chest.x + dx, chest.y, chest.z + dz), "roca");
+    for (const cell of [chest, block, stand]) for (let up = 0; up < 3; up++) assert.ok(carved(cell.x, cell.y + up, cell.z));
+    // Se llega andando desde el último cofre por la fila de paso.
+    for (let x = lastHalf; x <= stand.x; x++) assert.ok(carved(x, stand.y, stand.z) && carved(x, stand.y + 1, stand.z));
+    assert.ok(carve.every((part) => part.max.z < box.min.z));
+    assert.deepEqual(setup.slice(-2), [
+      `setblock ${block.x} ${block.y} ${block.z} minecraft:stone`, `setblock ${chest.x} ${chest.y} ${chest.z} minecraft:lava`,
+    ]);
+  }
 });

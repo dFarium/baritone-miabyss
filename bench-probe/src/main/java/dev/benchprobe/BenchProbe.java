@@ -29,8 +29,10 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockDamageEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.EntityRemoveEvent;
 import org.bukkit.event.entity.ItemDespawnEvent;
 import org.bukkit.event.entity.ItemSpawnEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -46,7 +48,7 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 
 	private record Run(String name, int startTick, long startNanos, List<JsonObject> events, List<Double> mspt,
 		Map<String, Integer> drops, Set<UUID> spawned, Map<String, Integer> despawned, List<Integer> lived, List<Integer> timers,
-		Map<String, int[]> players, Map<String, Integer> deposited) {}
+		Map<String, int[]> players, Map<String, Integer> deposited, Map<String, Integer> burned) {}
 
 	@Override
 	public void onEnable() {
@@ -61,7 +63,7 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 				return true;
 			}
 			run = new Run(args[1], getServer().getCurrentTick(), System.nanoTime(), new ArrayList<>(), new ArrayList<>(),
-				new TreeMap<>(), new HashSet<>(), new TreeMap<>(), new ArrayList<>(), new ArrayList<>(), new TreeMap<>(), new TreeMap<>());
+				new TreeMap<>(), new HashSet<>(), new TreeMap<>(), new ArrayList<>(), new ArrayList<>(), new TreeMap<>(), new TreeMap<>(), new TreeMap<>());
 			sink = null;
 			sender.sendPlainMessage("ok");
 			return true;
@@ -149,6 +151,7 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 		summary.add("ground", GSON.toJsonTree(ground));
 		summary.add("deposited", GSON.toJsonTree(done.deposited));
 		summary.add("despawned", GSON.toJsonTree(done.despawned));
+		summary.add("burned", GSON.toJsonTree(done.burned));
 		summary.add("pickupAge", GSON.toJsonTree(ages(done.lived)));
 		summary.add("pickupTimer", GSON.toJsonTree(ages(done.timers)));
 		Path file = getDataPath().resolve(done.name + ".jsonl");
@@ -184,6 +187,29 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 	@EventHandler(priority = EventPriority.MONITOR)
 	public void onDamage(BlockDamageEvent event) {
 		if (run != null) blockEvent("start", event.getBlock()).addProperty("instant", event.getInstaBreak());
+	}
+
+	/**
+	 * Lo que tira un jugador no es algo que suelte el servidor: se apunta como visto antes de que aparezca (este
+	 * evento llega antes que `ItemSpawnEvent`) para que no cuente en `drops`.
+	 */
+	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+	public void onDrop(PlayerDropItemEvent event) {
+		if (run == null) return;
+		Item item = event.getItemDrop();
+		run.spawned.add(item.getUniqueId());
+		JsonObject json = event("throw", item.getLocation());
+		json.addProperty("player", event.getPlayer().getName());
+		json.addProperty("item", item.getItemStack().getType().getKey().toString());
+		json.addProperty("amount", item.getItemStack().getAmount());
+	}
+
+	/** Un objeto destruido por daño (lava, fuego, cactus): el montón aún tiene su cantidad. */
+	@EventHandler(priority = EventPriority.MONITOR)
+	public void onRemove(EntityRemoveEvent event) {
+		if (run == null || !(event.getEntity() instanceof Item item) || event.getCause() != EntityRemoveEvent.Cause.DEATH) return;
+		add(run.burned, item.getItemStack());
+		itemEvent("burned", item);
 	}
 
 	/**

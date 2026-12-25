@@ -34,7 +34,7 @@ Cada worker excava a la cadencia del proyecto multiplicada por `--velocidad` y d
 
 | Método y ruta | Qué hace |
 |---|---|
-| `POST /projects` | Crea un proyecto: `name`, `box {min, max}` (inclusivos) y, opcionales, `storage[]`, `layerHeight` (5), `sectorSize` (16), `activeWorkers` (8), `maxBlocksPerSecond` (20), `stoneQuota` (34560) |
+| `POST /projects` | Crea un proyecto: `name`, `box {min, max}` (inclusivos) y, opcionales, `storage[]`, `layerHeight` (5), `sectorSize` (16), `activeWorkers` (8), `maxBlocksPerSecond` (20), `stoneQuota` (34560). Categorías de `storage`: `stone`, `valuables`, `potions`, `food`, `tools` y `lava` (estación donde se destruye la piedra sobrante: `chest` es la casilla de la lava; una como mucho y solo con algún `stone`; ver `docs/08`) |
 | `GET /projects` | Lista: id, nombre, estado y fecha |
 | `GET /projects/{id}` | Configuración, progreso por piso y sector, y avisos |
 | `POST /projects/{id}/start`, `pause`, `resume`, `stop` | Solo puede haber un proyecto en marcha o en pausa |

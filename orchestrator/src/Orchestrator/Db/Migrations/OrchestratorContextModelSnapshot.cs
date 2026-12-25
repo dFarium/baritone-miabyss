@@ -648,7 +648,7 @@ namespace Orchestrator.Db.Migrations
 
                     b.ToTable("storage_locations", null, t =>
                         {
-                            t.HasCheckConstraint("storage_locations_category_check", "category IN ('stone','valuables','potions','food','tools')");
+                            t.HasCheckConstraint("storage_locations_category_check", "category IN ('stone','valuables','potions','food','tools','lava')");
                         });
                 });
 

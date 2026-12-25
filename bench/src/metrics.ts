@@ -16,7 +16,7 @@ export interface ClientTick {
   readonly state?: string;
   readonly order?: string;
   /** Un viaje al depósito empieza (motivo y casillas libres) o termina el traspaso (montones). */
-  readonly deposit?: { readonly reason?: string; readonly free?: number; readonly stacks?: number };
+  readonly deposit?: { readonly reason?: string; readonly free?: number; readonly stacks?: number; readonly burned?: number };
 }
 
 export interface ServerEvent { readonly type: string; readonly pos: readonly [number, number, number]; readonly cancelled?: boolean; readonly state?: string; readonly player?: string;
@@ -32,6 +32,8 @@ export interface PluginSummary { readonly ticks: number; readonly seconds: numbe
   readonly drops: ItemCounts; readonly ground: ItemCounts;
   /** Lo que recibió el cofre sin fondo (`/bench sink`). */
   readonly deposited?: ItemCounts;
+  /** Objetos destruidos por daño (la lava), por tipo. */
+  readonly burned?: ItemCounts;
   /** Objetos que el servidor hizo desaparecer, y edades al recogerlos (null si no se recogió ninguno). */
   readonly despawned: ItemCounts; readonly pickupAge: AgeSummary | null; readonly pickupTimer: AgeSummary | null }
 

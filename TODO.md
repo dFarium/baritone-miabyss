@@ -32,7 +32,8 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 5. ~~Depósito con varios cofres y con varios workers~~ (hecho).
 6. ~~Mineral de las paredes y parchado ([docs/11](docs/11-paredes.md))~~ (hecho).
 7. ~~Rampa al depósito del fondo, existente o excavada ([docs/08](docs/08-deposito.md))~~ (hecha, con hasta 4 workers).
-8. 👤 Cuota de piedra: decidir si la sobrante va a un pozo de lava fijo junto al depósito.
+8. ~~Cuota de piedra con estación de lava fija junto al depósito ([docs/08](docs/08-deposito.md))~~ (hecha, con hasta 4 workers).
+9. Rampa con fluidos en el trazado, y retomarla tras un cierre.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -153,8 +154,8 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [ ] Contenedores por categoría, estación de espera y zonas seguras.
 - [ ] Depositar, reabastecerse y volver.
 - [ ] Cadencia máxima configurable en el worker, para poder bajarla en marcha.
-- [ ] Cuota de stone de 34.560 entre todos; al llegar, soltar solo la piedra sobrante sin volver a recogerla (aprobado por el usuario).
-- [ ] Destruir la piedra sobrante con lava en un hueco del suelo, con un cubo por worker.
+- [x] Cuota de stone de 34.560 entre todos; al llegar, destruir la sobrante en una estación de lava fija junto al depósito (usuario, 2026-12-25; [resultados](docs/resultados/2026-12-25-estacion-de-lava.md)).
+- [ ] 👤 Construir la estación de lava: un bloque de 1 de alto delante y los cofres a 4 casillas o más.
 - [ ] Política de saturación: **nunca descartar minerales**; si no cabe nada más, parar y avisar.
 - [ ] Pruebas, en el orden propuesto por el usuario (2026-12-24):
   1. **Hecho, 7 corridas válidas** ([resultados](docs/resultados/2026-12-24-deposito.md)). Cofre sin fondo (se vacía solo y cuenta lo recibido): ir, depositar, volver y seguir donde estaba, sin perder nada en el suelo durante el viaje.

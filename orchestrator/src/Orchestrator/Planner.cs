@@ -8,7 +8,7 @@ public static class Planner
 {
     private const int MaxOpenings = 256;
     const int MaxSectors = 100_000;
-    private static readonly string[] Categories = ["stone", "valuables", "potions", "food", "tools"];
+    private static readonly string[] Categories = ["stone", "valuables", "potions", "food", "tools", "lava"];
 
     /// <summary>De arriba hacia abajo; el último piso se queda con lo que sobre.</summary>
     public static IEnumerable<LayerPlan> Layers(Box box, int height)
@@ -89,6 +89,15 @@ public static class Planner
         foreach (var storage in request.Storage ?? [])
             if (storage is null || !Categories.Contains(storage.Category))
                 errors.Add($"storage: categoría desconocida '{storage?.Category}'");
+
+        // La estación de lava destruye piedra: `chest` es la casilla de la lava y `stand`, donde se para el worker.
+        var lava = (request.Storage ?? []).Where(s => s?.Category == "lava").ToList();
+        if (lava.Count > 1) errors.Add("storage: como mucho una estación de lava");
+        if (lava.Count > 0 && !(request.Storage ?? []).Any(s => s?.Category == "stone"))
+            errors.Add("storage: la estación de lava necesita algún cofre de piedra");
+        if (lava.Any(s => s is { Chest: { } cell, Stand: { } stand } && stand.X == cell.X && stand.Z == cell.Z
+                          && (stand.Y == cell.Y || stand.Y == cell.Y + 1L)))
+            errors.Add("storage: el punto donde pararse no puede ser la casilla de la lava ni la de encima");
 
         var openings = request.Openings ?? [];
         if (openings.Count > MaxOpenings) errors.Add($"openings: como mucho {MaxOpenings}");

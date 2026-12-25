@@ -1,5 +1,6 @@
 package dev.benchclient.core;
 
+import static dev.benchclient.core.ChestChoice.Category.LAVA;
 import static dev.benchclient.core.ChestChoice.Category.STONE;
 import static dev.benchclient.core.ChestChoice.Category.VALUABLES;
 import static dev.benchclient.core.Deposit.Kind.OTHER;
@@ -61,5 +62,62 @@ class ChestChoiceTest {
 		choice.visited(2, true);
 		choice.startOver();
 		assertEquals(OptionalInt.of(0), choice.next(ROCK));
+	}
+
+	/** La estación en medio: el orden no depende de dónde esté en la configuración. */
+	private boolean quota;
+	private final ChestChoice burning = new ChestChoice(List.of(STONE, LAVA, VALUABLES, STONE), () -> quota);
+
+	@Test
+	void sinLlenarLaCuotaLaLavaVaDespuesDeLosCofresDePiedra() {
+		assertEquals(OptionalInt.of(0), burning.next(ROCK));
+		burning.visited(0, true);
+		assertEquals(OptionalInt.of(3), burning.next(ROCK));
+		burning.visited(3, true);
+		assertEquals(OptionalInt.of(1), burning.next(ROCK));
+		// En el viaje siguiente, la lava antes que los marcados llenos.
+		burning.startTrip();
+		assertEquals(OptionalInt.of(1), burning.next(ROCK));
+		burning.visited(1, false);
+		assertEquals(OptionalInt.of(0), burning.next(ROCK));
+	}
+
+	@Test
+	void conLaCuotaLlenaPrimeroLaLavaYSiNoSePuedeLosCofres() {
+		quota = true;
+		assertEquals(OptionalInt.of(1), burning.next(ROCK));
+		burning.visited(1, true);
+		assertEquals(OptionalInt.of(0), burning.next(ROCK));
+		burning.visited(0, true);
+		assertEquals(OptionalInt.of(3), burning.next(ROCK));
+		burning.visited(3, true);
+		assertEquals(OptionalInt.empty(), burning.next(ROCK));
+		burning.startOver();
+		assertEquals(OptionalInt.of(1), burning.next(ROCK));
+	}
+
+	@Test
+	void conPiedraYValiososCadaUnoLlegaASuSitio() {
+		assertEquals(OptionalInt.of(0), burning.next(BOTH));
+		burning.visited(0, false);
+		assertEquals(OptionalInt.of(2), burning.next(Set.of(OTHER)));
+		quota = true;
+		burning.startTrip();
+		assertEquals(OptionalInt.of(1), burning.next(BOTH));
+		burning.visited(1, false);
+		assertEquals(OptionalInt.of(2), burning.next(Set.of(OTHER)));
+	}
+
+	@Test
+	void laLavaNoAceptaNuncaLoValioso() {
+		ChestChoice noValuables = new ChestChoice(List.of(LAVA, STONE), () -> true);
+		assertEquals(false, noValuables.accepts(0, OTHER));
+		assertEquals(false, noValuables.accepts(0, Deposit.Kind.KEEP));
+		assertEquals(OptionalInt.of(1), noValuables.next(Set.of(OTHER)));
+		noValuables.visited(1, true);
+		assertEquals(OptionalInt.empty(), noValuables.next(Set.of(OTHER)));
+		// Con su cofre probado, lo valioso espera: la lava no es salida.
+		burning.visited(2, true);
+		assertEquals(OptionalInt.empty(), burning.next(Set.of(OTHER)));
 	}
 }

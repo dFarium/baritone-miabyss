@@ -180,3 +180,28 @@ test("con rampa: va antes del primer piso y solo la rompe, por su trazado, quien
   const early = evaluateOrchestrated({ ...data, assignments: [...before, row(1, 0, "mine", 600, 5_000), ...good.assignments.slice(1)] });
   assert.ok(early.motivos.some((m) => m.includes("antes de cerrar el piso anterior")), early.motivos.join("; "));
 });
+
+test("estación de lava: lo quemado cuenta en el balance, solo piedra, y los cofres llegan a la cuota", () => {
+  const stone = "minecraft:cobblestone";
+  const storage = {
+    chests: [{ category: "stone" as const, items: { [stone]: 2 } }], registered: { [stone]: 2 }, waited: null,
+    quota: 2, burned: { [stone]: 5 } as Record<string, number>,
+  };
+  const run = { ...good, storage, drops: { [stone]: 7 }, collected: { [stone]: 2 } };
+  const result = evaluateOrchestrated(run);
+  assert.deepEqual(result.motivos, []);
+  assert.deepEqual([result.destruidas, result.quemados], [5, 0]);
+  const motivos = (changed: Partial<typeof storage>, extra: Partial<OrchestratedData> = {}) =>
+    evaluateOrchestrated({ ...run, storage: { ...storage, ...changed }, ...extra }).motivos;
+  assert.ok(motivos({ burned: {} }).some((m) => m.includes("no se quemó nada")));
+  assert.ok(motivos({ quota: 3 }).some((m) => m.includes("no llega a la cuota")));
+  const coal = { [stone]: 5, "minecraft:coal": 1 };
+  const drops = { [stone]: 7, "minecraft:coal": 1 };
+  assert.ok(motivos({ burned: coal }, { drops }).some((m) => m === "se quemaron 1 de minecraft:coal"));
+  // Lo que se llevó la lava de las paredes no es cosa de la estación.
+  const walls = { open: [], mustBreak: [], unplugged: [], byLava: ["minecraft:coal"] };
+  assert.deepEqual(motivos({ burned: coal }, { drops, walls }), []);
+  // Con los cofres llenos de relleno, todo va a la lava y nadie espera.
+  assert.deepEqual(motivos({ chests: [{ category: "stone", items: {} as Record<string, number> } as never], registered: {} as never, burned: { [stone]: 7 } },
+    { test: "cofres-llenos", collected: {} }), []);
+});

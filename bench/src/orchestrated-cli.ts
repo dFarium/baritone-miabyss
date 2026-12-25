@@ -31,6 +31,8 @@ import { parseVariant, variantDir } from "./variants.ts";
  * `--paredes`: se saca el mineral de las paredes y se parchan; `--prueba=paredes` lo implica
  * y pone antes los casos (1 worker, 1x1, alto 5).
  * `--deposito=N`: N cofres dobles por categoría en un nicho de la pared; sin vaciado por RCON. Solo en el juego y con un piso.
+ * `--cuota=N` (con `--deposito`): cuota de N piedras y estación de lava junto a los cofres, donde se destruye la que
+ * sobra. Solo sin `--prueba` o con `cofres-llenos` (ahí, sin llegar a la cuota, la piedra va a la lava y nadie espera).
  * `relevo` (con --workers=2): W2 no recibe trabajo hasta que, cortado W1, su sector a medias queda libre.
  * Con --ensayo no abre Minecraft: usa `SimMain` como cliente, para probar el montaje.
  */
@@ -55,8 +57,14 @@ if (chestsPerCategory && !rampMode && layers > 1) throw new Error("--deposito co
 const RAMP = { side: flag("lado") ?? "north" };
 if (!["north", "south", "east", "west"].includes(RAMP.side)) throw new Error("--lado debe ser north, south, east o west");
 if (chestsPerCategory && RAMP.side !== "north") throw new Error("--deposito solo está resuelto con la rampa por el norte");
+const quota = flag("cuota") === undefined ? null : Number(flag("cuota"));
+if (process.argv.includes("--cuota")) throw new Error("--cuota=N: falta la cantidad de piedra");
+if (quota !== null && (!Number.isInteger(quota) || quota < 1)) throw new Error("--cuota debe ser un entero positivo");
+if (quota !== null && !chestsPerCategory) throw new Error("--cuota necesita --deposito=N");
+if (quota !== null && test !== "ninguna" && test !== "cofres-llenos") throw new Error("--cuota solo es compatible con --prueba=ninguna y cofres-llenos");
 // Unas nueve décimas del volumen acaban en piedra: si no cabe, los workers esperan al operador y la corrida se atasca.
-const stoneChests = Math.ceil(columns * rows * SECTOR * SECTOR * height * 0.9 / (54 * 64));
+// Con cuota solo tiene que caber ella.
+const stoneChests = Math.ceil((quota ?? columns * rows * SECTOR * SECTOR * height * 0.9) / (54 * 64));
 if (chestsPerCategory && chestsPerCategory < stoneChests) throw new Error(`--deposito=${chestsPerCategory} no basta para la piedra de esta área: hacen falta ${stoneChests}`);
 if (test === "cofre-lleno" && chestsPerCategory < 2) throw new Error("--prueba=cofre-lleno necesita --deposito=2 o más");
 if (test === "cofres-llenos" && !chestsPerCategory) throw new Error("--prueba=cofres-llenos necesita --deposito=N");
@@ -83,7 +91,7 @@ const SIM_SECTOR_SECONDS = 6;
 const SIM_REOPEN_SECONDS = 16;
 
 const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
-const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}${RAMP.side === "north" ? "" : `-${RAMP.side}`}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}`);
+const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}${RAMP.side === "north" ? "" : `-${RAMP.side}`}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}${quota !== null ? `-q${quota}` : ""}`);
 const tokens = join(session, "tokens");
 await mkdir(tokens, { recursive: true });
 const removeTokens = () => rmSync(tokens, { recursive: true, force: true });
@@ -190,7 +198,8 @@ async function runOnce(name: string): Promise<boolean> {
     const probe = await orchestrator.api<{ id: number }>("POST", "/projects", { name: `${name}-trazado`, ...area, ramp: RAMP });
     steps = (await orchestrator.api<{ config: { ramp: Vec3[] } }>("GET", `/projects/${probe.id}`)).config.ramp;
   }
-  const niche = !chestsPerCategory ? null : rampMode ? rampNiche(box, steps, chestsPerCategory) : nicheSite(box, chestsPerCategory);
+  const niche = !chestsPerCategory ? null
+    : rampMode ? rampNiche(box, steps, chestsPerCategory, quota !== null) : nicheSite(box, chestsPerCategory, quota !== null);
   /** Lo que no es pared: la puerta o el nicho del depósito y la rampa. */
   const openings = [...niche?.carve ?? [], ...rampBoxes(steps)];
 
@@ -208,7 +217,10 @@ async function runOnce(name: string): Promise<boolean> {
     if (niche) {
       // Antes de `bench start`: lo que se quita para el nicho no es parte de la corrida.
       for (const part of niche.carve) await fill(server!.rcon, part, "minecraft:air");
-      for (const command of niche.setup) await rcon(command);
+      for (const command of niche.setup) {
+        const reply = await rcon(command);
+        if (!reply.startsWith("Changed the block")) throw new Error(`${command}: ${reply}`);
+      }
       const stone = niche.chests.filter((c) => c.category === "stone");
       const filled = test === "cofre-lleno" ? fillerCommands(stone[0]!, 2) : test === "cofres-llenos" ? stone.flatMap((c) => fillerCommands(c)) : [];
       for (const command of filled) {
@@ -238,7 +250,11 @@ async function runOnce(name: string): Promise<boolean> {
     name, ...area, activeWorkers: count,
     // Con `existe` el proyecto no la pide: no hay nada que excavar.
     ramp: rampMode === "excavar" ? RAMP : undefined,
-    storage: niche?.chests.map((c) => ({ category: c.category, chest: c.halves[0], stand: c.stand })),
+    storage: niche && [
+      ...niche.chests.map((c) => ({ category: c.category, chest: c.halves[0], stand: c.stand })),
+      ...niche.lava ? [{ category: "lava", chest: niche.lava.chest, stand: niche.lava.stand }] : [],
+    ] || undefined,
+    stoneQuota: quota ?? undefined,
     // La API parcha por defecto: sin `--paredes` hay que decir que no.
     repairWalls: walls,
     // La puerta, el nicho y la rampa no son pared: si no, el worker los tapiaría.
@@ -544,7 +560,7 @@ async function runOnce(name: string): Promise<boolean> {
         for (const type of Object.keys(registered)) types.add(type);
         types.delete(FILLER);
         for (const chest of niche.chests) chests.push({ category: chest.category, items: await chestItems(chest, types) });
-        storage = { chests, registered, waited };
+        storage = { chests, registered, waited, ...quota !== null && { quota, burned: plugin.burned ?? {} } };
       }
       for (const type of types) {
         let total = 0;
@@ -576,7 +592,7 @@ async function runOnce(name: string): Promise<boolean> {
   if (failure) await writeFile(join(dir, "fallo.txt"), `${failure.stack ?? failure.message}\n`);
   await writeFile(join(dir, "summary.json"), JSON.stringify(result, null, 2));
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
-    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
+    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, cuota: quota, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
     topeSegundos: seconds, toleranciaMs: { antes: TOLERANCE_BEFORE_MS, despues: TOLERANCE_AFTER_MS }, artefactos: hashes,
   }, null, 2));
   const line = `${name}: ${result.valida ? "válida" : `DESCARTADA: ${motivos.join("; ")}`}`;

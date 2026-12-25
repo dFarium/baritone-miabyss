@@ -1,9 +1,11 @@
 package dev.benchclient;
 
 import com.google.gson.JsonObject;
+import dev.benchclient.core.Burn;
 import dev.benchclient.core.ChestChoice;
 import dev.benchclient.core.Deposit;
 import dev.benchclient.core.Task;
+import dev.benchclient.core.Toss;
 import dev.benchclient.core.Transfer;
 import dev.benchclient.core.Worker;
 import java.util.ArrayList;
@@ -11,31 +13,47 @@ import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.SwingAnimation;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Ir al depósito, traspasar y terminar, cofre a cofre; volver al trabajo lo hace la excavación. De cada cofre solo
- * sabe dónde está y dónde pararse: cómo se llega es cosa de `Travel`.
+ * sabe dónde está y dónde pararse: cómo se llega es cosa de `Travel`. En la estación de lava no traspasa: tira la
+ * piedra que sobra.
  */
-final class DepositTask implements Task, Transfer.Chest {
+final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Con estas casillas libres o menos se va sin esperar al final del sector. */
 	private static final int FULL = 3;
 	/** Casillas de un cofre doble; las del jugador van detrás. */
 	private static final int CHEST_SLOTS = 54;
 	/** Con todos llenos se vuelve a probar cada 15 s. */
 	private static final int RETRY_TICKS = 300;
+	/** Cuánto puede moverse el jugador sin volver a calcular el tiro. */
+	private static final double DRIFT = 0.3;
+	/** Por debajo, el jugador está parado. */
+	private static final double STILL = 0.003;
+	/** A esta distancia de la estación se espera turno si otro la ocupa: dos en la misma casilla se empujan. */
+	private static final double QUEUE = 3.5;
+	private static final double OCCUPIED = 1;
+	/** Tope de la espera: quien se quedó ahí sin trabajo no va a apartarse. Vaciar un inventario lleva unos 100 ticks. */
+	private static final int QUEUE_TICKS = 300;
 	/** El camino andando se comprueba como mucho una vez por segundo. */
 	private static final int CHECK_TICKS = 20;
 
@@ -63,17 +81,29 @@ final class DepositTask implements Task, Transfer.Chest {
 	/** Motivo del depósito pendiente, o null. */
 	private String reason;
 	private Travel travel;
+	/** Ticks esperando turno en la estación en este trayecto. */
+	private int queued;
 	private Transfer transfer;
+	/** En la estación de lava, en vez de `transfer`. */
+	private Burn burn;
+	/** Desde dónde y cómo se apuntó la última vez. */
+	private Vec3 aimedFrom;
+	private float aimedYaw;
+	private float aimedPitch;
 	/** El viaje pendiente ya se anotó en los ticks. */
 	private boolean announced;
 	/** Anotación para el tick en curso, o null. */
 	private JsonObject note;
 
 	DepositTask(Minecraft mc, LaneController lanes, List<Depot> depots) {
+		this(mc, lanes, depots, () -> false);
+	}
+
+	DepositTask(Minecraft mc, LaneController lanes, List<Depot> depots, BooleanSupplier quotaReached) {
 		this.mc = mc;
 		this.lanes = lanes;
 		this.depots = List.copyOf(depots);
-		choice = new ChestChoice(depots.stream().map(Depot::category).toList());
+		choice = new ChestChoice(depots.stream().map(Depot::category).toList(), quotaReached);
 	}
 
 	void onFoot(Predicate<Depot> reachable) {
@@ -127,13 +157,13 @@ final class DepositTask implements Task, Transfer.Chest {
 	public Worker.State state() {
 		if (reason == null) return Worker.State.WAITING;
 		if (stuck) return Worker.State.WAITING_FOR_OPERATOR;
-		return transfer != null ? Worker.State.DEPOSITING : Worker.State.NAVIGATING;
+		return transfer != null || burn != null ? Worker.State.DEPOSITING : Worker.State.NAVIGATING;
 	}
 
 	@Override
 	public void observe() {
 		ticks++;
-		if (travel != null || transfer != null) return;
+		if (travel != null || transfer != null || burn != null) return;
 		boolean deliverable = !Deposit.toDeliver(carried()).isEmpty();
 		if (reason == null && deliverable && free() <= FULL) request("lleno");
 		else if (reason != null && !deliverable) finish();
@@ -148,6 +178,7 @@ final class DepositTask implements Task, Transfer.Chest {
 		Walker.stop(mc);
 		travel = null;
 		transfer = null;
+		burn = null;
 		if (announced) return;
 		announced = true;
 		choice.startTrip();
@@ -163,22 +194,30 @@ final class DepositTask implements Task, Transfer.Chest {
 			if (--retry == 0) choice.startOver();
 			return;
 		}
+		if (burn != null) {
+			burnTick();
+			return;
+		}
 		if (transfer == null) {
 			if (travel == null && !head()) return;
 			Depot depot = depots.get(target);
+			if (queueing(depot)) return;
 			// Fuera del área no se recorta el objetivo a la franja propia.
 			if (!travel.tick(mc, lanes != null && lanes.inTeam(depot.x, depot.z) ? lanes : null)) return;
 			travel = null;
-			transfer = new Transfer(this);
-			before = counts();
+			if (depot.category == ChestChoice.Category.LAVA) {
+				burn = new Burn(this);
+			} else {
+				transfer = new Transfer(this);
+				before = counts();
+			}
 			return;
 		}
 		Walker.stop(mc);
 		try {
 			if (!transfer.tick()) return;
 		} catch (IllegalStateException error) {
-			throw new IllegalStateException(error.getMessage() + " | depósito en " + depots.get(target).chest.toShortString() + ", jugador en "
-				+ mc.player.position() + ", inventario " + inventoryText(), error);
+			throw located(error);
 		}
 		note = new JsonObject();
 		note.addProperty("stacks", transfer.delivered());
@@ -191,6 +230,45 @@ final class DepositTask implements Task, Transfer.Chest {
 		choice.visited(target, transfer.full());
 		transfer = null;
 		if (pendingKinds().isEmpty()) finish();
+	}
+
+	/** Espera a unos pasos mientras otro tira; al quedar libre sigue el camino. */
+	private boolean queueing(Depot depot) {
+		if (depot.category != ChestChoice.Category.LAVA || queued >= QUEUE_TICKS) return false;
+		if (Math.abs(mc.player.getY() - depot.y) >= Travel.LEVEL || !mc.player.onGround()) return false;
+		double own = Math.hypot(mc.player.getX() - depot.x, mc.player.getZ() - depot.z);
+		// Ya dentro de la casilla no se aparta: se resuelve apuntando otra vez.
+		if (own < OCCUPIED || own > QUEUE) return false;
+		boolean taken = mc.level.players().stream().anyMatch(other -> other != mc.player
+			&& Math.abs(other.getY() - depot.y) < 1 && Math.hypot(other.getX() - depot.x, other.getZ() - depot.z) < OCCUPIED);
+		if (!taken) return false;
+		queued++;
+		Walker.stop(mc);
+		Travel.halt(mc);
+		travel = new Travel(depot.x, depot.y, depot.z);
+		return true;
+	}
+
+	/** Lo tirado no es un depósito: no pasa por `onDelivered`. */
+	private void burnTick() {
+		Walker.stop(mc);
+		try {
+			if (!burn.tick()) return;
+		} catch (IllegalStateException error) {
+			throw located(error);
+		}
+		note = new JsonObject();
+		note.addProperty("burned", burn.burned());
+		if (burn.burned() > 0) stuck = false;
+		// Sin poder usarla cuenta como llena: se sigue con lo que quede.
+		choice.visited(target, burn.unavailable());
+		burn = null;
+		if (pendingKinds().isEmpty()) finish();
+	}
+
+	private IllegalStateException located(IllegalStateException error) {
+		return new IllegalStateException(error.getMessage() + " | depósito en " + depots.get(target).chest.toShortString() + ", jugador en "
+			+ mc.player.position() + ", inventario " + inventoryText(), error);
 	}
 
 	/** Sale hacia el cofre que toca. Devuelve false si no hay a dónde ir todavía. */
@@ -212,6 +290,7 @@ final class DepositTask implements Task, Transfer.Chest {
 		target = next.getAsInt();
 		Depot depot = depots.get(target);
 		travel = new Travel(depot.x, depot.y, depot.z);
+		queued = 0;
 		return true;
 	}
 
@@ -237,6 +316,7 @@ final class DepositTask implements Task, Transfer.Chest {
 		if (transfer != null) close();
 		travel = null;
 		transfer = null;
+		burn = null;
 	}
 
 	@Override
@@ -289,6 +369,86 @@ final class DepositTask implements Task, Transfer.Chest {
 		if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
 	}
 
+	@Override
+	public boolean still() {
+		return mc.player.onGround() && mc.player.getDeltaMovement().horizontalDistance() < STILL;
+	}
+
+	@Override
+	public boolean aim() {
+		close();
+		BlockPos cell = depots.get(target).chest;
+		if (!lavaSource(cell)) return false;
+		Vec3 eye = mc.player.getEyePosition();
+		OptionalDouble pitch = Toss.pitch(new Toss.World() {
+			@Override
+			public boolean collides(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+				return !mc.level.noBlockCollision(null, new AABB(minX, minY, minZ, maxX, maxY, maxZ));
+			}
+
+			@Override
+			public boolean lava(int x, int y, int z) {
+				return mc.level.getFluidState(new BlockPos(x, y, z)).is(FluidTags.LAVA);
+			}
+
+			@Override
+			public double friction(int x, int y, int z) {
+				return mc.level.getBlockState(new BlockPos(x, y, z)).getBlock().getFriction();
+			}
+		}, eye.x, eye.y, eye.z, cell.getX(), cell.getY(), cell.getZ());
+		if (pitch.isEmpty()) return false;
+		aimedFrom = mc.player.position();
+		aimedYaw = Toss.yaw(eye.x, eye.z, cell.getX(), cell.getZ());
+		aimedPitch = (float) pitch.getAsDouble();
+		mc.player.setYRot(aimedYaw);
+		mc.player.setXRot(aimedPitch);
+		return true;
+	}
+
+	@Override
+	public boolean steady() {
+		// Con alguien empujando, el servidor puede verlo en otro sitio: no se tira hasta que pare.
+		return still() && mc.player.position().distanceTo(aimedFrom) <= DRIFT && mc.player.getYRot() == aimedYaw && mc.player.getXRot() == aimedPitch
+			&& lavaSource(depots.get(target).chest);
+	}
+
+	private boolean lavaSource(BlockPos cell) {
+		FluidState fluid = mc.level.getFluidState(cell);
+		return fluid.is(FluidTags.LAVA) && fluid.isSource();
+	}
+
+	@Override
+	public List<Integer> surplus() {
+		List<Deposit.Stack> carried = carried();
+		List<Integer> slots = Deposit.toDeliver(carried);
+		return carried.stream().filter(s -> s.kind() == Deposit.Kind.STONE && slots.contains(s.slot())).map(Deposit.Stack::slot).toList();
+	}
+
+	@Override
+	public boolean stone(int slot) {
+		return isStone(mc.player.inventoryMenu.getSlot(menuSlot(slot)).getItem());
+	}
+
+	@Override
+	public int stoneCount() {
+		return mc.player.getInventory().getNonEquipmentItems().stream().filter(DepositTask::isStone).mapToInt(ItemStack::getCount).sum();
+	}
+
+	@Override
+	public void toss(int slot) {
+		// Botón 1: el montón entero. Sin mover el brazo.
+		mc.gameMode.handleContainerInput(mc.player.inventoryMenu.containerId, menuSlot(slot), 1, ContainerInput.THROW, mc.player);
+	}
+
+	/** En `inventoryMenu` la barra rápida (0 a 8 del inventario) va al final, desde la 36. */
+	private static int menuSlot(int slot) {
+		return slot < 9 ? 36 + slot : slot;
+	}
+
+	private static boolean isStone(ItemStack item) {
+		return !item.isEmpty() && item.typeHolder().getRegisteredName().equals("minecraft:cobblestone");
+	}
+
 	/** El inventario sin ventana abierta. */
 	private List<Deposit.Stack> carried() {
 		List<Deposit.Stack> stacks = new ArrayList<>();
@@ -318,7 +478,7 @@ final class DepositTask implements Task, Transfer.Chest {
 		if (item.isEmpty()) return;
 		Deposit.Kind kind = item.has(DataComponents.TOOL) || item.has(DataComponents.FOOD) || item.has(DataComponents.POTION_CONTENTS)
 			? Deposit.Kind.KEEP
-			: item.typeHolder().getRegisteredName().equals("minecraft:cobblestone") ? Deposit.Kind.STONE : Deposit.Kind.OTHER;
+			: isStone(item) ? Deposit.Kind.STONE : Deposit.Kind.OTHER;
 		stacks.add(new Deposit.Stack(slot, kind, item.getCount()));
 	}
 }

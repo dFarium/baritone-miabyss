@@ -1,7 +1,7 @@
 /**
  * El depósito de `bench:orq` (docs/08-deposito.md): un nicho en la pared norte, fuera del área y al nivel del piso,
  * comunicado con el sector 0,0 por una puerta de 3 de ancho y 3 de alto. Los cofres son dobles, en una fila contra el
- * fondo: primero los de piedra y después los de valiosos.
+ * fondo: primero los de piedra y después los de valiosos. Con cuota, al este va además la estación de lava.
  */
 import type { Box, Vec3 } from "./terrain.ts";
 
@@ -9,11 +9,21 @@ export const MAX_CHESTS = 3;
 /** Con qué se llena un cofre: no sale de excavar, así que no entra en el recuento. */
 export const FILLER = "minecraft:dirt";
 const HALF_SLOTS = 27;
+/** Casillas entre la lava y la mitad de cofre más cercana: la lava prende la madera hasta a 3. */
+export const LAVA_GAP = 4;
 
 export interface NicheChest {
   readonly category: "stone" | "valuables";
   /** Las dos mitades; la primera es la que abre el worker. */
   readonly halves: readonly [Vec3, Vec3];
+  readonly stand: Vec3;
+}
+
+/** La estación de lava (docs/08): la lava, un bloque de 1 de alto delante y la casilla donde pararse delante de él. */
+export interface Station {
+  /** La casilla de la lava; en la configuración es el `chest`. */
+  readonly chest: Vec3;
+  readonly block: Vec3;
   readonly stand: Vec3;
 }
 
@@ -23,9 +33,30 @@ export interface Niche {
   /** Comandos que colocan los cofres. */
   readonly setup: readonly string[];
   readonly chests: readonly NicheChest[];
+  readonly lava?: Station;
 }
 
-export function nicheSite({ min }: Box, perCategory: number): Niche {
+/**
+ * La estación en la columna `x`, con la lava en la fila de los cofres. Se talla su columna y, entre ella y la sala
+ * (`from`..`to`), solo las filas de paso: a los lados de la lava y detrás queda roca. La lava se pone lo último.
+ */
+export function lavaStation(x: number, y: number, back: number, front: number, from: number, to: number): {
+  readonly station: Station; readonly carve: readonly Box[]; readonly setup: readonly string[];
+} {
+  const at = (px: number, z: number): Vec3 => ({ x: px, y, z });
+  const box = (x1: number, x2: number, z1: number, z2: number): Box => ({ min: at(x1, z1), max: { x: x2, y: y + 2, z: z2 } });
+  const station: Station = { chest: at(x, back), block: at(x, back + 1), stand: at(x, back + 2) };
+  return {
+    station,
+    carve: [box(x, x, back, front), ...from <= to ? [box(from, to, back + 1, front)] : []],
+    setup: [
+      `setblock ${x} ${y} ${back + 1} minecraft:stone`,
+      `setblock ${x} ${y} ${back} minecraft:lava`,
+    ],
+  };
+}
+
+export function nicheSite({ min }: Box, perCategory: number, burning = false): Niche {
   if (!Number.isInteger(perCategory) || perCategory < 1 || perCategory > MAX_CHESTS) {
     throw new Error(`--deposito debe estar entre 1 y ${MAX_CHESTS}`);
   }
@@ -38,12 +69,15 @@ export function nicheSite({ min }: Box, perCategory: number): Niche {
     halves: [at(min.x + 2 * i, back), at(min.x + 2 * i + 1, back)],
     stand: at(min.x + 2 * i, back + 1),
   }));
+  const lavaX = chests.at(-1)!.halves[1].x + LAVA_GAP;
+  const lava = burning ? lavaStation(lavaX, min.y, back, min.z - 2, min.x + width, lavaX - 1) : null;
   return {
-    carve: [carve(min.x + width - 1, back, min.z - 2), carve(min.x + 2, min.z - 1, min.z - 1)],
+    carve: [carve(min.x + width - 1, back, min.z - 2), carve(min.x + 2, min.z - 1, min.z - 1), ...lava?.carve ?? []],
     // Mirando al sur, la mitad oeste es la `right` y la este la `left`.
-    setup: chests.flatMap(({ halves }) => halves.map((p, side) =>
-      `setblock ${p.x} ${p.y} ${p.z} minecraft:chest[facing=south,type=${side === 0 ? "right" : "left"}]`)),
+    setup: [...chests.flatMap(({ halves }) => halves.map((p, side) =>
+      `setblock ${p.x} ${p.y} ${p.z} minecraft:chest[facing=south,type=${side === 0 ? "right" : "left"}]`)), ...lava?.setup ?? []],
     chests,
+    ...lava && { lava: lava.station },
   };
 }
 

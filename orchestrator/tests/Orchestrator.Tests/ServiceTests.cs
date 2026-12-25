@@ -40,6 +40,22 @@ public class ServiceTests(PostgresCluster cluster)
     }
 
     [Fact]
+    public void Planner_AllowsOneLavaStationNextToSomeStoneChest()
+    {
+        var stone = new StorageLocation("stone", new Position(0, 0, -4), new Position(0, 0, -3));
+        var lava = new StorageLocation("lava", new Position(5, 0, -4), new Position(5, 0, -2));
+        Assert.Empty(Planner.Validate(Area() with { Storage = [stone, lava] }));
+        StorageLocation[][] invalid =
+        [
+            [lava],
+            [stone, lava, lava with { Chest = new Position(9, 0, -4) }],
+            [stone, lava with { Stand = lava.Chest }],
+            [stone, lava with { Stand = new Position(5, 1, -4) }],
+        ];
+        Assert.All(invalid, storage => Assert.NotEmpty(Planner.Validate(Area() with { Storage = storage })));
+    }
+
+    [Fact]
     public void Planner_SplitsFromTheTopAndKeepsTheRemainderLast()
     {
         var box = new Box(new Position(-16, -3, 32), new Position(15, 8, 47));
@@ -74,6 +90,15 @@ public class ServiceTests(PostgresCluster cluster)
         });
         Assert.Equal(("created", 3, 34560, 8), (project.Status, project.Layers.Count, project.Config.StoneQuota, project.Config.ActiveWorkers));
         Assert.Equal(new Position(1, 2, 4), Assert.Single(project.Config.Storage).Stand);
+        var burning = await service.Post<ProjectView>("/projects", Area() with
+        {
+            Storage =
+            [
+                new StorageLocation("stone", new Position(1, 2, 3), new Position(1, 2, 4)),
+                new StorageLocation("lava", new Position(6, 2, 3), new Position(6, 2, 5)),
+            ],
+        });
+        Assert.Equal(["stone", "lava"], burning.Config.Storage.Select(s => s.Category));
         // Sin decir nada, las paredes se parchan y no hay accesos.
         Assert.Equal((true, 0), (project.Config.RepairWalls, project.Config.Openings.Count));
         var door = new Box(new Position(0, 0, -1), new Position(2, 2, -1));

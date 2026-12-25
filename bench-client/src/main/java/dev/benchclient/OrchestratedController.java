@@ -355,6 +355,7 @@ final class OrchestratedController implements Controller {
 			ChestChoice.Category category = switch (storage.get("category").getAsString()) {
 				case "stone" -> ChestChoice.Category.STONE;
 				case "valuables" -> ChestChoice.Category.VALUABLES;
+				case "lava" -> ChestChoice.Category.LAVA;
 				default -> null;
 			};
 			if (category == null) continue;
@@ -364,7 +365,11 @@ final class OrchestratedController implements Controller {
 		}
 		if (found.isEmpty()) return;
 		depots = found;
-		deposit = new DepositTask(mc, lanes, depots);
+		// La cuota se lee en cada consulta: la configuración cambia en marcha.
+		deposit = new DepositTask(mc, lanes, depots, () -> {
+			JsonElement reached = work.config().get("quotaReached");
+			return reached != null && reached.getAsBoolean();
+		});
 		deposit.onDelivered(work::deposited);
 		deposit.onFoot(depot -> onFoot(depot.x(), Mth.floor(depot.y()), depot.z()));
 		if (lanes != null) lanes.afterSector(() -> deposit.request("sector"));
