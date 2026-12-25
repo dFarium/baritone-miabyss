@@ -22,6 +22,7 @@ public sealed class OrchestratorContext(DbContextOptions<OrchestratorContext> op
     public DbSet<EventEntry> Events => Set<EventEntry>();
     public DbSet<Deposit> Deposits => Set<Deposit>();
     public DbSet<StorageEntry> StorageLocations => Set<StorageEntry>();
+    public DbSet<ProjectOpening> ProjectOpenings => Set<ProjectOpening>();
     public DbSet<MetricSample> MetricSamples => Set<MetricSample>();
     public DbSet<ConfigurationRevision> ConfigurationRevisions => Set<ConfigurationRevision>();
     public DbSet<InboxEntry> Inbox => Set<InboxEntry>();
@@ -60,6 +61,7 @@ public sealed class OrchestratorContext(DbContextOptions<OrchestratorContext> op
             e.Property(x => x.MaxZ).HasColumnName("max_z");
             e.Property(x => x.LayerHeight).HasColumnName("layer_height");
             e.Property(x => x.SectorSize).HasColumnName("sector_size");
+            e.Property(x => x.RepairWalls).HasColumnName("repair_walls");
             e.Property(x => x.Revision).HasColumnName("revision").HasDefaultValue(1);
             e.Property(x => x.QuotaReachedAt).HasColumnName("quota_reached_at");
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
@@ -248,6 +250,25 @@ public sealed class OrchestratorContext(DbContextOptions<OrchestratorContext> op
             e.Property(x => x.StandZ).HasColumnName("stand_z");
             e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId)
                 .HasConstraintName("storage_locations_project_id_fkey").OnDelete(DeleteBehavior.NoAction);
+        });
+
+        model.Entity<ProjectOpening>(e =>
+        {
+            e.ToTable("project_openings", t =>
+            {
+                t.HasCheckConstraint("project_openings_check", "min_x <= max_x AND min_y <= max_y AND min_z <= max_z");
+            });
+            e.HasKey(x => x.Id).HasName("project_openings_pkey");
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            e.Property(x => x.ProjectId).HasColumnName("project_id");
+            e.Property(x => x.MinX).HasColumnName("min_x");
+            e.Property(x => x.MinY).HasColumnName("min_y");
+            e.Property(x => x.MinZ).HasColumnName("min_z");
+            e.Property(x => x.MaxX).HasColumnName("max_x");
+            e.Property(x => x.MaxY).HasColumnName("max_y");
+            e.Property(x => x.MaxZ).HasColumnName("max_z");
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId)
+                .HasConstraintName("project_openings_project_id_fkey").OnDelete(DeleteBehavior.NoAction);
         });
 
         model.Entity<MetricSample>(e =>

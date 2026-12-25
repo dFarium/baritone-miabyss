@@ -3,7 +3,8 @@
  * servidor (`bench-probe`) y la base del orquestador, nunca con lo que diga el cliente.
  */
 import type { ClientTick, ItemCounts, ServerEvent } from "./metrics.ts";
-import { arena, PASS_HEIGHT, sunken, type Box, type Terrain } from "./terrain.ts";
+import { arena, PASS_HEIGHT, sunken, type Box, type Terrain, type Vec3 } from "./terrain.ts";
+import { LOOSE, ORES } from "./walls.ts";
 
 /** Lado de los sectores y alto de los pisos del orquestador. */
 export const SECTOR = 16;
@@ -19,7 +20,7 @@ export const BASIN_DEPTH = 20;
 export const TOLERANCE_BEFORE_MS = 100;
 export const TOLERANCE_AFTER_MS = 500;
 
-export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo", "cofre-lleno", "cofres-llenos"] as const;
+export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo", "cofre-lleno", "cofres-llenos", "paredes"] as const;
 export type OrchestratedTest = typeof ORCHESTRATED_TESTS[number];
 /** Las que cortan o reinician algo a mitad; las de cofres solo preparan el depósito. */
 export const interrupts = (test: OrchestratedTest): boolean => test === "corte" || test === "orquestador" || test === "relevo";
@@ -45,6 +46,22 @@ export function parseSectors(value: string): { readonly columns: number; readonl
 /** En la misma zona que el área del equipo; los sectores empiezan en la esquina de la caja. */
 export const orchestratedTerrain = (columns: number, rows: number, height: number): Terrain =>
   ({ name: "orquestado", box: sunken(arena(448, columns * SECTOR, height, rows * SECTOR), BASIN_DEPTH), ores: false });
+
+/** Las paredes al terminar, según el mundo. */
+export interface WallsData {
+  /** Casillas de pared que no quedaron con piedra: hueco, mineral u otra cosa. */
+  readonly open: readonly string[];
+  /** Con `--prueba=paredes`: mineral que había que sacar y casillas de fluido que había que tapar y no lo están. */
+  readonly mustBreak: readonly Vec3[];
+  readonly unplugged: readonly string[];
+}
+
+/** Hasta dónde llega desde su sector lo que un worker pica en la pared. */
+const WALL_REACH = 6;
+/** Desde esta altura sobre el suelo del piso no se coge un objeto sin saltar. */
+const LEDGE_HEIGHT = 2;
+/** Objetos que pueden quedar enganchados en el canto de la pared sin invalidar la corrida. */
+export const MAX_ON_LEDGE = 2;
 
 export interface AssignmentRow {
   readonly id: number;
@@ -89,6 +106,8 @@ export interface OrchestratedData {
   readonly workers: readonly { readonly name: string; readonly ticks: readonly ClientTick[] }[];
   /** Null sin `--deposito`. */
   readonly storage?: StorageData | null;
+  /** Null sin `--paredes`. */
+  readonly walls?: WallsData | null;
 }
 
 export interface OrchestratedMetrics {
@@ -105,6 +124,10 @@ export interface OrchestratedMetrics {
   readonly repasos: number;
   readonly retrabajos: number;
   readonly sinTerminar: number;
+  /** Objetos enganchados en el canto de la pared, fuera del alcance del jugador (docs/11). */
+  readonly enRepisa: number;
+  /** Bloques puestos en las paredes. */
+  readonly colocados: number;
   readonly workers: readonly { readonly nombre: string; readonly roturas: number; readonly paquetesPorSegundo: number; readonly segundosEsperando: number }[];
 }
 
@@ -161,9 +184,27 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   let unassigned = 0;
   let ahead = 0;
   let firstUnassigned = "";
+  /** Una casilla de fuera que toca a quien tiene asignado excavar un sector pegado a ella. */
+  const wallOf = (event: ServerEvent): boolean => {
+    const [x, y, z] = event.pos;
+    return assignments.some((a) => {
+      if (a.kind !== "mine" || a.worker !== event.player || !(event.ms! >= a.from - TOLERANCE_BEFORE_MS)
+        || !(event.ms! <= (a.to ?? Infinity) + TOLERANCE_AFTER_MS)) return false;
+      const minX = box.min.x + a.ix * SECTOR;
+      const minZ = box.min.z + a.iz * SECTOR;
+      const bottom = Math.max(box.min.y, box.max.y - (a.layer + 1) * LAYER + 1);
+      const away = Math.max(0, minX - x, x - (minX + SECTOR - 1)) + Math.max(0, minZ - z, z - (minZ + SECTOR - 1));
+      return away <= WALL_REACH && y <= box.max.y && y >= (bottom === box.min.y ? bottom - 1 : bottom);
+    });
+  };
+  /** Casillas de fuera ya rotas: ahí puede caer grava. */
+  const dug = new Set<string>();
   for (const event of breaks) {
     if (!inside(box, event.pos)) {
-      outside++;
+      const at = event.pos.join(" ");
+      const wanted = ORES.has(event.state!) || LOOSE.has(event.state!) && dug.has(at);
+      if (data.walls && wanted && wallOf(event)) dug.add(at);
+      else outside++;
       continue;
     }
     if (event.ms === undefined) throw new Error("bench-probe no anotó la hora de las roturas; ¿plugin antiguo?");
@@ -178,6 +219,22 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     if (early(at.layer, event.ms)) ahead++;
   }
   if (outside > 0) motivos.push(`${outside} roturas fuera del área`);
+
+  const places = data.server.filter((e) => e.type === "place" && !e.cancelled);
+  const wrong = places.filter((e) => !data.walls || inside(box, e.pos) || e.state !== STONE || !wallOf(e));
+  if (wrong.length > 0) {
+    motivos.push(`${wrong.length} bloques puestos donde no tocaba; el primero, ${wrong[0]!.state} en ${wrong[0]!.pos.join(" ")}`);
+  }
+  if (data.walls) {
+    const { open, mustBreak, unplugged } = data.walls;
+    if (open.length > 0) motivos.push(`${open.length} casillas de pared sin piedra; la primera, ${open[0]}`);
+    if (unplugged.length > 0) motivos.push(`fluido sin tapar en ${unplugged.join(", ")}`);
+    const missed = mustBreak.filter(({ x, y, z }) => !dug.has(`${x} ${y} ${z}`));
+    if (missed.length > 0) {
+      const { x, y, z } = missed[0]!;
+      motivos.push(`${missed.length} minerales de la pared sin sacar; el primero, ${x} ${y} ${z}`);
+    }
+  }
   if (unassigned > 0) motivos.push(`${unassigned} roturas sin asignación vigente; la primera, ${firstUnassigned}`);
   if (ahead > 0) motivos.push(`${ahead} roturas en un piso antes de cerrar el anterior`);
   for (const a of assignments.filter((a) => early(a.layer, a.from))) {
@@ -209,9 +266,22 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   const retrabajos = sectors.reduce((sum, s) => sum + s.reworkCount, 0);
   if (retrabajos > 0) motivos.push(`${retrabajos} repasos encontraron algo y obligaron a excavar otra vez`);
 
+  const ledge = new Map<string, number>();
+  if (data.walls) {
+    for (const e of data.server) {
+      if (e.type !== "ground" || !inside(box, e.pos)) continue;
+      const [x, y, z] = e.pos;
+      const edge = x === box.min.x || x === box.max.x || z === box.min.z || z === box.max.z;
+      const above = y - Math.max(box.min.y, box.max.y - (Math.floor((box.max.y - y) / LAYER) + 1) * LAYER + 1);
+      if (edge && above >= LEDGE_HEIGHT) ledge.set(e.item!, (ledge.get(e.item!) ?? 0) + (e.amount ?? 1));
+    }
+  }
+  const onLedge = [...ledge.values()].reduce((sum, n) => sum + n, 0);
+  if (onLedge > MAX_ON_LEDGE) motivos.push(`${onLedge} objetos enganchados en el canto de la pared`);
   for (const type of new Set([...Object.keys(data.drops), ...Object.keys(data.collected)])) {
     const dropped = data.drops[type] ?? 0;
-    const collected = data.collected[type] ?? 0;
+    // La piedra puesta en las paredes salió de lo recogido.
+    const collected = (data.collected[type] ?? 0) + (type === STONE ? places.length : 0) + (ledge.get(type) ?? 0);
     if (dropped !== collected) motivos.push(`${type}: recogidos ${collected} de ${dropped} (suelo ${data.ground[type] ?? 0}, desaparecidos ${data.despawned[type] ?? 0})`);
   }
 
@@ -234,6 +304,8 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     repasos: assignments.filter((a) => a.kind === "verify").length,
     retrabajos,
     sinTerminar: assignments.filter((a) => a.end !== "completed").length,
+    enRepisa: onLedge,
+    colocados: places.length,
     workers: data.workers.map(({ name, ticks }) => ({
       nombre: name,
       roturas: breaks.filter((e) => e.player === name).length,

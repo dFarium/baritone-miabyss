@@ -33,6 +33,8 @@ public class ServiceTests(PostgresCluster cluster)
             Area() with { StoneQuota = 0 },
             Area() with { Storage = [new StorageLocation("oro", new Position(0, 0, 0), new Position(0, 0, 0))] },
             Area(maxX: 16 * 100_000 - 1, maxY: 4, maxZ: 31),
+            Area() with { Openings = [new Box(new Position(1, 0, 0), new Position(0, 0, 0))] },
+            Area() with { Openings = [null!] },
         ];
         Assert.All(invalid, request => Assert.NotEmpty(Planner.Validate(request)));
     }
@@ -72,6 +74,12 @@ public class ServiceTests(PostgresCluster cluster)
         });
         Assert.Equal(("created", 3, 34560, 8), (project.Status, project.Layers.Count, project.Config.StoneQuota, project.Config.ActiveWorkers));
         Assert.Equal(new Position(1, 2, 4), Assert.Single(project.Config.Storage).Stand);
+        // Sin decir nada, las paredes se parchan y no hay accesos.
+        Assert.Equal((true, 0), (project.Config.RepairWalls, project.Config.Openings.Count));
+        var door = new Box(new Position(0, 0, -1), new Position(2, 2, -1));
+        var walled = await service.Post<ProjectView>("/projects", Area() with { RepairWalls = false, Openings = [door] });
+        Assert.False(walled.Config.RepairWalls);
+        Assert.Equal(door, Assert.Single(walled.Config.Openings));
 
         Assert.Equal(HttpStatusCode.Conflict, await Status(HttpMethod.Post, $"/projects/{project.Id}/pause"));
         Assert.Equal(HttpStatusCode.BadRequest, await Status(HttpMethod.Put, $"/projects/{project.Id}/config", """{"activeWorkers":0}"""));
@@ -112,7 +120,7 @@ public class ServiceTests(PostgresCluster cluster)
         Assert.Equal(
         [
             "assignments", "commands", "configuration_revisions", "deposits", "events", "inbox", "layers", "metric_samples",
-            "projects", "schema_migrations", "sectors", "storage_locations", "worker_sessions", "workers",
+            "project_openings", "projects", "schema_migrations", "sectors", "storage_locations", "worker_sessions", "workers",
         ], tables);
     }
 

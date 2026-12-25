@@ -20,6 +20,8 @@ final class Miner {
 	private final Area area;
 	/** Bloque a medias, o null. */
 	private BlockPos current;
+	/** La única casilla de fuera del área que se puede romper ahora, o null. */
+	private BlockPos permitted;
 
 	Miner(Area area) {
 		this.area = area;
@@ -29,11 +31,21 @@ final class Miner {
 		return current != null;
 	}
 
+	/** Permiso para el próximo bloque, que puede estar fuera del área: mineral de la pared. */
+	void permit(BlockPos pos) {
+		permitted = pos.immutable();
+	}
+
 	/** Punto visible del bloque, comprobado con el mismo rayo que usa el juego para apuntar; null si no se puede. */
 	static BlockHitResult aim(LocalPlayer player, BlockPos pos) {
-		Vec3 eye = player.getEyePosition();
+		return aimFrom(player, player.getEyePosition(), pos, null);
+	}
+
+	/** Como el anterior, desde donde estarían los ojos y solo por la cara pedida (null: cualquiera). */
+	static BlockHitResult aimFrom(LocalPlayer player, Vec3 eye, BlockPos pos, Direction only) {
 		double range = player.blockInteractionRange();
 		for (Direction face : Direction.values()) {
+			if (only != null && face != only) continue;
 			Vec3 normal = face.getUnitVec3();
 			Vec3 center = Vec3.atCenterOf(pos).relative(face, 0.5);
 			if (eye.subtract(center).dot(normal) <= 0) continue;
@@ -46,7 +58,7 @@ final class Miner {
 				if (eye.distanceToSqr(point) > range * range) continue;
 				Vec3 end = eye.add(point.subtract(eye).normalize().scale(range));
 				BlockHitResult hit = player.level().clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
-				if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(pos)) return hit;
+				if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(pos) && (only == null || hit.getDirection() == only)) return hit;
 			}
 		}
 		return null;
@@ -55,7 +67,8 @@ final class Miner {
 	/** Empieza un bloque. Devuelve true si se rompió en este mismo tick. */
 	boolean start(Minecraft mc, BlockHitResult hit) {
 		BlockPos pos = hit.getBlockPos();
-		if (!area.contains(pos)) throw new IllegalStateException("Fuera del área: " + pos);
+		if (!area.contains(pos) && !pos.equals(permitted)) throw new IllegalStateException("Fuera del área: " + pos);
+		permitted = null;
 		BlockState state = mc.level.getBlockState(pos);
 		look(mc.player, hit.getLocation());
 		mc.gameMode.startDestroyBlock(pos, hit.getDirection());

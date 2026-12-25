@@ -44,7 +44,8 @@ public record Timings(double HeartbeatSeconds, double SelfStopSeconds, double Le
 public record ProjectConfig(
     long ProjectId, string ProjectStatus, int Revision, int ActiveWorkers, double MaxBlocksPerSecond,
     int StoneQuota, long StoneDeposited, bool QuotaReached,
-    Box Box, int LayerHeight, int SectorSize, IReadOnlyList<StorageLocation> Storage);
+    Box Box, int LayerHeight, int SectorSize, IReadOnlyList<StorageLocation> Storage,
+    bool RepairWalls, IReadOnlyList<Box> Openings);
 public record SectorRef(int Ix, int Iz);
 public record TaskAssignedBody(string Kind, long ProjectId, int Layer, SectorRef Sector, Box Box);
 public record CurrentAssignment(long AssignmentId, int Generation, TaskAssignedBody Task);

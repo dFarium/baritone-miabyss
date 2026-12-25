@@ -26,6 +26,7 @@ Respuestas del usuario del 2026-12-23. **Leer antes de hacerle preguntas: nada d
 - **Cuota de piedra: unos 10 cofres dobles** (34.560). Todo lo demás se conserva entero: arena, grava, minerales y objetos de la capa. La piedra que sobre se puede dejar en el suelo; **mejor si se destruye con lava o cactus** (2026-12-24). El piso se da por terminado sin bloques y sin objetos valiosos, aunque quede piedra tirada.
 - Guardar una buena cantidad de piedra, con prioridad para minerales y objetos propios de la capa.
 - **El depósito definitivo estará al fondo, fuera de los límites que se despejan** (2026-12-24). Lo más simple para el usuario es que sea el único; los depósitos temporales para acortar viajes son una opción. Para las pruebas, arriba.
+- **La rampa al depósito ya existirá normalmente** (2026-12-24). Si no está, la excavan los workers en el primer bloque fuera del límite del área, serpenteando por un lado: cada tramo mide como máximo lo que mide ese lado.
 - Él arma el depósito. Meta: una fila de inventario con mochilas (9) por worker.
 - **Las vetas de Orey se quedan activadas** (decisión del 2026-12-24): los materiales que dan son valiosos. Existe `/orey toggle`, que las apaga para un jugador hasta que se desconecta; los workers no lo usan.
 - **Que funcione solo importa más que el ritmo** (2026-12-24): se acepta algo de ineficiencia a cambio de no tener que intervenir.

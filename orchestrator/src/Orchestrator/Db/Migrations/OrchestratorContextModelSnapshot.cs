@@ -429,6 +429,10 @@ namespace Orchestrator.Db.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("quota_reached_at");
 
+                    b.Property<bool>("RepairWalls")
+                        .HasColumnType("boolean")
+                        .HasColumnName("repair_walls");
+
                     b.Property<int>("Revision")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -462,6 +466,52 @@ namespace Orchestrator.Db.Migrations
                             t.HasCheckConstraint("projects_sector_size_check", "sector_size > 0");
 
                             t.HasCheckConstraint("projects_status_check", "status IN ('created','running','paused','stopped','completed')");
+                        });
+                });
+
+            modelBuilder.Entity("Orchestrator.Db.ProjectOpening", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("MaxX")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_x");
+
+                    b.Property<int>("MaxY")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_y");
+
+                    b.Property<int>("MaxZ")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_z");
+
+                    b.Property<int>("MinX")
+                        .HasColumnType("integer")
+                        .HasColumnName("min_x");
+
+                    b.Property<int>("MinY")
+                        .HasColumnType("integer")
+                        .HasColumnName("min_y");
+
+                    b.Property<int>("MinZ")
+                        .HasColumnType("integer")
+                        .HasColumnName("min_z");
+
+                    b.Property<long>("ProjectId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("project_id");
+
+                    b.HasKey("Id")
+                        .HasName("project_openings_pkey");
+
+                    b.ToTable("project_openings", null, t =>
+                        {
+                            t.HasCheckConstraint("project_openings_check", "min_x <= max_x AND min_y <= max_y AND min_z <= max_z");
                         });
                 });
 
@@ -820,6 +870,16 @@ namespace Orchestrator.Db.Migrations
                         .HasConstraintName("metric_samples_worker_id_fkey");
 
                     b.Navigation("Assignment");
+                });
+
+            modelBuilder.Entity("Orchestrator.Db.ProjectOpening", b =>
+                {
+                    b.HasOne("Orchestrator.Db.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("project_openings_project_id_fkey");
                 });
 
             modelBuilder.Entity("Orchestrator.Db.Sector", b =>

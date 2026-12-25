@@ -8,6 +8,7 @@ import dev.benchclient.core.Flood;
 import dev.benchclient.core.Link;
 import dev.benchclient.core.Outbox;
 import dev.benchclient.core.Pace;
+import dev.benchclient.core.Walls;
 import dev.benchclient.core.Worker;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -86,7 +87,8 @@ final class OrchestratedController implements Controller {
 
 		if (lanes != null && lanes.finished()) {
 			int left = lanes.remaining(mc);
-			work.completed(Math.max(0, initial - left), working.verify() ? left == 0 : null);
+			// El repaso solo mira: un hueco o mineral a la vista en su pared también es no estar limpio.
+			work.completed(Math.max(0, initial - left), working.verify() ? left == 0 && wallsClean() : null);
 			drop();
 		} else if (lanes != null && work.progressDue()) {
 			work.progress(Math.max(0, initial - lanes.remaining(mc)), player.getBlockX(), player.getBlockY(), player.getBlockZ());
@@ -135,6 +137,7 @@ final class OrchestratedController implements Controller {
 		lanes = new LaneController(area, List.of(slice), team, 1, 0, index -> {}, index -> {}, index -> {});
 		lanes.assigned(given.verify(), () -> pace.allow(work.maxBlocksPerSecond(), System.nanoTime()));
 		working = given;
+		if (!given.verify() && repairWalls()) lanes.walls(new Walls(cube(b), cube(project), openings()));
 		initial = lanes.remaining(mc);
 		mine = new MineTask(mc, lanes);
 		Integer fall = above ? area.maxY() - area.minY() + 1 : null;
@@ -151,6 +154,32 @@ final class OrchestratedController implements Controller {
 			deposit.lanes(lanes);
 			lanes.afterSector(() -> deposit.request("sector"));
 		}
+	}
+
+	private boolean repairWalls() {
+		JsonElement value = work.config().get("repairWalls");
+		return value != null && value.getAsBoolean();
+	}
+
+	/** Accesos del proyecto: ahí no se saca ni se tapa. */
+	private List<Walls.Cube> openings() {
+		JsonElement list = work.config().get("openings");
+		if (list == null) return List.of();
+		return list.getAsJsonArray().asList().stream().map(JsonElement::getAsJsonObject).map(box -> {
+			BlockPos min = position(box.getAsJsonObject("min"));
+			BlockPos max = position(box.getAsJsonObject("max"));
+			return new Walls.Cube(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ());
+		}).toList();
+	}
+
+	private boolean wallsClean() {
+		if (!repairWalls()) return true;
+		List<Walls.Pos> surface = Walls.surface(cube(working.box()), cube(work.projectBox()), openings());
+		return Walls.pending(p -> WallRepair.cell(mc, p), surface) == null;
+	}
+
+	private static Walls.Cube cube(AssignedWork.Box b) {
+		return new Walls.Cube(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ());
 	}
 
 	/**

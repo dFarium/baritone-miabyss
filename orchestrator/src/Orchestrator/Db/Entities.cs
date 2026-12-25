@@ -23,6 +23,8 @@ public sealed class Project
     /// hasta el final de la transacción, y esas operaciones pasan de una en una.
     /// </summary>
     public long Version { get; set; }
+    /// <summary>Los workers sacan el mineral de las paredes y tapan lo abierto (docs/11-paredes.md).</summary>
+    public bool RepairWalls { get; set; }
 }
 
 public sealed class Layer
@@ -142,6 +144,19 @@ public sealed class StorageEntry
     public int StandX { get; set; }
     public int StandY { get; set; }
     public int StandZ { get; set; }
+}
+
+/// <summary>Un acceso del proyecto: esas casillas de pared ni se sacan ni se tapan.</summary>
+public sealed class ProjectOpening
+{
+    public long Id { get; set; }
+    public long ProjectId { get; set; }
+    public int MinX { get; set; }
+    public int MinY { get; set; }
+    public int MinZ { get; set; }
+    public int MaxX { get; set; }
+    public int MaxY { get; set; }
+    public int MaxZ { get; set; }
 }
 
 public sealed class MetricSample

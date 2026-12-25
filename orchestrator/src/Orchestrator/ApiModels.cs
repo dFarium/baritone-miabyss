@@ -3,7 +3,8 @@ namespace Orchestrator;
 public record CreateProjectRequest(
     string Name, Box Box, IReadOnlyList<StorageLocation>? Storage = null,
     int LayerHeight = 5, int SectorSize = 16,
-    int ActiveWorkers = 8, double MaxBlocksPerSecond = 20, int StoneQuota = 34560);
+    int ActiveWorkers = 8, double MaxBlocksPerSecond = 20, int StoneQuota = 34560,
+    bool RepairWalls = true, IReadOnlyList<Box>? Openings = null);
 
 public record UpdateConfigRequest(int? ActiveWorkers = null, double? MaxBlocksPerSecond = null, int? StoneQuota = null);
 

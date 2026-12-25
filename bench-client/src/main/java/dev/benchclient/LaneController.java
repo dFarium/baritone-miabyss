@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Walls;
 import java.util.ArrayDeque;
 import java.util.Comparator;
 import java.util.List;
@@ -123,6 +124,11 @@ final class LaneController implements Controller {
 	private boolean inspect;
 	/** Permiso para empezar otro bloque: el tope de cadencia. */
 	private BooleanSupplier mayStrike = () -> true;
+	/** El mineral y el parche de la pared, o null. */
+	private WallRepair repair;
+	/** La pared ya se hizo, o se está haciendo. */
+	private boolean repairing;
+	private boolean repaired;
 
 	LaneController(Area area, int width, int height) {
 		this(area, LanePlan.of(area, width, height), area, 1, 0, index -> {}, index -> {}, index -> {});
@@ -149,6 +155,16 @@ final class LaneController implements Controller {
 		assigned = true;
 		inspect = onlyInspect;
 		mayStrike = pace;
+	}
+
+	/** Al acabar el sector se sacará el mineral de su pared y se tapará lo abierto. */
+	void walls(Walls walls) {
+		repair = new WallRepair(slices.getFirst().sector(), walls, miner, mayStrike);
+	}
+
+	/** La pared está parada por falta de piedra. */
+	boolean needsStone() {
+		return repairing && repair.needsStone();
 	}
 
 	/** Bloques que quedan en el sector. */
@@ -208,7 +224,9 @@ final class LaneController implements Controller {
 
 	/** Se puede soltar: en el suelo, sin bloque a medias, sin rechazo por repetir y sin bajar por el pozo. */
 	boolean canYield(Minecraft mc) {
-		return grounded >= GROUNDED_TICKS && !miner.busy() && returned(mc) == null && !activity.equals("baja");
+		// Con un hueco a medias no se va al depósito: primero se parcha.
+		return grounded >= GROUNDED_TICKS && !miner.busy() && returned(mc) == null && !activity.equals("baja")
+			&& !(repairing && repair.busy());
 	}
 
 	/**
@@ -459,7 +477,8 @@ final class LaneController implements Controller {
 	/** Algo que se rompió hace poco y vuelve a estar: el servidor lo rechazó o puso un mineral. */
 	private BlockPos returned(Minecraft mc) {
 		Vec3 eye = mc.player.getEyePosition();
-		return recent.stream().map(Broken::pos).filter(pos -> !mc.level.getBlockState(pos).isAir())
+		// El agua o la lava que entra desde la pared no es un rechazo.
+		return recent.stream().map(Broken::pos).filter(pos -> !mc.level.getBlockState(pos).isAir() && !mc.level.getBlockState(pos).liquid())
 			.min(Comparator.comparingDouble(pos -> Vec3.atCenterOf(pos).distanceToSqr(eye))).orElse(null);
 	}
 
@@ -639,9 +658,19 @@ final class LaneController implements Controller {
 	 * limpiado. Se repite hasta que ambos salgan limpios o se agote el tope.
 	 */
 	private void finishSector(Minecraft mc, Area sector) {
+		if (repairing) {
+			activity = "pared";
+			if (!repair.tick(mc)) return;
+			repairing = false;
+			repaired = true;
+			// Lo que haya salido de la pared se repasa con un tope nuevo.
+			sectorEnd = tick;
+		}
 		boolean expired = tick - sectorEnd > SECTOR_END_TICKS;
 		if (!expired && sweep(mc)) return;
 		List<BlockPos> left = solid(mc, sector);
+		// El agua que aún se retira no es algo que picar.
+		if (repaired) left = left.stream().filter(pos -> !mc.level.getBlockState(pos).liquid()).toList();
 		if (!expired && !left.isEmpty()) {
 			clear(mc, left);
 			return;
@@ -650,6 +679,10 @@ final class LaneController implements Controller {
 			long objects = items.all().stream().filter(item -> reachable(mc, item)).count();
 			BenchClient.LOGGER.warn("Repaso del sector {} sin terminar tras {} ticks: quedan {} bloques y {} objetos",
 				slice, SECTOR_END_TICKS, left.size(), objects);
+		}
+		if (repair != null && !repaired) {
+			repairing = true;
+			return;
 		}
 		sectorEnd = -1;
 		cleaning = false;
@@ -879,5 +912,6 @@ final class LaneController implements Controller {
 	public void stop(Minecraft mc) {
 		Walker.stop(mc);
 		miner.stop(mc);
+		if (repair != null) repair.release(mc);
 	}
 }

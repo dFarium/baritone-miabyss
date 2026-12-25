@@ -20,6 +20,7 @@ public sealed partial class Engine
                 Name = request.Name, Status = "created",
                 MinX = box.Min.X, MinY = box.Min.Y, MinZ = box.Min.Z, MaxX = box.Max.X, MaxY = box.Max.Y, MaxZ = box.Max.Z,
                 LayerHeight = request.LayerHeight, SectorSize = request.SectorSize, CreatedAt = Now,
+                RepairWalls = request.RepairWalls,
             };
             db.Projects.Add(project);
             await db.SaveChangesAsync();
@@ -31,6 +32,11 @@ public sealed partial class Engine
                 ProjectId = project.Id, Category = s.Category,
                 ChestX = s.Chest.X, ChestY = s.Chest.Y, ChestZ = s.Chest.Z,
                 StandX = s.Stand.X, StandY = s.Stand.Y, StandZ = s.Stand.Z,
+            }));
+
+            db.ProjectOpenings.AddRange((request.Openings ?? []).Select(o => new ProjectOpening
+            {
+                ProjectId = project.Id, MinX = o.Min.X, MinY = o.Min.Y, MinZ = o.Min.Z, MaxX = o.Max.X, MaxY = o.Max.Y, MaxZ = o.Max.Z,
             }));
 
             var sectors = Planner.Sectors(box, request.SectorSize).ToList();

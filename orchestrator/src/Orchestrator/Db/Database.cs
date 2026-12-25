@@ -28,7 +28,20 @@ public static class Database
         }
         // La tabla de historial va en el esquema activo; sin decirlo, EF la buscaría en public.
         var schema = new NpgsqlConnectionStringBuilder(source.ConnectionString).SearchPath?.Split(',')[0].Trim();
-        await using var db = new OrchestratorContext(OrchestratorContext.Options(source, schema));
-        await db.Database.MigrateAsync();
+        for (var attempt = 1; ; attempt++)
+        {
+            await using var db = new OrchestratorContext(OrchestratorContext.Options(source, schema));
+            try
+            {
+                await db.Database.MigrateAsync();
+                return;
+            }
+            // El bloqueo de EF se suelta entre una migración y la siguiente: con dos arrancando a la vez, una puede
+            // encontrarse hecho lo que iba a hacer. Se repite y ya lo ve aplicado.
+            catch (PostgresException e) when (attempt < 5 && e.SqlState is PostgresErrorCodes.DuplicateColumn
+                or PostgresErrorCodes.DuplicateTable or PostgresErrorCodes.DuplicateObject or PostgresErrorCodes.UniqueViolation)
+            {
+            }
+        }
     }
 }

@@ -102,3 +102,37 @@ test("depósito: lo anotado coincide con los cofres y cada cosa está en su cate
   assert.ok(motivos("cofres-llenos", {}).some((m) => m.includes("ningún worker esperó")));
   assert.deepEqual(motivos("cofres-llenos", { waited: { worker: "W1", seconds: 20 } } as never), []);
 });
+
+test("paredes: solo mineral y piedra, por quien excava el sector pegado, y la piedra puesta cuenta como recogida", () => {
+  const event = (type: "break" | "place", x: number, state: string, ms = 2_000, player = "W1"): ServerEvent =>
+    ({ type, pos: [x, 38, 3], player, ms, cancelled: false, state });
+  const walls = { open: [], mustBreak: [{ x: 447, y: 38, z: 3 }], unplugged: [] };
+  const server = [...good.server, event("break", 447, "minecraft:iron_ore"), event("break", 447, "minecraft:gravel", 2_100),
+    event("place", 447, "minecraft:cobblestone", 2_200)];
+  const run = { ...good, walls, server, drops: { "minecraft:cobblestone": 4 } };
+  const clean = evaluateOrchestrated(run);
+  assert.deepEqual(clean.motivos, []);
+  assert.equal(clean.colocados, 1);
+  // Sin paredes, lo mismo invalida.
+  assert.ok(evaluateOrchestrated({ ...run, walls: null }).motivos.length >= 2);
+  const bad = evaluateOrchestrated({
+    ...run, walls: { open: ["447 38 3"], mustBreak: [{ x: 446, y: 38, z: 3 }], unplugged: ["465 38 3"] },
+    server: [...server, event("break", 447, "minecraft:stone"), event("break", 446, "minecraft:gravel"),
+      event("break", 447, "minecraft:coal_ore", 5_600), event("place", 450, "minecraft:cobblestone"), event("place", 447, "minecraft:dirt")],
+  });
+  assert.equal(bad.fueraDelArea, 3);
+  for (const text of ["2 bloques puestos", "sin piedra", "sin tapar", "sin sacar"]) {
+    assert.ok(bad.motivos.some((m) => m.includes(text)), `${text}: ${bad.motivos.join("; ")}`);
+  }
+});
+
+test("con paredes se admiten hasta 2 objetos enganchados arriba, en el canto; en el suelo o sin paredes, no", () => {
+  const lost = (y: number, n: number, walls = true) => evaluateOrchestrated({
+    ...good, walls: walls ? { open: [], mustBreak: [], unplugged: [] } : null, drops: { "minecraft:coal": 5 }, collected: { "minecraft:coal": 5 - n },
+    ground: { "minecraft:coal": n }, server: [...good.server, { type: "ground", pos: [450, y, 15], item: "minecraft:coal", amount: n }],
+  }).motivos.length;
+  assert.equal(lost(42, 1), 0);
+  assert.equal(lost(42, 3), 1);
+  assert.equal(lost(38, 1), 1);
+  assert.equal(lost(42, 1, false), 1);
+});

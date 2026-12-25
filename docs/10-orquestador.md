@@ -56,7 +56,7 @@ Pedido del usuario, por si el staff pide bajar el ritmo. Se cambian por la API y
 
 ## Base de datos
 
-`projects`, `layers`, `sectors`, `workers`, `worker_sessions`, `assignments`, `commands`, `events`, `deposits`, `storage_locations`, `metric_samples`, `configuration_revisions` e `inbox` (mensajes ya aplicados). El progreso se guarda como mucho una vez cada 5 s por worker, nunca por bloque.
+`projects`, `layers`, `sectors`, `workers`, `worker_sessions`, `assignments`, `commands`, `events`, `deposits`, `storage_locations`, `project_openings` (accesos que no se tocan en las paredes), `metric_samples`, `configuration_revisions` e `inbox` (mensajes ya aplicados). El progreso se guarda como mucho una vez cada 5 s por worker, nunca por bloque.
 
 **Las pruebas usan un PostgreSQL temporal propio**, en otro puerto y con su carpeta, creado con los programas del que ya está instalado. No se toca la base de datos del usuario ni hacen falta sus claves. Para el uso real se usará la del usuario, PostgreSQL 19 en `localhost:5432` (conexión comprobada el 2026-12-24), con una base propia para el proyecto. La clave va en una variable de entorno, nunca en el repositorio.
 

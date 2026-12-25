@@ -66,6 +66,7 @@ final class MineTask implements Task {
 	@Override
 	public Worker.State state() {
 		if (travel != null) return Worker.State.NAVIGATING;
+		if (lanes.needsStone()) return Worker.State.WAITING_FOR_OPERATOR;
 		return lanes.waitingOrder() ? Worker.State.WAITING : Worker.State.MINING;
 	}
 

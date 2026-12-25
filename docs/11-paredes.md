@@ -18,7 +18,7 @@ Al terminar cada sector que toque el contorno, **antes de ir al depósito**: el 
 2. **Sacar:** se pica el mineral y se mira qué queda a la vista detrás. Si hay más, se sigue la veta.
 3. **Límite:** solo lo que se alcance **sin salir del área**. Lo más hondo se deja. El worker nunca entra en el hueco.
 4. **Recoger** lo que haya caído, también dentro del hueco si se alcanza.
-5. **Rellenar** con piedra del inventario, de lo más hondo a la superficie, para no dejar huecos oscuros donde aparezcan mobs.
+5. **Rellenar** con piedra del inventario, de lo más hondo a la superficie. Los huecos del **suelo** se tapan nada más abrirlos, para no caer en ellos al cruzar el sector; lo que quede dentro sale al taparlos. Se hace para no dejar huecos oscuros donde aparezcan mobs.
 6. **Verificar:** cada bloque colocado cuenta cuando el servidor lo confirma. El sector no termina con huecos en la pared.
 
 ## Casos raros
@@ -32,6 +32,7 @@ Al terminar cada sector que toque el contorno, **antes de ir al depósito**: el 
 | Lo recogido no cabe | Primero se parcha, después se va al depósito |
 | El servidor rechaza el bloque colocado | Se reintenta; a la tercera vez se avisa |
 | El juego se cierra con un hueco abierto | No se guarda nada: quien retome el sector vuelve a mirar la pared y tapa todo hueco en su superficie |
+| Al tapar, la piedra empuja un objeto y queda enganchado en el canto de la pared, a más de 2 bloques del suelo | Se deja: no se alcanza ni saltando. En las pruebas se cuenta aparte (`enRepisa`) y se admiten 2 por corrida |
 | Ya había un hueco o una cueva en la pared | Se tapa solo la superficie |
 
 ## Qué cambia en lo ya hecho
@@ -41,7 +42,27 @@ Al terminar cada sector que toque el contorno, **antes de ir al depósito**: el 
 - **Un hueco en la superficie de la pared es, por sí mismo, trabajo pendiente.** El repaso del piso también la mira, así que no hace falta guardar parches en el orquestador.
 - Se activa por proyecto; sin activar, todo queda como hoy.
 
+## Qué quedó hecho
+
+Implementado el 2026-12-24, solo en el controlador `orquestado`. **Sin probar en el juego.**
+
+- **Activación:** `repairWalls` (por defecto `true` en la API) y `openings` (cajas), guardados en `projects.repair_walls` y `project_openings` (migración `Paredes`, solo añade) y enviados en la configuración. Los proyectos que ya existían quedan sin paredes.
+- **Decisión** (`core/Walls.java`, con pruebas): qué picar, qué tapar y en qué orden. La lista de minerales está en `core/Ores.java`.
+- **En el juego** (`WallRepair.java`): corre al final del sector, antes de entregarlo y del depósito. Se acerca sin salir del sector, a puntos desde los que ya se ve la casilla (como mucho 4 intentos); sin ninguno, la da por inalcanzable. Espera 10 ticks tras romper y 20 tras poner. Con un hueco a medias no cede el control (tampoco a una pausa), salvo que falte piedra.
+- **Orden:** fluido, mineral (y grava caída), recoger (hasta 5 s), rellenar de dentro afuera y recoger otra vez.
+- **Repaso:** con un hueco, fluido o mineral en la pared de su sector, `clean=false`.
+- **Migraciones:** con dos, dos orquestadores que arrancan a la vez podían chocar (EF suelta el bloqueo entre una y otra); `Database.Migrate` ahora repite.
+
+Límites conocidos:
+
+- Un bloque no entero que no se puede sustituir (losa, antorcha) no se toca ni se tapa.
+- Un mineral que se ve tras un fluido se deja, salvo el que ya daba al área.
+- La grava de una pared que no ha caído se deja puesta.
+- El tope de 64 cuenta los bloques rotos en un mismo hueco; las casillas pegadas al área se sacan siempre.
+
 ## Cómo se prueba
+
+Con `bench:orq`, desde `bench/`: `--paredes` las activa y `--prueba=paredes` pone antes los casos. Válida si las roturas de fuera son mineral (o grava caída en un hueco) de quien excava un sector pegado; solo se pone piedra y fuera del área; al final la capa de pared es toda piedra (salvo accesos); y lo soltado = inventarios + cofres + colocada.
 
 Un sector de 16 × 16 × 5 con minerales puestos a propósito en la pared:
 

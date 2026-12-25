@@ -171,10 +171,13 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 		if (!event.isCancelled()) counts(event.getPlayer())[0]++;
 	}
 
-	/** Ningún controlador debe colocar nada: basta con anotarlo. */
+	/** Solo se admite la piedra de un parche en la pared; lo decide el runner. */
 	@EventHandler(priority = EventPriority.MONITOR)
 	public void onPlace(BlockPlaceEvent event) {
-		if (run != null) blockEvent("place", event.getBlock()).addProperty("player", event.getPlayer().getName());
+		if (run == null) return;
+		JsonObject json = blockEvent("place", event.getBlock());
+		json.addProperty("cancelled", event.isCancelled());
+		json.addProperty("player", event.getPlayer().getName());
 	}
 
 	/** `instant` dice si el servidor también consideró instantánea la rotura. */

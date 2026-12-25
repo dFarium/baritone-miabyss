@@ -6,7 +6,8 @@ public record SectorPlan(int Ix, int Iz, int MinX, int MinZ, int MaxX, int MaxZ)
 /// <summary>División del área en pisos y sectores, y validación de lo que llega por la API.</summary>
 public static class Planner
 {
-    private const int MaxSectors = 100_000;
+    private const int MaxOpenings = 64;
+    const int MaxSectors = 100_000;
     private static readonly string[] Categories = ["stone", "valuables", "potions", "food", "tools"];
 
     /// <summary>De arriba hacia abajo; el último piso se queda con lo que sobre.</summary>
@@ -88,6 +89,12 @@ public static class Planner
         foreach (var storage in request.Storage ?? [])
             if (storage is null || !Categories.Contains(storage.Category))
                 errors.Add($"storage: categoría desconocida '{storage?.Category}'");
+
+        var openings = request.Openings ?? [];
+        if (openings.Count > MaxOpenings) errors.Add($"openings: como mucho {MaxOpenings}");
+        else if (openings.Any(o => o is not { Min: not null, Max: not null }
+                                   || o.Min.X > o.Max.X || o.Min.Y > o.Max.Y || o.Min.Z > o.Max.Z))
+            errors.Add("openings: cada caja necesita min y max, y min no puede superar a max");
 
         errors.AddRange(Validate(request.ActiveWorkers, request.MaxBlocksPerSecond, request.StoneQuota));
         return errors;

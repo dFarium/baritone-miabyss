@@ -40,12 +40,14 @@ public sealed partial class Engine(IDbContextFactory<OrchestratorContext> databa
     private static async Task<ProjectConfig> Config(OrchestratorContext db, Project project)
     {
         var storage = await db.StorageLocations.Where(s => s.ProjectId == project.Id).OrderBy(s => s.Id).ToListAsync();
+        var openings = await db.ProjectOpenings.Where(o => o.ProjectId == project.Id).OrderBy(o => o.Id).ToListAsync();
         var deposited = await StoneDeposited(db, project.Id);
         var revision = await db.ConfigurationRevisions.SingleAsync(c => c.ProjectId == project.Id && c.Revision == project.Revision);
         return new ProjectConfig(project.Id, project.Status, project.Revision, revision.ActiveWorkers, revision.MaxBlocksPerSecond,
             revision.StoneQuota, deposited, deposited >= revision.StoneQuota, BoxOf(project), project.LayerHeight, project.SectorSize,
             storage.Select(s => new StorageLocation(s.Category,
-                new Position(s.ChestX, s.ChestY, s.ChestZ), new Position(s.StandX, s.StandY, s.StandZ))).ToList());
+                new Position(s.ChestX, s.ChestY, s.ChestZ), new Position(s.StandX, s.StandY, s.StandZ))).ToList(),
+            project.RepairWalls, openings.Select(o => new Box(new Position(o.MinX, o.MinY, o.MinZ), new Position(o.MaxX, o.MaxY, o.MaxZ))).ToList());
     }
 
     private static async Task<long> StoneDeposited(OrchestratorContext db, long projectId) =>

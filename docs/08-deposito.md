@@ -10,6 +10,20 @@ Fecha: 2026-12-24. Paso 1 **probado en el juego**: [resultados](resultados/2026-
 - **La escalera de mano queda descartada**: el servidor la prohíbe en las capas 1 a 3 y trepar gasta resistencia.
 - La posición del cofre y el punto donde pararse son datos: cambiar el depósito de sitio no cambia el programa.
 
+## La rampa al fondo
+
+Decisión del usuario (2026-12-24): normalmente **ya existe**. Si no, se excava **en el primer bloque fuera del límite**, serpenteando por un lado del área; cada tramo mide como máximo lo que mide el lado.
+
+Lo que se deduce, sin programar ni probar:
+
+- **No hacen falta puertas:** la rampa va pegada al área, así que cada piso queda abierto a ella donde pasa por su altura. Por piso, eso toca a uno o dos sectores.
+- Baja un bloque por paso. Con un lado de 128 y 147 de alto: un tramo entero y otro corto de unos 20, unos 450 bloques en total (cálculo).
+- **El giro necesita un bloque más de fondo**, solo ahí: si el tramo de vuelta empezara justo debajo del de ida, chocaría con los peldaños de arriba.
+- Hay que hacerla **entera antes del primer viaje**, porque el depósito está abajo.
+- Por debajo del piso en curso la rampa es un túnel cerrado; por encima queda abierta al hueco, con riesgo de caída para quien baje desde la superficie.
+- La rampa es un acceso: ni se tapia ni se cuenta como hueco de la pared.
+- Un worker en un pozo aún sin conectar con el sector de la rampa no puede salir a depositar hasta que se abra paso.
+
 ## Cuándo va
 
 1. **Al terminar cada sector.** Son 1.280 bloques, unas 20 a 22 casillas de 36, y ya no queda nada en el suelo.

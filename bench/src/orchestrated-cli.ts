@@ -13,17 +13,20 @@ import { countCommands, emptyCommands, FILLER, fillerCommands, nicheSite, type N
 import { parseClear, type ClientTick, type ItemCounts, type PluginSummary, type ServerEvent } from "./metrics.ts";
 import { PROFILES, startNetwork } from "./network.ts";
 import { BASIN_DEPTH, evaluateOrchestrated, interrupts, LAYER, ORCHESTRATED_TESTS, orchestratedTerrain, parseSectors, SECTOR, TOLERANCE_AFTER_MS, TOLERANCE_BEFORE_MS,
-  type AssignmentRow, type OrchestratedTest, type SectorRow, type StorageData } from "./orchestrated.ts";
+  type AssignmentRow, type OrchestratedTest, type SectorRow, type StorageData, type WallsData } from "./orchestrated.ts";
 import { buildOrchestrator, launchSim, startStack, type Stack } from "./orchestrator-stack.ts";
 import { launch, waitForExit, type ManagedProcess } from "./process.ts";
 import { findJava, startServer, type BenchServer } from "./server.ts";
 import { gameCommand, MAX_WORKERS } from "./team.ts";
-import { countSolid, fill, parseTest, prepareTerrain, prepareWorld, TOP_Y, volume } from "./terrain.ts";
+import { countSolid, fill, parseTest, prepareTerrain, prepareWorld, TOP_Y, volume, type Vec3 } from "./terrain.ts";
+import { wallCells, wallsSite } from "./walls.ts";
 import { parseVariant, variantDir } from "./variants.ts";
 
 /**
  * Workers con el controlador `orquestado` contra el orquestador real (docs/12).
- * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo|cofre-lleno|cofres-llenos] [--deposito=N] [--rep=1] [--segundos=tope].
+ * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo|cofre-lleno|cofres-llenos|paredes] [--deposito=N] [--paredes]
+ * [--rep=1] [--segundos=tope]. `--paredes`: se saca el mineral de las paredes y se parchan; `--prueba=paredes` lo implica
+ * y pone antes los casos (1 worker, 1x1, alto 5).
  * `--deposito=N`: N cofres dobles por categoría en un nicho de la pared; sin vaciado por RCON. Solo en el juego y con un piso.
  * `relevo` (con --workers=2): W2 no recibe trabajo hasta que, cortado W1, su sector a medias queda libre.
  * Con --ensayo no abre Minecraft: usa `SimMain` como cliente, para probar el montaje.
@@ -46,6 +49,12 @@ if (test === "cofre-lleno" && chestsPerCategory < 2) throw new Error("--prueba=c
 if (test === "cofres-llenos" && !chestsPerCategory) throw new Error("--prueba=cofres-llenos necesita --deposito=N");
 const seconds = Number(flag("segundos") ?? 300 + Math.ceil(150 * columns * rows * layers / count));
 const terrain = orchestratedTerrain(columns, rows, height);
+const walls = test === "paredes" || process.argv.includes("--paredes");
+if (walls && rehearsal) throw new Error("--paredes es solo para el juego");
+if (test === "paredes" && (count !== 1 || columns * rows !== 1 || height !== LAYER)) {
+  throw new Error(`--prueba=paredes es con --workers=1 --sectores=1x1 y --alto=${LAYER}`);
+}
+const site = test === "paredes" ? wallsSite(terrain.box) : null;
 const niche = chestsPerCategory ? nicheSite(terrain.box, chestsPerCategory) : null;
 const variant = parseVariant(flag("variante") ?? "cartridge-orey");
 if (!variant.probe) throw new Error(`bench:orq necesita bench-probe, que ${variant.id} no admite`);
@@ -62,7 +71,7 @@ const SIM_SECTOR_SECONDS = 6;
 const SIM_REOPEN_SECONDS = 16;
 
 const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
-const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${niche ? `-d${chestsPerCategory}` : ""}${test !== "ninguna" ? `-${test}` : ""}`);
+const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${niche ? `-d${chestsPerCategory}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}`);
 const tokens = join(session, "tokens");
 await mkdir(tokens, { recursive: true });
 const removeTokens = () => rmSync(tokens, { recursive: true, force: true });
@@ -190,6 +199,10 @@ async function runOnce(name: string): Promise<boolean> {
         `effect give ${w.name} minecraft:saturation infinite 0 true`, `effect give ${w.name} minecraft:haste ${seconds + 600} 1`,
       ]) await rcon(command);
     }
+    for (const command of site?.setup ?? []) {
+      const reply = await rcon(command);
+      if (!reply.startsWith("Changed the block")) throw new Error(`${command}: ${reply}`);
+    }
     await rcon("bench stop");
     const started = await rcon(`bench start ${name}`);
     if (!started.startsWith("ok")) throw new Error(`bench start: ${started}`);
@@ -198,6 +211,10 @@ async function runOnce(name: string): Promise<boolean> {
   const { id: project } = await orchestrator.api<{ id: number }>("POST", "/projects", {
     name, box: { min: box.min, max: box.max }, sectorSize: SECTOR, layerHeight: LAYER, activeWorkers: count,
     storage: niche?.chests.map((c) => ({ category: c.category, chest: c.halves[0], stand: c.stand })),
+    // La API parcha por defecto: sin `--paredes` hay que decir que no.
+    repairWalls: walls,
+    // La puerta y el nicho no son pared: si no, el worker tapiaría el depósito.
+    openings: walls ? niche?.carve : undefined,
   });
 
   /** Fallos de los clientes: su aviso de error o su cierre. */
@@ -267,7 +284,14 @@ async function runOnce(name: string): Promise<boolean> {
     if (niche) return;
     for (const [i, w] of workers.entries()) {
       for (const type of DRAINED) {
-        const reply = await rcon(`clear ${w.name} ${type}`);
+        // Con paredes se le deja un montón de piedra para parchar.
+        let max = "";
+        if (walls && type === "minecraft:cobblestone") {
+          const spare = (await countItems(server!.rcon, type, w.name)) - 64;
+          if (spare <= 0) continue;
+          max = ` ${spare}`;
+        }
+        const reply = await rcon(`clear ${w.name} ${type}${max}`);
         // Con el juego cerrado a propósito no hay a quién vaciar; el servidor guarda su inventario para después.
         if (cutWorker === w.name && !interruptedDone && /^No player was found/i.test(reply)) break;
         removed[i]![type] = (removed[i]![type] ?? 0) + parseClear(reply);
@@ -437,6 +461,8 @@ async function runOnce(name: string): Promise<boolean> {
   let left = 0;
   const collected: Record<string, number> = {};
   let storage: StorageData | null = null;
+  let repaired: WallsData | null = null;
+  const isBlock = async ({ x, y, z }: Vec3, block: string) => /^Test passed/i.test(await rcon(`execute if block ${x} ${y} ${z} ${block}`));
   if (!rehearsal) {
     await attempt(async () => {
       await drain();
@@ -445,6 +471,17 @@ async function runOnce(name: string): Promise<boolean> {
       events = (await readFile(path, "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l) as ServerEvent);
       await copyFile(path, join(dir, "server-events.jsonl"));
       left = await countSolid(server!.rcon, box);
+      if (walls) {
+        const open: string[] = [];
+        for (const cell of wallCells(box, niche?.carve)) {
+          if (!await isBlock(cell, "minecraft:stone") && !await isBlock(cell, "minecraft:cobblestone")) open.push(`${cell.x} ${cell.y} ${cell.z}`);
+        }
+        const unplugged: string[] = [];
+        for (const cell of site?.plugged ?? []) {
+          if (!await isBlock(cell, "minecraft:cobblestone")) unplugged.push(`${cell.x} ${cell.y} ${cell.z}`);
+        }
+        repaired = { open, unplugged, mustBreak: site?.mustBreak ?? [] };
+      }
       const types = new Set([...DRAINED, ...Object.keys(plugin.drops)]);
       const chests: { category: NicheChest["category"]; items: ItemCounts }[] = [];
       if (niche) {
@@ -469,7 +506,7 @@ async function runOnce(name: string): Promise<boolean> {
 
   const summary = plugin as PluginSummary | null;
   const data = {
-    box, test, storage: storage as StorageData | null, cutWorker, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
+    box, test, storage: storage as StorageData | null, walls: repaired as WallsData | null, cutWorker, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
     drops: summary?.drops ?? {}, collected: collected as ItemCounts, ground: summary?.ground ?? {}, despawned: summary?.despawned ?? {},
     workers: await Promise.all(workers.map(async (w, i) => ({ name: w.name, ticks: (await Promise.all(tickFiles[i]!.map(readTicks))).flat() }))),
   };
@@ -485,7 +522,7 @@ async function runOnce(name: string): Promise<boolean> {
   if (failure) await writeFile(join(dir, "fallo.txt"), `${failure.stack ?? failure.message}\n`);
   await writeFile(join(dir, "summary.json"), JSON.stringify(result, null, 2));
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
-    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
+    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
     topeSegundos: seconds, toleranciaMs: { antes: TOLERANCE_BEFORE_MS, despues: TOLERANCE_AFTER_MS }, artefactos: hashes,
   }, null, 2));
   const line = `${name}: ${result.valida ? "válida" : `DESCARTADA: ${motivos.join("; ")}`}`;
