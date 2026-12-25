@@ -4,6 +4,7 @@ import baritone.api.BaritoneAPI;
 import baritone.api.IBaritone;
 import baritone.api.Settings;
 import baritone.api.pathing.goals.GoalBlock;
+import dev.benchclient.core.Unstick;
 import java.util.Locale;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.KeyboardInput;
@@ -35,6 +36,7 @@ final class Travel {
 	/** Baritone ya soltó el control: solo queda el ajuste final. */
 	private boolean adjusting;
 	private int ticks;
+	private final Unstick unstick = new Unstick();
 	/** Bloques que se permite caer, o null: los de Baritone (3). */
 	private final Integer maxFall;
 
@@ -72,7 +74,8 @@ final class Travel {
 			if (!adjusting) return false;
 		}
 		if (distance < ARRIVE) return true;
-		Walker.towards(mc, lanes == null ? x : lanes.safeX(mc, x, z), z);
+		double[] aim = unstick.aim(player.getX(), player.getZ(), x, z);
+		Walker.towards(mc, lanes == null ? aim[0] : lanes.safeX(mc, aim[0], aim[1]), aim[1]);
 		return false;
 	}
 

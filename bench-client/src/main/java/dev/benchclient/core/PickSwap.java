@@ -56,6 +56,7 @@ public final class PickSwap {
 	private Pick leaving;
 	private int from;
 	private int swapped;
+	private int missed;
 	private String failure;
 
 	public PickSwap(Box box) {
@@ -126,9 +127,12 @@ public final class PickSwap {
 	private boolean plan() {
 		List<Pick> hotbar = box.hotbar();
 		if (leaving != null) {
-			// Cada ronda debe avanzar: así no se repite sin fin.
 			if (hotbar.stream().noneMatch(pick -> pick.slot() == leaving.slot() && pick.durability() > leaving.durability())) {
-				return fail("el servidor no confirmó el cambio");
+				// Aunque la casilla haya quedado vacía, le sigue tocando un recambio.
+				from = ++missed > RETRIES ? -1 : spare(box.chest(), leaving);
+				if (from < 0) return fail("el servidor no confirmó el cambio");
+				to(Phase.SWAP);
+				return false;
 			}
 			swapped++;
 			leaving = null;
@@ -144,6 +148,9 @@ public final class PickSwap {
 		box.close();
 		return true;
 	}
+
+	/** Clics sin efecto que se toleran: otro pudo llevarse ese pico primero. */
+	private static final int RETRIES = 2;
 
 	private boolean fail(String reason) {
 		failure = reason;

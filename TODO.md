@@ -239,6 +239,7 @@ Diseño: [docs/13](docs/13-dashboard.md). Lo sirve el orquestador en `http://127
 
 ## Parte 9: validación — §22, fase 7
 
+- [x] Todo a la vez en un área acotada: 4 workers, 8 sectores. [Resultados](docs/resultados/2026-12-25-todo-a-la-vez.md).
 - [ ] 8 workers a la vez en un servidor local.
 - [ ] Piso real de 128 × 128, solo cuando la solución completa pase las pruebas de punta a punta en áreas acotadas (decisión del usuario, 2026-12-24).
 - [ ] Desconexiones y caída del orquestador.

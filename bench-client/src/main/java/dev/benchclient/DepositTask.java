@@ -159,6 +159,8 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private boolean warnedPacks;
 	/** Lo que tampoco había en el depósito en el último viaje: no provoca otro. */
 	private final Set<Supplies.Kind> dry = EnumSet.noneOf(Supplies.Kind.class);
+	/** Las que en este viaje no se pudieron mirar: no se sabe si el cofre tiene. */
+	private final Set<Supplies.Kind> unseen = EnumSet.noneOf(Supplies.Kind.class);
 	/** Cuándo mirar el cursor tras soltar a medias una mochila, o 0. */
 	private int strayAt;
 	/** Anotación para el tick en curso, o null. */
@@ -635,8 +637,10 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		toolsDone = false;
 		missing.clear();
 		supplies.clear();
-		plan(Supplies.Kind.POTION, potions);
+		unseen.clear();
+		// La comida primero: es una casilla, y sin ella se pasa hambre.
 		plan(Supplies.Kind.FOOD, food);
+		plan(Supplies.Kind.POTION, potions);
 	}
 
 	private void plan(Supplies.Kind kind, List<Depot> chests) {
@@ -652,6 +656,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		note = new JsonObject();
 		note.addProperty(supply.kind == Supplies.Kind.POTION ? "potions" : "food", restock.taken());
 		if (restock.failure() != null) {
+			unseen.add(supply.kind);
 			note.addProperty("restockFailed", restock.failure());
 			BenchClient.LOGGER.warn("No se pudo reabastecer: {} ({})", restock.failure(), supply.chest.chest.toShortString());
 		}
@@ -663,6 +668,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Se anota y se pasa al siguiente. */
 	private void giveUpSupply(String why) {
 		Supply supply = supplies.removeFirst();
+		unseen.add(supply.kind);
 		note = new JsonObject();
 		note.addProperty("restockFailed", why);
 		BenchClient.LOGGER.warn("No se pudo reabastecer: {} ({})", why, supply.chest.chest.toShortString());
@@ -691,7 +697,10 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 				ChestMenu menu = (ChestMenu) mc.player.containerMenu;
 				for (int slot = 0; slot < menu.getRowCount() * 9; slot++) {
 					ItemStack item = menu.getSlot(slot).getItem();
-					if (wanted.test(item) && room(item)) return slot;
+					if (!wanted.test(item)) continue;
+					if (room(item)) return slot;
+					// Queda, pero no cabe: el cofre no está vacío.
+					unseen.add(kind);
 				}
 				return -1;
 			}
@@ -919,6 +928,27 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			+ mc.player.position() + ", inventario " + inventoryText(), error);
 	}
 
+	/** Sale hacia el siguiente cofre de comida o pociones. Devuelve false sin ninguno pendiente o si aún no puede. */
+	private boolean headToSupply() {
+		while (!supplies.isEmpty()) {
+			Supply supply = supplies.getFirst();
+			if (ConsumeTask.count(mc.player, supply.kind) >= supply.target) {
+				supplies.removeFirst();
+				continue;
+			}
+			if (blocked) return false;
+			if (onFoot != null && !onFoot.test(supply.chest)) {
+				giveUpSupply("sin camino al cofre");
+				continue;
+			}
+			toSupply = true;
+			travel = new Travel(supply.chest.x, supply.chest.y, supply.chest.z);
+			queued = 0;
+			return true;
+		}
+		return false;
+	}
+
 	/** Sale hacia el cofre que toca. Devuelve false si no hay a dónde ir todavía. */
 	private boolean head() {
 		Walker.stop(mc);
@@ -936,24 +966,10 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			queued = 0;
 			return true;
 		}
-		// Después las pociones y la comida.
-		while (!supplies.isEmpty()) {
-			Supply supply = supplies.getFirst();
-			if (ConsumeTask.count(mc.player, supply.kind) >= supply.target) {
-				supplies.removeFirst();
-				continue;
-			}
-			if (blocked) return false;
-			if (onFoot != null && !onFoot.test(supply.chest)) {
-				giveUpSupply("sin camino al cofre");
-				continue;
-			}
-			toSupply = true;
-			travel = new Travel(supply.chest.x, supply.chest.y, supply.chest.z);
-			queued = 0;
-			return true;
-		}
+		// La comida y las pociones, con el inventario ya descargado: antes podían no caber.
+		if (pending.isEmpty() && headToSupply()) return true;
 		if (pending.isEmpty()) {
+			if (!supplies.isEmpty()) return false;
 			if (swapPending()) {
 				// Ni un pico servible ni recambio: se espera junto al cofre.
 				stuck = true;
@@ -984,6 +1000,8 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		}
 		OptionalInt next = choice.next(pending);
 		if (next.isEmpty()) {
+			// Sin poder descargar, se intenta reponer con el sitio que haya.
+			if (headToSupply()) return true;
 			// Todos llenos: no se tira nada; se espera junto al último a que alguien haga sitio.
 			stuck = true;
 			full = true;
@@ -1001,7 +1019,9 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private void finish() {
 		if (announced) {
 			dry.clear();
-			for (Supplies.Kind kind : Supplies.Kind.values()) if (ConsumeTask.count(mc.player, kind) == 0) dry.add(kind);
+			for (Supplies.Kind kind : Supplies.Kind.values()) {
+				if (ConsumeTask.count(mc.player, kind) == 0 && !unseen.contains(kind)) dry.add(kind);
+			}
 		}
 		reason = null;
 		toolsDone = false;

@@ -24,6 +24,9 @@ public final class Restock {
 		void close();
 	}
 
+	/** Clics sin efecto que se toleran: otro pudo llevarse ese montón primero. */
+	private static final int RETRIES = 2;
+
 	private enum Phase { OPEN, WAIT, CLICK, CONFIRM }
 
 	private final Box box;
@@ -35,6 +38,7 @@ public final class Restock {
 	private int before = -1;
 	private int from;
 	private int taken;
+	private int missed;
 	private String failure;
 
 	public Restock(Box box, int target) {
@@ -84,8 +88,7 @@ public final class Restock {
 	private boolean plan() {
 		int held = box.held();
 		if (before >= 0) {
-			// Cada ronda debe avanzar: así no se repite sin fin.
-			if (held <= before) return fail("el servidor no confirmó el clic");
+			if (held <= before && ++missed > RETRIES) return fail("el servidor no confirmó el clic");
 			taken = held - initial;
 		} else {
 			initial = held;

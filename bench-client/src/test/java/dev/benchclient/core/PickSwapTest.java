@@ -29,6 +29,8 @@ class PickSwapTest {
 		boolean present = true;
 		boolean opens = true;
 		boolean accepts = true;
+		/** Otro se lleva ese pico justo antes del primer clic: el gastado cae en su casilla. */
+		boolean raced;
 		boolean window;
 		int swaps;
 		int closes;
@@ -63,9 +65,15 @@ class PickSwapTest {
 			swaps++;
 			if (!accepts) return;
 			Pick in = chest.get(chestSlot);
-			Pick out = hotbar.get(hotbarSlot);
+			Pick out = hotbar.remove(hotbarSlot);
+			if (raced) {
+				raced = false;
+				chest.put(chestSlot, new Pick(chestSlot, out.silk(), out.fortune(), out.durability()));
+				return;
+			}
 			hotbar.put(hotbarSlot, new Pick(hotbarSlot, in.silk(), in.fortune(), in.durability()));
-			chest.put(chestSlot, new Pick(chestSlot, out.silk(), out.fortune(), out.durability()));
+			if (out == null) chest.remove(chestSlot);
+			else chest.put(chestSlot, new Pick(chestSlot, out.silk(), out.fortune(), out.durability()));
 		}
 
 		@Override
@@ -153,7 +161,7 @@ class PickSwapTest {
 	}
 
 	@Test
-	void sinConfirmacionSeAbandonaTrasUnSoloClic() {
+	void sinConfirmacionSeAbandonaTrasTresClics() {
 		Fake box = new Fake();
 		box.accepts = false;
 		box.put(box.hotbar, silk(0, 9));
@@ -161,7 +169,20 @@ class PickSwapTest {
 		PickSwap swap = run(box);
 		assertNotNull(swap.failure());
 		assertEquals(0, swap.swapped());
-		assertEquals(1, box.swaps);
+		assertEquals(3, box.swaps);
+	}
+
+	@Test
+	void siOtroSeLlevaElPicoTomaElSiguienteAunqueLaCasillaQuedeVacia() {
+		Fake box = new Fake();
+		box.raced = true;
+		box.put(box.hotbar, silk(0, 9));
+		box.put(box.chest, silk(1, 100));
+		box.put(box.chest, silk(2, 90));
+		PickSwap swap = run(box);
+		assertNull(swap.failure());
+		assertEquals(1, swap.swapped());
+		assertEquals(90, box.hotbar.get(0).durability());
 	}
 
 	@Test

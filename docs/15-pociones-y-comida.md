@@ -14,7 +14,7 @@ Fecha: 2026-12-25. Cubre la especificación §12 y la parte de hambre de §16. *
 ## Comida
 
 - **Cuándo se come:** con el hambre en 14 o menos, o en 17 o menos si falta vida, que es cuando regenera. Mismas condiciones de quietud, pero también vale durante el repaso.
-- **Cuánta se lleva:** se completa hasta 32 al depositar si quedan menos de 16, desde los cofres `food`.
+- **Cuánta se lleva:** al depositar, si quedan menos de 16, se toman montones enteros hasta tener 32 o más, desde los cofres `food`. Se hace tras descargar y antes que las pociones, para que quepa.
 - **Qué se come:** lo que alimente sin efectos malos; nada de carne podrida, ojo de araña ni parecidos.
 - **Sin comida:** aviso una vez y se sigue. Con el hambre en 3 o menos y nada que comer, espera en `WAITING_FOR_OPERATOR`: a 0 se pierde vida.
 

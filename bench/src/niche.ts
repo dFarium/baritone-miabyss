@@ -120,7 +120,10 @@ export function nicheSite({ min }: Box, perCategory: number, burning = false, cr
   const supplies = supplyChests(consumables, [
     ...[min.z - 2, min.z - 3].map((z) => ({ chest: at(min.x - 1, z), stand: at(min.x, z) })),
     ...lava ? [] : [min.z - 2, min.z - 3].map((z) => ({ chest: at(min.x + width, z), stand: at(min.x + width - 1, z) })),
-  ], ({ chest }) => [table?.chest, tools?.chest].every((used) => !used || used.x !== chest.x || used.z !== chest.z));
+    // Con todo a la vez: el rincón del fondo, que se alcanza por encima del cofre vecino, y encima de la mesa.
+    { chest: at(min.x - 1, back), stand: at(min.x, min.z - 3) },
+    ...table ? [{ chest: { ...table.chest, y: min.y + 1 }, stand: table.stand }] : [],
+  ], ({ chest }) => [table?.chest, tools?.chest].every((used) => !used || used.x !== chest.x || used.y !== chest.y || used.z !== chest.z));
   return {
     carve: [carve(min.x + width - 1, back, min.z - 2), carve(min.x + 2, min.z - 1, min.z - 1), ...lava?.carve ?? [],
       ...tools ? [lid(tools)] : [], ...supplies.placed.map(lid)],

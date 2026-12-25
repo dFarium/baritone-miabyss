@@ -143,6 +143,22 @@ test("con paredes se admiten hasta 2 huecos encerrados detrás", () => {
   assert.equal(run(["465 42 0", "466 42 0", "467 42 0"]).motivos.length, 1);
 });
 
+test("lo que queda o caduca dentro de un hueco encerrado se tolera; en cualquier otro sitio, no", () => {
+  const run = (pos: [number, number, number]) => evaluateOrchestrated({
+    ...good, walls: { open: [], mustBreak: [], unplugged: [], sealed: ["465 40 -1"] }, drops: { "minecraft:coal": 5 },
+    collected: { "minecraft:coal": 2 }, despawned: { "minecraft:coal": 3 },
+    server: [...good.server, { type: "despawn", pos, item: "minecraft:coal", amount: 3 }],
+  }).motivos.length;
+  const lying = evaluateOrchestrated({
+    ...good, walls: { open: [], mustBreak: [], unplugged: [], sealed: ["465 40 -1"] }, drops: { "minecraft:coal": 5 },
+    collected: { "minecraft:coal": 2 }, ground: { "minecraft:coal": 3 },
+    server: [...good.server, { type: "ground", pos: [465, 40, -1], item: "minecraft:coal", amount: 3 }],
+  });
+  assert.deepEqual(lying.motivos, []);
+  assert.equal(run([465, 40, -1]), 0);
+  assert.equal(run([465, 40, 0]), 1);
+});
+
 test("lo que se quema solo se admite para el mineral con lava detrás, y uno por mineral", () => {
   const run = (vanished: number, ground: number, byLava: string[]) => evaluateOrchestrated({
     ...good, walls: { open: [], mustBreak: [], unplugged: [], byLava }, drops: { "minecraft:raw_iron": 5 },

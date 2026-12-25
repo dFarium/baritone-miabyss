@@ -75,3 +75,13 @@ test("el cofre de picos va en la pared del oeste, con aire encima para que se ab
   assert.notDeepEqual(chest, table!.chest);
   assert.ok(setup.includes(`setblock ${chest.x} ${chest.y} ${chest.z} minecraft:chest[facing=east]`));
 });
+
+test("con todo a la vez caben también las pociones y la comida, cada cofre con aire encima", () => {
+  const { carve, table, tools, potions, food } = nicheSite(box, 3, true, true, true, ["potions", "food"]);
+  const cells = [table!, tools!, potions!, food!].map(({ chest: { x, y, z } }) => `${x} ${y} ${z}`);
+  assert.equal(new Set(cells).size, 4);
+  for (const { chest: { x, y, z } } of [tools!, potions!, food!]) {
+    assert.ok(!cells.includes(`${x} ${y + 1} ${z}`));
+    assert.ok(carve.some(({ min, max }) => x >= min.x && x <= max.x && y + 1 >= min.y && y + 1 <= max.y && z >= min.z && z <= max.z));
+  }
+});

@@ -18,6 +18,8 @@ class RestockTest {
 		boolean ignores;
 		boolean unreachable;
 		int clicks;
+		/** Otro se lleva ese montón justo antes del primer clic. */
+		boolean raced;
 
 		Box(int held, Integer... stacks) {
 			this.held = held;
@@ -50,6 +52,11 @@ class RestockTest {
 		public void take(int slot) {
 			clicks++;
 			if (ignores) return;
+			if (raced) {
+				raced = false;
+				chest.set(slot, 0);
+				return;
+			}
 			held += chest.set(slot, 0);
 		}
 
@@ -76,6 +83,23 @@ class RestockTest {
 	}
 
 	@Test
+	void siOtroSeLlevaElMontonTomaElSiguiente() {
+		Box box = new Box(0, 1, 1);
+		box.raced = true;
+		Restock restock = new Restock(box, 1);
+		run(restock);
+		assertEquals(1, restock.taken());
+		assertNull(restock.failure());
+		// Y si era el último, el cofre está vacío: no es un fallo.
+		Box last = new Box(0, 1);
+		last.raced = true;
+		Restock none = new Restock(last, 1);
+		run(none);
+		assertEquals(0, none.taken());
+		assertNull(none.failure());
+	}
+
+	@Test
 	void conElCofreVacioTerminaSinFallo() {
 		Box box = new Box(0, 1);
 		Restock restock = new Restock(box, 3);
@@ -91,7 +115,7 @@ class RestockTest {
 		Restock restock = new Restock(ignored, 3);
 		run(restock);
 		assertNotNull(restock.failure());
-		assertEquals(1, ignored.clicks);
+		assertEquals(3, ignored.clicks);
 		Box far = new Box(0, 1);
 		far.unreachable = true;
 		Restock other = new Restock(far, 3);

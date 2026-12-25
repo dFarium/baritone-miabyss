@@ -463,12 +463,20 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
       && y >= l.y - LAVA_REACH.down && y <= l.y + LAVA_REACH.up);
     if (near) byRamp.set(e.item!, (byRamp.get(e.item!) ?? 0) + (e.amount ?? 1));
   }
+  // Lo que quedó, o caducó, dentro de un hueco encerrado tras la pared: se tolera como el propio hueco.
+  const hollow = new Set(data.walls?.sealed ?? []);
+  const walledIn = new Map<string, number>();
+  for (const e of data.server) {
+    if (e.type !== "ground" && e.type !== "despawn" || !hollow.has(e.pos.join(" "))) continue;
+    for (const [item, count] of Object.entries(unpack({ [e.item!]: e.amount ?? 1 }))) walledIn.set(item, (walledIn.get(item) ?? 0) + count);
+  }
   for (const type of new Set([...Object.keys(drops), ...Object.keys(inHand)])) {
     const dropped = drops[type] ?? 0;
     // La piedra puesta en las paredes salió de lo recogido, cada tipo de lo suyo.
     // Y la tirada a la estación ya no está en ninguna parte.
     const placed = places.filter((e) => e.state === type).length;
-    const collected = (inHand[type] ?? 0) + placed + destroyedOf(type) + (ledge.get(type) ?? 0) + (byRamp.get(type) ?? 0);
+    const collected = (inHand[type] ?? 0) + placed + destroyedOf(type) + (ledge.get(type) ?? 0) + (byRamp.get(type) ?? 0)
+      + (walledIn.get(type) ?? 0);
     // Ni recogido, ni en el suelo, ni caducado: solo la lava lo explica, y solo donde la prueba la puso.
     const vanished = dropped - (inHand[type] ?? 0) - placed - (ground[type] ?? 0) - (despawned[type] ?? 0)
       - (byRamp.get(type) ?? 0);
@@ -493,7 +501,9 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   const viajes = ticked ? noted((d) => d.reason !== undefined) : null;
   const guardados = ticked ? noted((d) => d.packed !== undefined) : null;
   if (data.backpacks) {
-    motivos.push(...backpackProblems(data.backpacks, data.workers.map((w) => w.name), viajes, guardados,
+    // Ir a por un pico no lo evita ninguna mochila.
+    const avoidable = ticked ? noted((d) => d.reason !== undefined && d.reason !== "picos") : null;
+    motivos.push(...backpackProblems(data.backpacks, data.workers.map((w) => w.name), avoidable, guardados,
       sectors.filter((s) => s.layer >= 0).length));
   }
   if (compacting) {
