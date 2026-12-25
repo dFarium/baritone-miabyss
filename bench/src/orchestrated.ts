@@ -21,7 +21,7 @@ export const BASIN_DEPTH = 20;
 export const TOLERANCE_BEFORE_MS = 100;
 export const TOLERANCE_AFTER_MS = 500;
 
-export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo", "cofre-lleno", "cofres-llenos", "paredes"] as const;
+export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo", "cofre-lleno", "cofres-llenos", "paredes", "rampa-fluidos"] as const;
 export type OrchestratedTest = typeof ORCHESTRATED_TESTS[number];
 /** Las que cortan o reinician algo a mitad; las de cofres solo preparan el depósito. */
 export const interrupts = (test: OrchestratedTest): boolean => test === "corte" || test === "orquestador" || test === "relevo";
@@ -73,7 +73,14 @@ export interface RampData {
   readonly blocked: readonly string[];
   /** Peldaños sin apoyo. */
   readonly unsupported: readonly string[];
+  /** Con `--prueba=rampa-fluidos`: casillas con fluido, fuentes ni tapadas ni aisladas y dónde se puso lava. */
+  readonly flooded?: readonly string[];
+  readonly exposed?: readonly string[];
+  readonly lava?: readonly Vec3[];
 }
+
+/** Lo que se extiende la lava desde su fuente: en horizontal, hacia abajo y lo que salta un objeto. */
+const LAVA_REACH = { side: 4, down: 4, up: 1 };
 
 /** Hasta dónde llega desde su sector lo que un worker pica en la pared. */
 const WALL_REACH = 6;
@@ -153,6 +160,8 @@ export interface OrchestratedMetrics {
   readonly enRepisa: number;
   /** Objetos que se llevó la lava puesta por la prueba. */
   readonly quemados: number;
+  /** Los que el servidor vio arder junto a la lava puesta en la rampa. */
+  readonly quemadosRampa: number;
   readonly encerrados: number;
   readonly mineralArriba: number;
   /** Bloques puestos en las paredes. */
@@ -297,9 +306,16 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     }
   }
   if (data.ramp) {
-    const { blocked, unsupported } = data.ramp;
+    const { blocked, unsupported, flooded = [], exposed = [] } = data.ramp;
+    if (flooded.length > 0) motivos.push(`${flooded.length} casillas de la rampa con fluido; la primera, ${flooded[0]}`);
+    if (exposed.length > 0) motivos.push(`${exposed.length} fuentes sin tapar ni aislar; la primera, ${exposed[0]}`);
     if (blocked.length > 0) motivos.push(`${blocked.length} casillas de la rampa sin despejar; la primera, ${blocked[0]}`);
     if (unsupported.length > 0) motivos.push(`${unsupported.length} peldaños sin apoyo; el primero, ${unsupported[0]}`);
+  }
+  // Si la rampa se entregó antes de matar el juego, el corte no la probó.
+  if (data.test === "corte" && data.ramp && data.interrupted
+    && !assignments.some((a) => a.layer < 0 && a.worker === data.cutWorker && a.end !== "completed")) {
+    motivos.push("el corte no cayó durante la rampa");
   }
   if (unassigned > 0) motivos.push(`${unassigned} roturas sin asignación vigente; la primera, ${firstUnassigned}`);
   if (ahead > 0) motivos.push(`${ahead} roturas en un piso antes de cerrar el anterior`);
@@ -347,13 +363,22 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   if (onLedge > MAX_ON_LEDGE) motivos.push(`${onLedge} objetos enganchados en el canto de la pared`);
   const destroyed = data.storage?.burned?.[STONE] ?? 0;
   let burned = 0;
+  const byRamp = new Map<string, number>();
+  for (const e of data.server) {
+    if (e.type !== "burned") continue;
+    const [x, y, z] = e.pos;
+    const near = data.ramp?.lava?.some((l) => Math.abs(x - l.x) <= LAVA_REACH.side && Math.abs(z - l.z) <= LAVA_REACH.side
+      && y >= l.y - LAVA_REACH.down && y <= l.y + LAVA_REACH.up);
+    if (near) byRamp.set(e.item!, (byRamp.get(e.item!) ?? 0) + (e.amount ?? 1));
+  }
   for (const type of new Set([...Object.keys(data.drops), ...Object.keys(data.collected)])) {
     const dropped = data.drops[type] ?? 0;
     // La piedra puesta en las paredes salió de lo recogido.
     // Y la tirada a la estación ya no está en ninguna parte.
-    const collected = (data.collected[type] ?? 0) + (type === STONE ? places.length + destroyed : 0) + (ledge.get(type) ?? 0);
+    const collected = (data.collected[type] ?? 0) + (type === STONE ? places.length + destroyed : 0) + (ledge.get(type) ?? 0) + (byRamp.get(type) ?? 0);
     // Ni recogido, ni en el suelo, ni caducado: solo la lava lo explica, y solo donde la prueba la puso.
-    const vanished = dropped - (data.collected[type] ?? 0) - (type === STONE ? places.length : 0) - (data.ground[type] ?? 0) - (data.despawned[type] ?? 0);
+    const vanished = dropped - (data.collected[type] ?? 0) - (type === STONE ? places.length : 0) - (data.ground[type] ?? 0) - (data.despawned[type] ?? 0)
+      - (byRamp.get(type) ?? 0);
     const allowed = data.walls?.byLava?.filter((item) => item === type).length ?? 0;
     if (vanished > 0 && vanished <= allowed && dropped - collected === vanished) {
       burned += vanished;
@@ -383,6 +408,7 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     sinTerminar: assignments.filter((a) => a.end !== "completed").length,
     enRepisa: onLedge,
     quemados: burned,
+    quemadosRampa: [...byRamp.values()].reduce((sum, n) => sum + n, 0),
     encerrados: data.walls?.sealed?.length ?? 0,
     mineralArriba: data.walls?.oreAbove?.length ?? 0,
     colocados: places.length,

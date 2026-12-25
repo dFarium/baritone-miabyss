@@ -205,3 +205,25 @@ test("estación de lava: lo quemado cuenta en el balance, solo piedra, y los cof
   assert.deepEqual(motivos({ chests: [{ category: "stone", items: {} as Record<string, number> } as never], registered: {} as never, burned: { [stone]: 7 } },
     { test: "cofres-llenos", collected: {} }), []);
 });
+
+test("rampa con fluidos: solo se tolera lo que ardió junto a la lava puesta, y el corte debe caer en la rampa", () => {
+  const stone = "minecraft:cobblestone";
+  const steps = [42, 41].map((y, i) => ({ x: 448 + i, y, z: -1 }));
+  const burned = (x: number): ServerEvent => ({ type: "burned", pos: [x, 41, -2], item: stone, amount: 1 });
+  const ramp = { steps, blocked: [], unsupported: [], flooded: [], exposed: [], lava: [{ x: 449, y: 41, z: -2 }] };
+  const before = [row(5, -1, "mine", 100, 500), row(6, -1, "verify", 500, 900)];
+  const data: OrchestratedData = {
+    ...good, ramp, test: "rampa-fluidos", assignments: [...before, ...good.assignments], sectors: [{ ...sectors[0]!, layer: -1 }, ...sectors],
+    drops: { [stone]: 4 }, server: [...good.server, burned(450)],
+  };
+  const result = evaluateOrchestrated(data);
+  assert.deepEqual(result.motivos, []);
+  assert.deepEqual([result.quemadosRampa, result.quemados], [1, 0]);
+  // Lo que arde lejos de la lava puesta no se tolera.
+  assert.ok(evaluateOrchestrated({ ...data, server: [...good.server, burned(460)] }).motivos.some((m) => m.includes("recogidos 3 de 4")));
+  const wet = evaluateOrchestrated({ ...data, ramp: { ...ramp, flooded: ["448 42 -1"], exposed: ["449 41 -2"] } }).motivos;
+  for (const text of ["con fluido", "sin tapar ni aislar"]) assert.ok(wet.some((m) => m.includes(text)), wet.join("; "));
+  const cut = { ...data, test: "corte" as const, cutWorker: "W1", interrupted: true };
+  assert.ok(evaluateOrchestrated(cut).motivos.includes("el corte no cayó durante la rampa"));
+  assert.deepEqual(evaluateOrchestrated({ ...cut, assignments: [row(4, -1, "mine", 50, 90, { end: "expired" }), ...data.assignments] }).motivos, []);
+});

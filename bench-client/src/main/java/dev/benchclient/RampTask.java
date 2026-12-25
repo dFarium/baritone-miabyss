@@ -200,10 +200,33 @@ final class RampTask implements Task {
 			finished = true;
 			return;
 		}
-		if (fluid != null) place(player, fluid);
-		else if (block != null) strike(player, block);
+		BlockPos source = source(player, cells);
+		if (source != null) place(player, source);
+		// Encerrado en la roca no se puede tapar todavía: se abre y, al quedar a la vista, es lo primero.
+		else if (block != null && (fluid == null || !open(cells))) {
+			// Con un fluido detrás no se abre sin tener con qué taparlo.
+			if (fluid != null && WallRepair.stoneSlot(player) < 0) waiting = true;
+			else strike(player, block);
+		} else if (fluid != null) place(player, fluid);
 		else if (unsupported) place(player, support);
 		else walk(player, target);
+	}
+
+	/** Una fuente pegada a las casillas que ya se puede tapar desde aquí, o null. Va antes que lo que haya corrido: sin ella se seca solo. */
+	private BlockPos source(LocalPlayer player, List<BlockPos> cells) {
+		for (BlockPos cell : cells) {
+			for (Direction side : Direction.values()) {
+				BlockPos neighbor = cell.relative(side);
+				if (mc.level.getFluidState(neighbor).isSource() && !cells.contains(neighbor)
+					&& WallRepair.against(mc, player.getEyePosition(), neighbor) != null) return neighbor;
+			}
+		}
+		return null;
+	}
+
+	/** Hay fluido dentro de las casillas. */
+	private boolean open(List<BlockPos> cells) {
+		return cells.stream().anyMatch(cell -> mc.level.getBlockState(cell).liquid());
 	}
 
 	/** Un fluido en las casillas o pegado a ellas, o null. */

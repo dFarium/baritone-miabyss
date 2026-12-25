@@ -59,8 +59,21 @@ En la rampa por el oeste, a la primera quedaron 2 piedras pegadas a un escalón:
 
 Otra excepción que se cuenta aparte: **`mineralArriba`, hasta 2**, mineral a la vista en la pared de un piso ya cerrado, por el punto 2. No ha salido ninguno.
 
+## Fluidos en el trazado y cierre a medias (2026-12-25)
+
+1 worker, 1 × 1 sectores, rampa excavada por el norte. Una corrida válida de cada una con el código final.
+
+| Prueba | Resultado |
+|---|---|
+| `--alto=16 --prueba=rampa-fluidos`: agua al lado, agua encima, lava al lado, lava encima y un apoyo que falta | Válida: 5 piedras puestas, una por caso; nada quemado |
+| `--alto=10 --prueba=corte`: se cierra el juego a la mitad de la rampa | Válida: la retoma y termina, sin perder nada |
+
+Antes del arreglo, la de fluidos se atascó tras 18 roturas: intentaba tapar una fuente encerrada en la roca, que aún no se veía. Ahora pica primero y la tapa al quedar a la vista, y **no abre un hueco junto a un fluido si no lleva piedra**.
+
+Sin arreglar, visto al leer el código: más de 20 roturas en la misma casilla (una columna alta de grava encima) la dan por rechazada y el worker espera al operador; sin piedra, espera en vez de recoger la del suelo.
+
 ## Sin probar
 
 - Más de 4 workers, y una rampa más larga que dos sectores.
-- Agua o lava en el trazado de la rampa, y retomarla a medias tras un cierre.
+- Un lago o una corriente grande en el trazado de la rampa; solo se probaron fuentes sueltas.
 - Un cierre del juego con un hueco de pared abierto.

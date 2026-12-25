@@ -20,12 +20,13 @@ import { findJava, startServer, type BenchServer } from "./server.ts";
 import { gameCommand, MAX_WORKERS } from "./team.ts";
 import { countSolid, fill, parseTest, prepareTerrain, prepareWorld, TOP_Y, volume, type Vec3 } from "./terrain.ts";
 import { inBox, ORES, wallCells, wallsSite } from "./walls.ts";
-import { cellKey, rampBoxes, rampCells, rampNiche, rampSupports } from "./ramp.ts";
+import { cellKey, RAMP_FLUIDS_MIN_HEIGHT, rampBoxes, rampCells, rampFluids, rampNiche, rampSupports } from "./ramp.ts";
 import { parseVariant, variantDir } from "./variants.ts";
 
 /**
  * Workers con el controlador `orquestado` contra el orquestador real (docs/12).
- * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo|cofre-lleno|cofres-llenos|paredes] [--deposito=N] [--paredes]
+ * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo|cofre-lleno|cofres-llenos|paredes|rampa-fluidos]
+ * [--deposito=N] [--paredes]
  * [--rep=1] [--segundos=tope] [--rampa=existe|excavar] [--lado=north|south|east|west]. `--rampa`: rampa por el lado norte y, con `--deposito`, los cofres
  * a su final, en el fondo (admite varios pisos). `existe` la talla antes de empezar; `excavar` la hace un worker.
  * `--paredes`: se saca el mineral de las paredes y se parchan; `--prueba=paredes` lo implica
@@ -33,6 +34,8 @@ import { parseVariant, variantDir } from "./variants.ts";
  * `--deposito=N`: N cofres dobles por categoría en un nicho de la pared; sin vaciado por RCON. Solo en el juego y con un piso.
  * `--cuota=N` (con `--deposito`): cuota de N piedras y estación de lava junto a los cofres, donde se destruye la que
  * sobra. Solo sin `--prueba` o con `cofres-llenos` (ahí, sin llegar a la cuota, la piedra va a la lava y nadie espera).
+ * `rampa-fluidos` (con --rampa=excavar, 1 worker y --alto=16 o más): pone en roca pegada a la rampa agua y lava, al
+ * lado y encima, y quita un apoyo. `corte` con --rampa=excavar mata el juego a la mitad de las roturas de la rampa.
  * `relevo` (con --workers=2): W2 no recibe trabajo hasta que, cortado W1, su sector a medias queda libre.
  * Con --ensayo no abre Minecraft: usa `SimMain` como cliente, para probar el montaje.
  */
@@ -60,6 +63,10 @@ if (chestsPerCategory && RAMP.side !== "north") throw new Error("--deposito solo
 const quota = flag("cuota") === undefined ? null : Number(flag("cuota"));
 if (process.argv.includes("--cuota")) throw new Error("--cuota=N: falta la cantidad de piedra");
 if (quota !== null && (!Number.isInteger(quota) || quota < 1)) throw new Error("--cuota debe ser un entero positivo");
+if (test === "rampa-fluidos") {
+  if (rampMode !== "excavar" || count !== 1 || rehearsal) throw new Error("--prueba=rampa-fluidos es en el juego, con --rampa=excavar y --workers=1");
+  if (height < RAMP_FLUIDS_MIN_HEIGHT) throw new Error(`--prueba=rampa-fluidos necesita --alto=${RAMP_FLUIDS_MIN_HEIGHT} o más`);
+}
 if (quota !== null && !chestsPerCategory) throw new Error("--cuota necesita --deposito=N");
 if (quota !== null && test !== "ninguna" && test !== "cofres-llenos") throw new Error("--cuota solo es compatible con --prueba=ninguna y cofres-llenos");
 // Unas nueve décimas del volumen acaban en piedra: si no cabe, los workers esperan al operador y la corrida se atasca.
@@ -202,6 +209,7 @@ async function runOnce(name: string): Promise<boolean> {
     : rampMode ? rampNiche(box, steps, chestsPerCategory, quota !== null) : nicheSite(box, chestsPerCategory, quota !== null);
   /** Lo que no es pared: la puerta o el nicho del depósito y la rampa. */
   const openings = [...niche?.carve ?? [], ...rampBoxes(steps)];
+  const fluids = test === "rampa-fluidos" ? rampFluids(box, steps, niche?.carve) : null;
 
   if (!rehearsal) {
     for (const w of workers) {
@@ -237,7 +245,7 @@ async function runOnce(name: string): Promise<boolean> {
         `effect give ${w.name} minecraft:saturation infinite 0 true`, `effect give ${w.name} minecraft:haste ${seconds + 600} 1`,
       ]) await rcon(command);
     }
-    for (const command of site?.setup ?? []) {
+    for (const command of [...site?.setup ?? [], ...fluids?.setup ?? []]) {
       const reply = await rcon(command);
       if (!reply.startsWith("Changed the block")) throw new Error(`${command}: ${reply}`);
     }
@@ -323,6 +331,8 @@ async function runOnce(name: string): Promise<boolean> {
     }
     return items;
   };
+  /** Con el juego cerrado a propósito no hay a quién vaciar; el servidor guarda su inventario para después. */
+  const away = (w: Worker) => cutWorker === w.name && !interruptedDone;
   const drain = async () => {
     // Con depósito, quien vacía los inventarios es el propio worker.
     if (niche) return;
@@ -331,13 +341,17 @@ async function runOnce(name: string): Promise<boolean> {
         // Con paredes o rampa por excavar se le deja un montón de piedra para parchar o apoyar.
         let max = "";
         if ((walls || rampMode === "excavar") && type === "minecraft:cobblestone") {
-          const spare = (await countItems(server!.rcon, type, w.name)) - 64;
+          const held = await countItems(server!.rcon, type, w.name).catch((error: Error) => {
+            if (away(w)) return null;
+            throw error;
+          });
+          if (held === null) break;
+          const spare = held - 64;
           if (spare <= 0) continue;
           max = ` ${spare}`;
         }
         const reply = await rcon(`clear ${w.name} ${type}${max}`);
-        // Con el juego cerrado a propósito no hay a quién vaciar; el servidor guarda su inventario para después.
-        if (cutWorker === w.name && !interruptedDone && /^No player was found/i.test(reply)) break;
+        if (away(w) && /^No player was found/i.test(reply)) break;
         removed[i]![type] = (removed[i]![type] ?? 0) + parseClear(reply);
       }
     }
@@ -431,7 +445,9 @@ async function runOnce(name: string): Promise<boolean> {
         }
         // A mitad del segundo sector con un solo worker, para que haya entrado por un vecino; si no, del primero.
         const half = volume(box) / (columns * rows * layers) * (count === 1 && columns * rows * layers > 1 ? 1.5 : 0.5);
-        const due = rehearsal ? sectors.some((s) => s.status === "mining") && elapsed >= 2 : (status!.players[workers[0]!.name]?.breaks ?? 0) >= half;
+        // Con la rampa por excavar, el corte va a la mitad de sus roturas: es lo primero que se reparte.
+        const cutAt = test === "corte" && rampMode === "excavar" ? Math.ceil(rampCells(steps).length / 2) : half;
+        const due = rehearsal ? sectors.some((s) => s.status === "mining") && elapsed >= 2 : (status!.players[workers[0]!.name]?.breaks ?? 0) >= cutAt;
         if (interrupts(test) && !interruption && due) {
           console.log(`  ${test} a los ${elapsed} s`);
           interruption = (test === "corte" ? cut(workers[0]!, 0) : test === "relevo" ? takeOver() : orchestrator.restart())
@@ -551,6 +567,23 @@ async function runOnce(name: string): Promise<boolean> {
           }
         }
         ramp = { steps, blocked, unsupported };
+        if (fluids) {
+          const isFluid = async (cell: Vec3) => await isBlock(cell, "minecraft:water") || await isBlock(cell, "minecraft:lava");
+          const flooded: string[] = [];
+          for (const cell of rampCells(steps)) if (await isFluid(cell)) flooded.push(cellKey(cell));
+          const exposed: string[] = [];
+          for (const source of fluids.sources) {
+            if (await isBlock(source, "minecraft:cobblestone") || await isBlock(source, "minecraft:stone")) continue;
+            // Aislada: sigue siendo fluido y no tiene a dónde ir.
+            let isolated = await isFluid(source);
+            for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const) {
+              const side = { x: source.x + dx, y: source.y + dy, z: source.z + dz };
+              if (isolated && (await isBlock(side, "minecraft:air") || await isFluid(side))) isolated = false;
+            }
+            if (!isolated) exposed.push(cellKey(source));
+          }
+          ramp = { ...ramp, flooded, exposed, lava: fluids.lava };
+        }
       }
       const types = new Set([...DRAINED, ...Object.keys(plugin.drops)]);
       const chests: { category: NicheChest["category"]; items: ItemCounts }[] = [];

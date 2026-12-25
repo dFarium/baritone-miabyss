@@ -33,7 +33,7 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 6. ~~Mineral de las paredes y parchado ([docs/11](docs/11-paredes.md))~~ (hecho).
 7. ~~Rampa al depósito del fondo, existente o excavada ([docs/08](docs/08-deposito.md))~~ (hecha, con hasta 4 workers).
 8. ~~Cuota de piedra con estación de lava fija junto al depósito ([docs/08](docs/08-deposito.md))~~ (hecha, con hasta 4 workers).
-9. Rampa con fluidos en el trazado, y retomarla tras un cierre.
+9. ~~Rampa con fluidos en el trazado, y retomarla tras un cierre~~ (hecha).
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -149,7 +149,7 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [x] 👤 Depósito definitivo: uno fijo al fondo, fuera del área, con rampa.
 - [x] Rampa al fondo: excavarla si no existe y recoger lo que caiga en ella ([resultados](docs/resultados/2026-12-24-paredes-y-rampa.md)).
 - [x] Rampa con 2 y 4 workers, y por los cuatro lados.
-- [ ] Rampa con fluidos en el trazado, y retomarla tras un cierre.
+- [x] Rampa con fluidos en el trazado, y retomarla tras un cierre.
 - [ ] Medir cuánto cuesta un viaje al fondo y decidir si compensan depósitos temporales.
 - [ ] Contenedores por categoría, estación de espera y zonas seguras.
 - [ ] Depositar, reabastecerse y volver.

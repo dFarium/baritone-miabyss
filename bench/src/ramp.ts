@@ -4,6 +4,7 @@
  */
 import { LAVA_GAP, lavaStation, MAX_CHESTS, type Niche, type NicheChest } from "./niche.ts";
 import type { Box, Vec3 } from "./terrain.ts";
+import { inBox } from "./walls.ts";
 
 /** Casillas que se despejan en cada peldaño. */
 const HEIGHT = 3;
@@ -18,6 +19,49 @@ export const rampSupports = (steps: readonly Vec3[]): Vec3[] => steps.map((s) =>
 /** Una caja por peldaño, con su apoyo: accesos en los que la pared no se toca. */
 export const rampBoxes = (steps: readonly Vec3[]): Box[] =>
   steps.map((s) => ({ min: { ...s, y: s.y - 1 }, max: { ...s, y: s.y + HEIGHT - 1 } }));
+
+/** Peldaños con cada caso de `--prueba=rampa-fluidos`: desde el cuarto, para tener piedra y roca a los lados, y de tres en tres. */
+const FLUID_CASES = [
+  { name: "apoyo", step: 3, up: -1, outward: false, block: "air" },
+  { name: "agua al lado", step: 6, up: 1, outward: true, block: "water" },
+  { name: "agua encima", step: 9, up: HEIGHT, outward: false, block: "water" },
+  { name: "lava al lado", step: 12, up: 1, outward: true, block: "lava" },
+  { name: "lava encima", step: 15, up: HEIGHT, outward: false, block: "lava" },
+] as const;
+/** Alto mínimo para que quepan todos: un peldaño por nivel. */
+export const RAMP_FLUIDS_MIN_HEIGHT = Math.max(...FLUID_CASES.map((c) => c.step)) + 1;
+
+export interface RampFluids {
+  readonly setup: readonly string[];
+  /** Donde se pone agua o lava. */
+  readonly sources: readonly Vec3[];
+  readonly lava: readonly Vec3[];
+}
+
+/** Las fuentes y el apoyo que falta, en roca pegada al trazado; `carve` es lo que ocupa el nicho. */
+export function rampFluids(area: Box, steps: readonly Vec3[], carve: readonly Box[] = []): RampFluids {
+  if (steps.length < RAMP_FLUIDS_MIN_HEIGHT) {
+    throw new Error(`--prueba=rampa-fluidos necesita --alto=${RAMP_FLUIDS_MIN_HEIGHT} o más (la rampa tiene ${steps.length} peldaños)`);
+  }
+  const cells = new Set(rampCells(steps).map(cellKey));
+  const supports = new Set(rampSupports(steps).map(cellKey));
+  const placed = FLUID_CASES.map(({ name, step, up, outward, block }) => {
+    const s = steps[step]!;
+    // Hacia fuera del área: el lado contrario es la roca que se excavará después.
+    const out = (at: number, min: number, max: number) => !outward ? 0 : at < min ? -1 : at > max ? 1 : 0;
+    const pos = { x: s.x + out(s.x, area.min.x, area.max.x), y: s.y + up, z: s.z + out(s.z, area.min.z, area.max.z) };
+    const taken = cells.has(cellKey(pos)) || inBox(area, pos) || carve.some((part) => inBox(part, pos))
+      || up >= 0 && supports.has(cellKey(pos));
+    if (taken) throw new Error(`El caso "${name}" cae en una casilla ocupada (${cellKey(pos)})`);
+    return { pos, block };
+  });
+  const fluids = placed.filter((c) => c.block !== "air");
+  return {
+    setup: placed.map(({ pos, block }) => `setblock ${cellKey(pos)} minecraft:${block}`),
+    sources: fluids.map((c) => c.pos),
+    lava: fluids.filter((c) => c.block === "lava").map((c) => c.pos),
+  };
+}
 
 /** Como `nicheSite`, pero al final de la rampa y hacia fuera de ella, a la altura de su último peldaño. */
 export function rampNiche({ min, max }: Box, steps: readonly Vec3[], perCategory: number, burning = false): Niche {
