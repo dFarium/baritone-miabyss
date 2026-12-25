@@ -27,6 +27,8 @@ final class ItemMemory {
 		/** Ticks en que se desvió hacia él mientras rompía: no cuenta para abandonarlo en el repaso. */
 		int collected;
 		boolean abandoned;
+		/** Ya se anotó en el registro que el cliente lo ve dentro de la pared. */
+		boolean reported;
 		private boolean retried;
 		private int near;
 		/** Último tick en que se fue a por él, mejor distancia del viaje y cuándo se logró. */

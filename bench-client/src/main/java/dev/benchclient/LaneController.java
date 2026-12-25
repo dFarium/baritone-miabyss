@@ -56,6 +56,11 @@ final class LaneController implements Controller {
 	private static final int MAX_FALL_TICKS = 100;
 	/** Cuánto más allá del borde del sector se buscan objetos. */
 	private static final int SECTOR_MARGIN = 3;
+	/**
+	 * Al tapar un hueco, el servidor expulsa hacia el área lo que quedara dentro, pero el cliente no simula esa
+	 * expulsión y lo sigue viendo en la pared. Tras parchar se va a por lo que parezca estar hasta a esta distancia.
+	 */
+	private static final double EMBEDDED = 1;
 	/** Tope del repaso de un sector: pasado esto se sigue, aunque quede algo. */
 	private static final int SECTOR_END_TICKS = 1200;
 	/** Distancia mínima al borde de la franja donde el vecino ya bajó. */
@@ -597,7 +602,7 @@ final class LaneController implements Controller {
 		int margin = team == area ? 0 : SECTOR_MARGIN;
 		AABB zone = new AABB(Math.max(team.minX(), area.minX() - margin), floor - 0.5, Math.max(team.minZ(), area.minZ() - margin),
 			Math.min(team.maxX(), area.maxX() + margin) + 1, area.maxY() + 1, Math.min(team.maxZ(), area.maxZ() + margin) + 1);
-		see(mc, zone);
+		see(mc, repaired ? zone.inflate(EMBEDDED, 0.5, EMBEDDED) : zone);
 		for (BlockPos opening : openings) {
 			see(mc, new AABB(opening.getX(), floor - 0.5, opening.getZ(), opening.getX() + 1, area.maxY() + 1, opening.getZ() + 1));
 		}
@@ -613,13 +618,25 @@ final class LaneController implements Controller {
 		return openings.stream().anyMatch(o -> o.getX() == Mth.floor(item.x) && o.getZ() == Mth.floor(item.z));
 	}
 
-	/** Hacia dónde ir a por un objeto: si cayó en una abertura, hasta el borde del área, sin entrar. */
+	/** Con la pared ya hecha, el cliente lo ve fuera del área y pegado a ella: ver `EMBEDDED`. */
+	private boolean embedded(ItemMemory.Item item) {
+		return repaired && (item.x < area.minX() || item.x > area.maxX() + 1 || item.z < area.minZ() || item.z > area.maxZ() + 1)
+			&& item.x > area.minX() - EMBEDDED && item.x < area.maxX() + 1 + EMBEDDED
+			&& item.z > area.minZ() - EMBEDDED && item.z < area.maxZ() + 1 + EMBEDDED;
+	}
+
+	/** Se ve posado, o lleva tanto sin posarse que el cliente ya no sabe dónde está. */
+	private boolean settled(ItemMemory.Item item) {
+		return item.grounded || repaired && tick - item.firstSeen >= MAX_FALL_TICKS;
+	}
+
+	/** Hacia dónde ir a por un objeto: si cayó en una abertura o parece metido en la pared, hasta el borde del área, sin entrar. */
 	private double targetX(ItemMemory.Item item) {
-		return inOpening(item) ? Math.clamp(item.x, area.minX() + 0.35, area.maxX() + 0.65) : item.x;
+		return inOpening(item) || embedded(item) ? Math.clamp(item.x, area.minX() + 0.35, area.maxX() + 0.65) : item.x;
 	}
 
 	private double targetZ(ItemMemory.Item item) {
-		return inOpening(item) ? Math.clamp(item.z, area.minZ() + 0.35, area.maxZ() + 0.65) : item.z;
+		return inOpening(item) || embedded(item) ? Math.clamp(item.z, area.minZ() + 0.35, area.maxZ() + 0.65) : item.z;
 	}
 
 	private int floor() {
@@ -630,7 +647,7 @@ final class LaneController implements Controller {
 	private ItemMemory.Item nearest(Minecraft mc, Predicate<ItemMemory.Item> scope) {
 		double floor = floor();
 		return items.all().stream()
-			.filter(item -> !item.abandoned && item.grounded && item.y > floor - 0.75 && item.y < floor + 1)
+			.filter(item -> !item.abandoned && settled(item) && item.y > floor - (repaired ? 1.25 : 0.75) && item.y < floor + 1)
 			.filter(item -> reachable(mc, item))
 			.filter(scope)
 			.min(Comparator.comparingDouble(item -> distance(mc.player, item))).orElse(null);
@@ -643,6 +660,10 @@ final class LaneController implements Controller {
 		Area sector = sector();
 		if (inOpening(item)) return !mc.level.getBlockState(pos.below()).getCollisionShape(mc.level, pos.below()).isEmpty();
 		if (sector == null) return area.contains(pos);
+		if (embedded(item)) {
+			return item.x > sector.minX() - SECTOR_MARGIN && item.x < sector.maxX() + 1 + SECTOR_MARGIN
+				&& item.z > sector.minZ() - SECTOR_MARGIN && item.z < sector.maxZ() + 1 + SECTOR_MARGIN;
+		}
 		// Lo que no se alcanza sin asomarse donde el vecino ya bajó es de quien trabaje en ese nivel.
 		double reach = PICKUP - EDGE - 0.1;
 		if (byTeam && (item.x < area.minX() - reach && lowered(mc, -1, item.z)
@@ -684,6 +705,7 @@ final class LaneController implements Controller {
 			repairing = true;
 			return;
 		}
+		if (repaired) report(mc, sector);
 		sectorEnd = -1;
 		cleaning = false;
 		onSectorEnd.run();
@@ -692,6 +714,14 @@ final class LaneController implements Controller {
 		segment = slices.get(slice).segments().size() - 1;
 		next();
 		pause = pauseTicks;
+	}
+
+	/** Los objetos que el cliente aún ve junto al sector al darlo por terminado, para poder explicar un resto. */
+	private void report(Minecraft mc, Area sector) {
+		AABB zone = new AABB(sector.minX() - 2, sector.minY() - 2, sector.minZ() - 2, sector.maxX() + 3, sector.maxY() + 2, sector.maxZ() + 3);
+		for (ItemEntity e : mc.level.getEntitiesOfClass(ItemEntity.class, zone)) {
+			BenchClient.LOGGER.info("Queda junto al sector: {} en {} {} {}, posado {}", e.getItem(), e.getX(), e.getY(), e.getZ(), e.onGround());
+		}
 	}
 
 	/** Lo que no es aire en la caja, de lo más cercano a lo más lejano. */
@@ -798,6 +828,10 @@ final class LaneController implements Controller {
 			abandoned++;
 			BenchClient.LOGGER.info("Objeto abandonado en {} {} {}: {} (tick {})", item.x, item.y, item.z, reason, tick);
 			return;
+		}
+		if (embedded(item) && !item.reported) {
+			item.reported = true;
+			BenchClient.LOGGER.info("Objeto metido en la pared según el cliente: {} {} {}", item.x, item.y, item.z);
 		}
 		chasing();
 		double x = targetX(item);
