@@ -222,6 +222,26 @@ test("dos picos: cada tipo de piedra se cuenta aparte, con su cuota", () => {
   assert.ok(evaluateOrchestrated({ ...run, storage: { ...storage, stoneQuota: 4 } }).motivos.some((m) => m.includes(`${stone} en los cofres (3)`)));
 });
 
+test("compactado: un bloque vale 9, sueltos como mucho 8 por viaje y al menos un bloque", () => {
+  const [stone, coal, block] = ["minecraft:cobblestone", "minecraft:coal", "minecraft:coal_block"];
+  const items = { [stone]: 2, [coal]: 8, [block]: 3 } as Record<string, number>;
+  const storage = {
+    chests: [{ category: "stone" as const, items: { [stone]: 2 } }, { category: "valuables" as const, items: { [coal]: 8, [block]: 3 } }],
+    registered: items, waited: null, compacting: true,
+  };
+  const trip = { deposit: { reason: "sector", free: 30 } };
+  const workers = good.workers.map((w, i) => i ? w : { ...w, ticks: [...w.ticks, { ...w.ticks[0]!, ...trip }] });
+  const run = { ...good, workers, storage, drops: { [stone]: 2, [coal]: 36 }, collected: { [stone]: 2, [coal]: 9, [block]: 3 } };
+  const result = evaluateOrchestrated(run);
+  assert.deepEqual(result.motivos, []);
+  assert.equal(result.compactados, 27);
+  assert.ok(evaluateOrchestrated({ ...run, drops: { [stone]: 2, [coal]: 37 } }).motivos.some((m) => m.startsWith(`${coal}: recogidos 36 de 37`)));
+  const changed = (valuables: Record<string, number>) => evaluateOrchestrated({ ...run,
+    storage: { ...storage, chests: [storage.chests[0]!, { category: "valuables", items: valuables }] } }).motivos;
+  assert.ok(changed({ [coal]: 9, [block]: 3 }).some((m) => m.includes("9 sueltos")));
+  assert.ok(changed({ [coal]: 8 }).some((m) => m.includes("ningún bloque compactado")));
+});
+
 test("se toleran un par de minerales enteros, no más", () => {
   const whole = (count: number) => evaluateOrchestrated({ ...good, drops: { ...good.drops, "minecraft:coal_ore": count },
     collected: { ...good.collected, "minecraft:coal_ore": count } });

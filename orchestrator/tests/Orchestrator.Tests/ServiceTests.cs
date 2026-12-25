@@ -57,6 +57,19 @@ public class ServiceTests(PostgresCluster cluster)
     }
 
     [Fact]
+    public void Planner_AllowsOneCraftingTableWithoutOtherStorage()
+    {
+        var table = new StorageLocation("crafting", new Position(-1, 0, -2), new Position(0, 0, -2));
+        Assert.Empty(Planner.Validate(Area() with { Storage = [table] }));
+        StorageLocation[][] invalid =
+        [
+            [table, table with { Chest = new Position(9, 0, -4) }],
+            [table with { Stand = table.Chest }],
+        ];
+        Assert.All(invalid, storage => Assert.NotEmpty(Planner.Validate(Area() with { Storage = storage })));
+    }
+
+    [Fact]
     public void Planner_SplitsFromTheTopAndKeepsTheRemainderLast()
     {
         var box = new Box(new Position(-16, -3, 32), new Position(15, 8, 47));
@@ -101,6 +114,12 @@ public class ServiceTests(PostgresCluster cluster)
             ],
         });
         Assert.Equal(["stone", "lava"], burning.Config.Storage.Select(s => s.Category));
+        // La base admite la categoría de la mesa de trabajo.
+        var compacting = await service.Post<ProjectView>("/projects", Area() with
+        {
+            Storage = [new StorageLocation("crafting", new Position(6, 2, 3), new Position(6, 2, 4))],
+        });
+        Assert.Equal("crafting", Assert.Single(compacting.Config.Storage).Category);
         // Sin decir nada, las paredes se parchan y no hay accesos.
         Assert.Equal((true, 0), (project.Config.RepairWalls, project.Config.Openings.Count));
         var door = new Box(new Position(0, 0, -1), new Position(2, 2, -1));

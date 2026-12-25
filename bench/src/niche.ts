@@ -1,7 +1,8 @@
 /**
  * El depósito de `bench:orq` (docs/08-deposito.md): un nicho en la pared norte, fuera del área y al nivel del piso,
  * comunicado con el sector 0,0 por una puerta de 3 de ancho y 3 de alto. Los cofres son dobles, en una fila contra el
- * fondo: primero los de piedra y después los de valiosos. Con cuota, al este va además la estación de lava.
+ * fondo: primero los de piedra y después los de valiosos. Con cuota, al este va además la estación de lava; con
+ * compactado, una mesa de trabajo empotrada en la pared del oeste.
  */
 import type { Box, Vec3 } from "./terrain.ts";
 
@@ -27,6 +28,15 @@ export interface Station {
   readonly stand: Vec3;
 }
 
+/** La mesa de trabajo donde se compacta (docs/14) y la casilla donde pararse a su lado. */
+export interface Workbench {
+  /** La casilla de la mesa; en la configuración es el `chest`. */
+  readonly chest: Vec3;
+  readonly stand: Vec3;
+}
+
+export const workbenchSetup = ({ chest: { x, y, z } }: Workbench): string => `setblock ${x} ${y} ${z} minecraft:crafting_table`;
+
 export interface Niche {
   /** Se vacían a aire con el terreno ya preparado. */
   readonly carve: readonly Box[];
@@ -34,6 +44,7 @@ export interface Niche {
   readonly setup: readonly string[];
   readonly chests: readonly NicheChest[];
   readonly lava?: Station;
+  readonly table?: Workbench;
 }
 
 /**
@@ -56,7 +67,7 @@ export function lavaStation(x: number, y: number, back: number, front: number, f
   };
 }
 
-export function nicheSite({ min }: Box, perCategory: number, burning = false): Niche {
+export function nicheSite({ min }: Box, perCategory: number, burning = false, crafting = false): Niche {
   if (!Number.isInteger(perCategory) || perCategory < 1 || perCategory > MAX_CHESTS) {
     throw new Error(`--deposito debe estar entre 1 y ${MAX_CHESTS}`);
   }
@@ -71,13 +82,16 @@ export function nicheSite({ min }: Box, perCategory: number, burning = false): N
   }));
   const lavaX = chests.at(-1)!.halves[1].x + LAVA_GAP;
   const lava = burning ? lavaStation(lavaX, min.y, back, min.z - 2, min.x + width, lavaX - 1) : null;
+  // En la pared y no en la sala: así no estorba el paso. La lava queda al otro extremo, a más de LAVA_GAP.
+  const table = crafting ? { chest: at(min.x - 1, min.z - 2), stand: at(min.x, min.z - 2) } : null;
   return {
     carve: [carve(min.x + width - 1, back, min.z - 2), carve(min.x + 2, min.z - 1, min.z - 1), ...lava?.carve ?? []],
     // Mirando al sur, la mitad oeste es la `right` y la este la `left`.
-    setup: [...chests.flatMap(({ halves }) => halves.map((p, side) =>
+    setup: [...table ? [workbenchSetup(table)] : [], ...chests.flatMap(({ halves }) => halves.map((p, side) =>
       `setblock ${p.x} ${p.y} ${p.z} minecraft:chest[facing=south,type=${side === 0 ? "right" : "left"}]`)), ...lava?.setup ?? []],
     chests,
     ...lava && { lava: lava.station },
+    ...table && { table },
   };
 }
 

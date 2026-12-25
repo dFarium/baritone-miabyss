@@ -198,6 +198,17 @@ public class RuleTests(PostgresCluster cluster)
     }
 
     [Fact]
+    public async Task CompactedBlocks_AreRecordedWithoutCountingAsStone()
+    {
+        await using var rig = await Rig.Create(cluster, 1);
+        await rig.Dispatch();
+        Assert.Equal(Reply.Ok, (await rig.Send(rig.Workers[0], rig.Message("DepositMade",
+            new DepositMadeBody(rig.Project, [new ItemCount("minecraft:coal_block", 7)])))).Reply);
+        Assert.Equal(7, await rig.Count("SELECT sum(count) FROM deposits WHERE item = 'minecraft:coal_block' AND NOT is_stone"));
+        Assert.Equal(0, (await rig.View()).Config.StoneDeposited);
+    }
+
+    [Fact]
     public async Task InvalidMessages_AreRejected()
     {
         await using var rig = await Rig.Create(cluster, 1);

@@ -12,7 +12,7 @@ import { watchMemory } from "./memory.ts";
 import { countCommands, emptyCommands, FILLER, fillerCommands, nicheSite, type NicheChest } from "./niche.ts";
 import { parseClear, type ClientTick, type ItemCounts, type PluginSummary, type ServerEvent } from "./metrics.ts";
 import { PROFILES, startNetwork } from "./network.ts";
-import { BASIN_DEPTH, evaluateOrchestrated, interrupts, LAYER, ORCHESTRATED_TESTS, orchestratedTerrain, parseSectors, SECTOR, TOLERANCE_AFTER_MS, TOLERANCE_BEFORE_MS,
+import { BASIN_DEPTH, BLOCKS, evaluateOrchestrated, interrupts, LAYER, ORCHESTRATED_TESTS, orchestratedTerrain, parseSectors, SECTOR, TOLERANCE_AFTER_MS, TOLERANCE_BEFORE_MS,
   STONES, type AssignmentRow, type OrchestratedTest, type RampData, type SectorRow, type StorageData, type WallsData } from "./orchestrated.ts";
 import { buildOrchestrator, launchSim, startStack, type Stack } from "./orchestrator-stack.ts";
 import { launch, waitForExit, type ManagedProcess } from "./process.ts";
@@ -26,7 +26,7 @@ import { parseVariant, variantDir } from "./variants.ts";
 /**
  * Workers con el controlador `orquestado` contra el orquestador real (docs/12).
  * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo|cofre-lleno|cofres-llenos|paredes|rampa-fluidos]
- * [--deposito=N] [--paredes]
+ * [--deposito=N] [--paredes] [--compactar]
  * [--rep=1] [--segundos=tope] [--rampa=existe|excavar] [--lado=north|south|east|west]. `--rampa`: rampa por el lado norte y, con `--deposito`, los cofres
  * a su final, en el fondo (admite varios pisos). `existe` la talla antes de empezar; `excavar` la hace un worker.
  * `--paredes`: se saca el mineral de las paredes y se parchan; `--prueba=paredes` lo implica
@@ -36,6 +36,7 @@ import { parseVariant, variantDir } from "./variants.ts";
  * `--cuota=N` (con `--deposito`): cuota de N piedras y estación de lava junto a los cofres, donde se destruye la que
  * sobra. Solo sin `--prueba` o con `cofres-llenos` (ahí, sin llegar a la cuota, la piedra va a la lava y nadie espera).
  * La cuota es de lo que da el pico: `cobblestone` con uno y `stone` con `--picos=2`, donde `--cuota-cobble=N` fija la otra.
+ * `--compactar` (con `--deposito`): mesa de trabajo junto a los cofres; los minerales se guardan en bloques (docs/14).
  * `rampa-fluidos` (con --rampa=excavar, 1 worker y --alto=16 o más): pone en roca pegada a la rampa agua y lava, al
  * lado y encima, y quita un apoyo. `corte` con --rampa=excavar mata el juego a la mitad de las roturas de la rampa.
  * `relevo` (con --workers=2): W2 no recibe trabajo hasta que, cortado W1, su sector a medias queda libre.
@@ -62,6 +63,8 @@ if (chestsPerCategory && !rampMode && layers > 1) throw new Error("--deposito co
 const RAMP = { side: flag("lado") ?? "north" };
 if (!["north", "south", "east", "west"].includes(RAMP.side)) throw new Error("--lado debe ser north, south, east o west");
 if (chestsPerCategory && RAMP.side !== "north") throw new Error("--deposito solo está resuelto con la rampa por el norte");
+const compacting = process.argv.includes("--compactar");
+if (compacting && !chestsPerCategory) throw new Error("--compactar necesita --deposito=N");
 const picks = Number(flag("picos") ?? 1);
 if (process.argv.includes("--picos") || picks !== 1 && picks !== 2) throw new Error("--picos debe ser 1 o 2");
 const quotaFlag = (name: string): number | null => {
@@ -112,7 +115,7 @@ const SIM_SECTOR_SECONDS = 6;
 const SIM_REOPEN_SECONDS = 16;
 
 const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
-const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}${RAMP.side === "north" ? "" : `-${RAMP.side}`}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}${picks === 2 ? "-2p" : ""}${quota !== null ? `-q${quota}` : ""}${secondQuota !== null ? `-c${secondQuota}` : ""}`);
+const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}${RAMP.side === "north" ? "" : `-${RAMP.side}`}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}${picks === 2 ? "-2p" : ""}${quota !== null ? `-q${quota}` : ""}${secondQuota !== null ? `-c${secondQuota}` : ""}${compacting ? "-compactar" : ""}`);
 const tokens = join(session, "tokens");
 await mkdir(tokens, { recursive: true });
 const removeTokens = () => rmSync(tokens, { recursive: true, force: true });
@@ -220,7 +223,7 @@ async function runOnce(name: string): Promise<boolean> {
     steps = (await orchestrator.api<{ config: { ramp: Vec3[] } }>("GET", `/projects/${probe.id}`)).config.ramp;
   }
   const niche = !chestsPerCategory ? null
-    : rampMode ? rampNiche(box, steps, chestsPerCategory, station) : nicheSite(box, chestsPerCategory, station);
+    : rampMode ? rampNiche(box, steps, chestsPerCategory, station, compacting) : nicheSite(box, chestsPerCategory, station, compacting);
   /** Lo que no es pared: la puerta o el nicho del depósito y la rampa. */
   const openings = [...niche?.carve ?? [], ...rampBoxes(steps)];
   const fluids = test === "rampa-fluidos" ? rampFluids(box, steps, niche?.carve) : null;
@@ -276,6 +279,7 @@ async function runOnce(name: string): Promise<boolean> {
     storage: niche && [
       ...niche.chests.map((c) => ({ category: c.category, chest: c.halves[0], stand: c.stand })),
       ...niche.lava ? [{ category: "lava", chest: niche.lava.chest, stand: niche.lava.stand }] : [],
+      ...niche.table ? [{ category: "crafting", chest: niche.table.chest, stand: niche.table.stand }] : [],
     ] || undefined,
     stoneQuota: stoneQuota ?? undefined,
     cobbleQuota: cobbleQuota ?? undefined,
@@ -609,7 +613,7 @@ async function runOnce(name: string): Promise<boolean> {
           ramp = { ...ramp, flooded, exposed, lava: fluids.lava };
         }
       }
-      const types = new Set([...drained, ...Object.keys(plugin.drops)]);
+      const types = new Set([...drained, ...Object.keys(plugin.drops), ...compacting ? Object.values(BLOCKS) : []]);
       const chests: { category: NicheChest["category"]; items: ItemCounts }[] = [];
       if (niche) {
         const registered = JSON.parse(await orchestrator.query(`SELECT coalesce(json_object_agg(item, total), '{}') FROM
@@ -617,7 +621,7 @@ async function runOnce(name: string): Promise<boolean> {
         for (const type of Object.keys(registered)) types.add(type);
         types.delete(FILLER);
         for (const chest of niche.chests) chests.push({ category: chest.category, items: await chestItems(chest, types) });
-        storage = { chests, registered, waited, ...station && { burned: plugin.burned ?? {} },
+        storage = { chests, registered, waited, ...compacting && { compacting }, ...station && { burned: plugin.burned ?? {} },
           ...stoneQuota !== null && { stoneQuota }, ...cobbleQuota !== null && { cobbleQuota } };
       }
       for (const type of types) {
@@ -650,7 +654,7 @@ async function runOnce(name: string): Promise<boolean> {
   if (failure) await writeFile(join(dir, "fallo.txt"), `${failure.stack ?? failure.message}\n`);
   await writeFile(join(dir, "summary.json"), JSON.stringify(result, null, 2));
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
-    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, picos: picks, cuota: quota, cuotaCobble: secondQuota, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
+    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, picos: picks, cuota: quota, cuotaCobble: secondQuota, compactar: compacting, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
     topeSegundos: seconds, toleranciaMs: { antes: TOLERANCE_BEFORE_MS, despues: TOLERANCE_AFTER_MS }, artefactos: hashes,
   }, null, 2));
   const line = `${name}: ${result.valida ? "válida" : `DESCARTADA: ${motivos.join("; ")}`}`;

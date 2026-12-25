@@ -35,6 +35,11 @@ Respuestas del usuario del 2026-12-23. **Leer antes de hacerle preguntas: nada d
 - **El piso completo debe estar terminado antes de bajar de nivel** (regla del 2026-12-24): nadie empieza la pasada siguiente hasta que toda la actual esté despejada, recogida y verificada por todos.
 - **El mineral que salga en las paredes también se saca, y después se parcha el hueco** (decisión del 2026-12-24), como él hacía a mano.
 - Los workers se retiran solos ante mobs. Morir no es grave: esa capa conserva el inventario.
+- **Decisiones del 2026-12-25:**
+  - **Pico gastado sin recambio:** el worker queda a la espera y avisa.
+  - **Muerte: el worker NO vuelve solo al trabajo**, para no exponerse otra vez a la amenaza. Reaparece, va al cuarto seguro, avisa y espera a que el usuario lo reactive.
+  - **Habrá un cuarto seguro**, hecho por él: refugio ante mobs y estación de espera.
+  - **Los workers estarán equipados desde el principio** (picos, pociones, comida y mochilas): se preparará del todo antes de empezar. No hay que programar un arranque sin recursos.
 - Todas las instancias corren en su PC, más potente que el de la vez anterior (32 GB de RAM, 16 hilos, RX 7800 XT).
 - No le preocupa la carga del servidor: seguir con el enfoque original.
 - **Pasadas de 5 de alto en el caso real** (pedido del 2026-12-23), para mover menos al personaje por bloque minado.

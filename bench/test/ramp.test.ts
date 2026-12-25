@@ -24,6 +24,14 @@ test("el nicho va al final de la rampa, hacia fuera, y sin tocar sus apoyos", ()
   assert.throws(() => rampNiche(box, [{ x: 4, y: 41, z: -2 }, ...steps.slice(-1)], 1), /apoyo/);
 });
 
+test("con rampa, la mesa de trabajo va en la pared contraria a la lava", () => {
+  assert.equal(rampNiche(box, steps, 1).table, undefined);
+  assert.deepEqual(rampNiche(box, steps, 1, true, true).table, { chest: { x: 1, y: 40, z: -3 }, stand: { x: 2, y: 40, z: -3 } });
+  const west = rampNiche(box, steps.map((s) => ({ ...s, x: s.x + 11 })), 1, true, true);
+  assert.ok(west.table!.chest.x - west.lava!.chest.x >= 4);
+  assert.equal(west.table!.stand.x, west.table!.chest.x - 1);
+});
+
 test("la estación va al este de los cofres; si no cabe, al oeste; y si tampoco, se dice", () => {
   const east = rampNiche(box, steps, 1, true);
   assert.deepEqual(east.lava, { chest: { x: 9, y: 40, z: -5 }, block: { x: 9, y: 40, z: -4 }, stand: { x: 9, y: 40, z: -3 } });

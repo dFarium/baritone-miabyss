@@ -3,6 +3,7 @@ package dev.benchclient;
 import com.google.gson.JsonObject;
 import dev.benchclient.core.Burn;
 import dev.benchclient.core.ChestChoice;
+import dev.benchclient.core.Compact;
 import dev.benchclient.core.Deposit;
 import dev.benchclient.core.Task;
 import dev.benchclient.core.Toss;
@@ -25,8 +26,10 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.SwingAnimation;
+import net.minecraft.world.item.crafting.display.SlotDisplayContext;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -35,7 +38,7 @@ import net.minecraft.world.phys.Vec3;
 /**
  * Ir al depósito, traspasar y terminar, cofre a cofre; volver al trabajo lo hace la excavación. De cada cofre solo
  * sabe dónde está y dónde pararse: cómo se llega es cosa de `Travel`. En la estación de lava no traspasa: tira la
- * piedra que sobra.
+ * piedra que sobra. Si hay mesa de trabajo, antes que nada compacta allí los minerales.
  */
 final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Con estas casillas libres o menos se va sin esperar al final del sector. */
@@ -85,6 +88,14 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private Transfer transfer;
 	/** En la estación de lava, en vez de `transfer`. */
 	private Burn burn;
+	/** La mesa de trabajo, o null: sin ella todo se guarda suelto. */
+	private Depot table;
+	/** En la mesa, en vez de `transfer`. */
+	private Compact compact;
+	/** El trayecto en curso va a la mesa. */
+	private boolean toTable;
+	/** Ya se pasó por la mesa en este viaje, bien o mal. */
+	private boolean compactDone;
 	/** Desde dónde y cómo se apuntó la última vez. */
 	private Vec3 aimedFrom;
 	private float aimedYaw;
@@ -103,6 +114,11 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		this.lanes = lanes;
 		this.depots = List.copyOf(depots);
 		choice = new ChestChoice(depots.stream().map(Depot::category).toList(), quotaReached);
+	}
+
+	/** La mesa de trabajo del depósito; no es un cofre y no entra en la elección. */
+	void table(Depot crafting) {
+		table = crafting;
 	}
 
 	void onFoot(Predicate<Depot> reachable) {
@@ -156,13 +172,13 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	public Worker.State state() {
 		if (reason == null) return Worker.State.WAITING;
 		if (stuck) return Worker.State.WAITING_FOR_OPERATOR;
-		return transfer != null || burn != null ? Worker.State.DEPOSITING : Worker.State.NAVIGATING;
+		return transfer != null || burn != null || compact != null ? Worker.State.DEPOSITING : Worker.State.NAVIGATING;
 	}
 
 	@Override
 	public void observe() {
 		ticks++;
-		if (travel != null || transfer != null || burn != null) return;
+		if (travel != null || transfer != null || burn != null || compact != null) return;
 		boolean deliverable = !Deposit.toDeliver(carried()).isEmpty();
 		if (reason == null && deliverable && free() <= FULL) request("lleno");
 		else if (reason != null && !deliverable) finish();
@@ -178,6 +194,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		travel = null;
 		transfer = null;
 		burn = null;
+		compact = null;
 		if (announced) return;
 		announced = true;
 		choice.startTrip();
@@ -197,14 +214,28 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			burnTick();
 			return;
 		}
+		if (compact != null) {
+			compactTick();
+			return;
+		}
 		if (transfer == null) {
 			if (travel == null && !head()) return;
-			Depot depot = depots.get(target);
+			Depot depot = toTable ? table : depots.get(target);
 			if (queueing(depot)) return;
-			// Fuera del área no se recorta el objetivo a la franja propia.
-			if (!travel.tick(mc, lanes != null && lanes.inTeam(depot.x, depot.z) ? lanes : null)) return;
+			try {
+				// Fuera del área no se recorta el objetivo a la franja propia.
+				if (!travel.tick(mc, lanes != null && lanes.inTeam(depot.x, depot.z) ? lanes : null)) return;
+			} catch (IllegalStateException error) {
+				if (!toTable) throw error;
+				// Compactar nunca detiene el trabajo.
+				travel = null;
+				giveUpTable(error.getMessage());
+				return;
+			}
 			travel = null;
-			if (depot.category == ChestChoice.Category.LAVA) {
+			if (toTable) {
+				compact = new Compact(crafting());
+			} else if (depot.category == ChestChoice.Category.LAVA) {
 				burn = new Burn(this);
 			} else {
 				transfer = new Transfer(this);
@@ -231,9 +262,93 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		if (pendingKinds().isEmpty()) finish();
 	}
 
+	private void compactTick() {
+		Walker.stop(mc);
+		if (!compact.tick()) return;
+		note = new JsonObject();
+		note.addProperty("compacted", compact.compacted());
+		if (!compact.unknown().isEmpty()) {
+			note.addProperty("unknownRecipes", compact.unknown().toString());
+			BenchClient.LOGGER.warn("Sin receta en el libro, se guarda suelto: {}", compact.unknown());
+		}
+		if (compact.failure() != null) giveUpTable(compact.failure());
+		if (compact.compacted() > 0) stuck = false;
+		compactDone = true;
+		compact = null;
+	}
+
+	/** Se anota y no se reintenta en este viaje: se guarda suelto. */
+	private void giveUpTable(String why) {
+		if (note == null) note = new JsonObject();
+		note.addProperty("compactFailed", why);
+		BenchClient.LOGGER.warn("No se pudo compactar, se guarda suelto: {} ({})", why, table.chest.toShortString());
+		compactDone = true;
+	}
+
+	private Compact.Table crafting() {
+		return new Compact.Table() {
+			@Override
+			public boolean open() {
+				return use(table.chest);
+			}
+
+			@Override
+			public boolean isOpen() {
+				return mc.player.containerMenu instanceof CraftingMenu;
+			}
+
+			@Override
+			public int count(String material) {
+				return plain().getOrDefault(material, 0);
+			}
+
+			@Override
+			public boolean place(String material) {
+				var context = SlotDisplayContext.fromLevel(mc.level);
+				String block = Compact.BLOCKS.get(material);
+				// El libro solo tiene las recetas que el servidor desbloqueó, y solo esas deja colocar.
+				for (var collection : mc.player.getRecipeBook().getCollections()) {
+					for (var recipe : collection.getRecipes()) {
+						if (recipe.craftingRequirements().map(List::size).orElse(0) != Compact.PER_BLOCK) continue;
+						if (recipe.resultItems(context).stream().noneMatch(item -> item.typeHolder().getRegisteredName().equals(block))) continue;
+						mc.gameMode.handlePlaceRecipe(mc.player.containerMenu.containerId, recipe.id(), true);
+						return true;
+					}
+				}
+				return false;
+			}
+
+			@Override
+			public boolean result(String block) {
+				ItemStack item = mc.player.containerMenu.getSlot(CraftingMenu.RESULT_SLOT).getItem();
+				return !item.isEmpty() && item.typeHolder().getRegisteredName().equals(block);
+			}
+
+			@Override
+			public void take() {
+				DepositTask.this.click(CraftingMenu.RESULT_SLOT);
+			}
+
+			@Override
+			public void close() {
+				DepositTask.this.close();
+			}
+		};
+	}
+
+	/** Unidades sueltas por nombre, sin montones con nombre u otros datos: esos la receta no los toma. */
+	private Map<String, Integer> plain() {
+		Map<String, Integer> counts = new LinkedHashMap<>();
+		for (ItemStack item : mc.player.getInventory().getNonEquipmentItems()) {
+			if (!item.isEmpty() && item.getComponentsPatch().isEmpty()) counts.merge(item.typeHolder().getRegisteredName(), item.getCount(), Integer::sum);
+		}
+		return counts;
+	}
+
 	/** Espera a unos pasos mientras otro tira; al quedar libre sigue el camino. */
 	private boolean queueing(Depot depot) {
-		if (depot.category != ChestChoice.Category.LAVA || queued >= QUEUE_TICKS) return false;
+		// La mesa la pueden abrir varios a la vez: solo se espera para no empujarse en la casilla.
+		if (depot != table && depot.category != ChestChoice.Category.LAVA || queued >= QUEUE_TICKS) return false;
 		if (Math.abs(mc.player.getY() - depot.y) >= Travel.LEVEL || !mc.player.onGround()) return false;
 		double own = Math.hypot(mc.player.getX() - depot.x, mc.player.getZ() - depot.z);
 		// Ya dentro de la casilla no se aparta: se resuelve apuntando otra vez.
@@ -278,6 +393,16 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			finish();
 			return false;
 		}
+		toTable = false;
+		if (table != null && !compactDone && !Compact.ready(plain()).isEmpty() && !blocked) {
+			if (onFoot == null || onFoot.test(table)) {
+				toTable = true;
+				travel = new Travel(table.x, table.y, table.z);
+				queued = 0;
+				return true;
+			}
+			giveUpTable("sin camino a la mesa");
+		}
 		OptionalInt next = choice.next(pending);
 		if (next.isEmpty()) {
 			// Todos llenos: no se tira nada; se espera junto al último a que alguien haga sitio.
@@ -296,6 +421,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private void finish() {
 		reason = null;
 		announced = false;
+		compactDone = false;
 		stuck = false;
 		retry = 0;
 		blocked = false;
@@ -312,10 +438,12 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	@Override
 	public void release() {
 		Walker.stop(mc);
-		if (transfer != null) close();
+		// Al cerrar, lo que haya en la cuadrícula vuelve al inventario.
+		if (transfer != null || compact != null) close();
 		travel = null;
 		transfer = null;
 		burn = null;
+		compact = null;
 	}
 
 	@Override
@@ -325,11 +453,17 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	@Override
 	public void open() {
-		BlockHitResult hit = Miner.aim(mc.player, depots.get(target).chest);
-		if (hit == null) throw new IllegalStateException("El cofre no está a la vista o al alcance");
+		if (!use(depots.get(target).chest)) throw new IllegalStateException("El cofre no está a la vista o al alcance");
+	}
+
+	/** Clic derecho en el bloque; devuelve false si no está a la vista o al alcance. */
+	private boolean use(BlockPos pos) {
+		BlockHitResult hit = Miner.aim(mc.player, pos);
+		if (hit == null) return false;
 		Miner.look(mc.player, hit.getLocation());
 		mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
 		mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
+		return true;
 	}
 
 	@Override

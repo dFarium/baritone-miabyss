@@ -29,6 +29,21 @@ export const interrupts = (test: OrchestratedTest): boolean => test === "corte" 
 export const STONES = ["minecraft:stone", "minecraft:cobblestone"] as const;
 const [STONE, COBBLE] = STONES;
 const ROCK: ReadonlySet<string> = new Set(STONES);
+/** Lo que se compacta en la mesa (docs/14) y en qué bloque: uno vale 9 unidades. */
+export const BLOCKS: Readonly<Record<string, string>> = Object.fromEntries(
+  ["coal", "raw_iron", "raw_copper", "raw_gold", "redstone", "lapis_lazuli", "diamond", "emerald"]
+    .map((name) => [`minecraft:${name}`, `minecraft:${name === "lapis_lazuli" ? "lapis" : name}_block`]));
+const PER_BLOCK = 9;
+/** Los mismos objetos con cada bloque contado como sus unidades. */
+function unpacked(counts: ItemCounts): ItemCounts {
+  const result: Record<string, number> = { ...counts };
+  for (const [material, block] of Object.entries(BLOCKS)) {
+    if (result[block] === undefined) continue;
+    result[material] = (result[material] ?? 0) + result[block] * PER_BLOCK;
+    delete result[block];
+  }
+  return result;
+}
 /** La cuota que pone el orquestador si no se pide otra. */
 const DEFAULT_QUOTA = 34560;
 
@@ -44,6 +59,8 @@ export interface StorageData {
   readonly stoneQuota?: number;
   readonly cobbleQuota?: number;
   readonly burned?: ItemCounts;
+  /** Con `--compactar`: hay mesa de trabajo junto al depósito. */
+  readonly compacting?: boolean;
 }
 
 /** `AxB` sectores a lo largo de X y de Z. */
@@ -174,6 +191,8 @@ export interface OrchestratedMetrics {
   readonly colocados: number;
   /** Piedra destruida en la estación de lava. */
   readonly destruidas: number;
+  /** Unidades que terminaron guardadas en bloques. */
+  readonly compactados: number;
   /** Bloques de mineral que salieron sin romper: picados con Toque de seda. */
   readonly mineralEntero: number;
   readonly workers: readonly { readonly nombre: string; readonly roturas: number; readonly paquetesPorSegundo: number; readonly segundosEsperando: number }[];
@@ -380,6 +399,11 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   if (onLedge > MAX_ON_LEDGE) motivos.push(`${onLedge} objetos enganchados en el canto de la pared`);
   const destroyedOf = (type: string): number => ROCK.has(type) ? data.storage?.burned?.[type] ?? 0 : 0;
   const destroyed = STONES.reduce((sum, type) => sum + destroyedOf(type), 0);
+  // Un bloque compactado no salió así del mundo: para el balance vale por sus unidades.
+  const compacting = data.storage?.compacting === true;
+  const unpack = (counts: ItemCounts) => compacting ? unpacked(counts) : counts;
+  const [drops, inHand, ground, despawned] = [data.drops, data.collected, data.ground, data.despawned].map(unpack) as [ItemCounts, ItemCounts, ItemCounts, ItemCounts];
+  const compacted = compacting ? Object.values(BLOCKS).reduce((sum, block) => sum + (data.collected[block] ?? 0) * PER_BLOCK, 0) : 0;
   let burned = 0;
   const byRamp = new Map<string, number>();
   for (const e of data.server) {
@@ -389,21 +413,21 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
       && y >= l.y - LAVA_REACH.down && y <= l.y + LAVA_REACH.up);
     if (near) byRamp.set(e.item!, (byRamp.get(e.item!) ?? 0) + (e.amount ?? 1));
   }
-  for (const type of new Set([...Object.keys(data.drops), ...Object.keys(data.collected)])) {
-    const dropped = data.drops[type] ?? 0;
+  for (const type of new Set([...Object.keys(drops), ...Object.keys(inHand)])) {
+    const dropped = drops[type] ?? 0;
     // La piedra puesta en las paredes salió de lo recogido, cada tipo de lo suyo.
     // Y la tirada a la estación ya no está en ninguna parte.
     const placed = places.filter((e) => e.state === type).length;
-    const collected = (data.collected[type] ?? 0) + placed + destroyedOf(type) + (ledge.get(type) ?? 0) + (byRamp.get(type) ?? 0);
+    const collected = (inHand[type] ?? 0) + placed + destroyedOf(type) + (ledge.get(type) ?? 0) + (byRamp.get(type) ?? 0);
     // Ni recogido, ni en el suelo, ni caducado: solo la lava lo explica, y solo donde la prueba la puso.
-    const vanished = dropped - (data.collected[type] ?? 0) - placed - (data.ground[type] ?? 0) - (data.despawned[type] ?? 0)
+    const vanished = dropped - (inHand[type] ?? 0) - placed - (ground[type] ?? 0) - (despawned[type] ?? 0)
       - (byRamp.get(type) ?? 0);
     const allowed = data.walls?.byLava?.filter((item) => item === type).length ?? 0;
     if (vanished > 0 && vanished <= allowed && dropped - collected === vanished) {
       burned += vanished;
       continue;
     }
-    if (dropped !== collected) motivos.push(`${type}: recogidos ${collected} de ${dropped} (suelo ${data.ground[type] ?? 0}, desaparecidos ${data.despawned[type] ?? 0})`);
+    if (dropped !== collected) motivos.push(`${type}: recogidos ${collected} de ${dropped} (suelo ${ground[type] ?? 0}, desaparecidos ${despawned[type] ?? 0})`);
   }
 
   // Una veta puede nacer en una casilla que ya se estaba picando como piedra, y sale entera con Toque de seda: se
@@ -413,6 +437,15 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   if (whole > Math.max(2, oresBroken * 0.05)) motivos.push(`${whole} minerales enteros de ${oresBroken} picados: se usó Toque de seda`);
 
   if (data.storage) motivos.push(...storageProblems(data.test, data.storage, data.walls?.byLava ?? []));
+  if (compacting) {
+    const trips = data.workers.reduce((sum, w) => sum + w.ticks.filter((t) => t.deposit?.reason !== undefined).length, 0);
+    const stored = (item: string) => data.storage!.chests.reduce((sum, c) => sum + (c.items[item] ?? 0), 0);
+    for (const material of Object.keys(BLOCKS)) {
+      // En cada viaje solo puede quedar suelto lo que no llega a un bloque.
+      if (stored(material) > (PER_BLOCK - 1) * trips) motivos.push(`${material}: ${stored(material)} sueltos en los cofres en ${trips} viajes`);
+    }
+    if (Object.values(BLOCKS).every((block) => stored(block) === 0)) motivos.push("no llegó ningún bloque compactado a los cofres");
+  }
 
   const starts = assignments.map((a) => a.from);
   const times = breaks.map((e) => e.ms ?? 0);
@@ -438,6 +471,7 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     mineralArriba: data.walls?.oreAbove?.length ?? 0,
     colocados: places.length,
     destruidas: destroyed,
+    compactados: compacted,
     mineralEntero: whole,
     workers: data.workers.map(({ name, ticks }) => ({
       nombre: name,

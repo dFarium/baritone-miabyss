@@ -47,6 +47,8 @@ final class OrchestratedController implements Controller {
 	/** Null sin cofres en la configuración. */
 	private DepositTask deposit;
 	private List<DepositTask.Depot> depots = List.of();
+	/** La mesa de trabajo del depósito, o null. */
+	private DepositTask.Depot table;
 	/** La asignación que se está haciendo, y su excavación; null sin trabajo. */
 	private AssignedWork.Assignment working;
 	private LaneController lanes;
@@ -318,6 +320,7 @@ final class OrchestratedController implements Controller {
 		points.add(new BlockPos(project.maxX(), 0, project.maxZ()));
 		points.add(player.blockPosition());
 		for (DepositTask.Depot depot : depots) points.add(depot.chest());
+		if (table != null) points.add(table.chest());
 		int minX = Integer.MAX_VALUE;
 		int minZ = Integer.MAX_VALUE;
 		int maxX = Integer.MIN_VALUE;
@@ -366,16 +369,20 @@ final class OrchestratedController implements Controller {
 				case "lava" -> ChestChoice.Category.LAVA;
 				default -> null;
 			};
-			if (category == null) continue;
+			boolean crafting = storage.get("category").getAsString().equals("crafting");
+			if (category == null && !crafting) continue;
 			BlockPos chest = position(storage.getAsJsonObject("chest"));
 			BlockPos stand = position(storage.getAsJsonObject("stand"));
-			found.add(new DepositTask.Depot(chest, stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5, category));
+			DepositTask.Depot depot = new DepositTask.Depot(chest, stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5, category);
+			if (crafting) table = depot;
+			else found.add(depot);
 		}
 		if (found.isEmpty()) return;
 		depots = found;
 		// La cuota se lee en cada consulta: la configuración cambia en marcha.
 		deposit = new DepositTask(mc, lanes, depots, kind -> flag(kind == Deposit.Kind.STONE ? "stoneReached" : "cobbleReached"));
 		deposit.onDelivered(work::deposited);
+		deposit.table(table);
 		deposit.onFoot(depot -> onFoot(depot.x(), Mth.floor(depot.y()), depot.z()));
 		if (lanes != null) lanes.afterSector(() -> deposit.request("sector"));
 		worker.add(deposit);

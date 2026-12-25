@@ -2,7 +2,7 @@
  * La rampa al fondo en `bench:orq` (docs/08). El trazado lo da el orquestador en la configuración: aquí solo se
  * derivan sus casillas y el nicho de los cofres al final. El nicho solo está resuelto para la rampa por el norte.
  */
-import { LAVA_GAP, lavaStation, MAX_CHESTS, type Niche, type NicheChest } from "./niche.ts";
+import { LAVA_GAP, lavaStation, MAX_CHESTS, workbenchSetup, type Niche, type NicheChest, type Workbench } from "./niche.ts";
 import type { Box, Vec3 } from "./terrain.ts";
 import { inBox } from "./walls.ts";
 
@@ -64,7 +64,7 @@ export function rampFluids(area: Box, steps: readonly Vec3[], carve: readonly Bo
 }
 
 /** Como `nicheSite`, pero al final de la rampa y hacia fuera de ella, a la altura de su último peldaño. */
-export function rampNiche({ min, max }: Box, steps: readonly Vec3[], perCategory: number, burning = false): Niche {
+export function rampNiche({ min, max }: Box, steps: readonly Vec3[], perCategory: number, burning = false, crafting = false): Niche {
   if (!Number.isInteger(perCategory) || perCategory < 1 || perCategory > MAX_CHESTS) {
     throw new Error(`--deposito debe estar entre 1 y ${MAX_CHESTS}`);
   }
@@ -97,11 +97,22 @@ export function rampNiche({ min, max }: Box, steps: readonly Vec3[], perCategory
     halves: [at(x0 + 2 * i, back), at(x0 + 2 * i + 1, back)],
     stand: at(x0 + 2 * i, back + 1),
   }));
+  // La mesa, empotrada en una pared lateral de la sala: la contraria a la lava, y si la ocupa la rampa, la otra.
+  let table: Workbench | null = null;
+  if (crafting) {
+    const taken = new Set([...rampCells(steps), ...supports].map(cellKey));
+    const sides = [{ chest: at(x0 - 1, min.z - 3), stand: at(x0, min.z - 3) }, { chest: at(x0 + width, min.z - 3), stand: at(x0 + width - 1, min.z - 3) }];
+    if (lava && lava.station.chest.x < x0) sides.reverse();
+    table = sides.find(({ chest }) => !taken.has(cellKey(chest)) && !carve.some((part) => inBox(part, chest))
+      && !(lava && Math.max(Math.abs(chest.x - lava.station.chest.x), Math.abs(chest.z - lava.station.chest.z)) < LAVA_GAP)) ?? null;
+    if (!table) throw new Error("La mesa de trabajo no cabe junto a los cofres: usa menos cofres u otro --alto");
+  }
   return {
     carve,
-    setup: [...chests.flatMap(({ halves }) => halves.map((p, side) =>
+    setup: [...table ? [workbenchSetup(table)] : [], ...chests.flatMap(({ halves }) => halves.map((p, side) =>
       `setblock ${p.x} ${p.y} ${p.z} minecraft:chest[facing=south,type=${side === 0 ? "right" : "left"}]`)), ...lava?.setup ?? []],
     chests,
     ...lava && { lava: lava.station },
+    ...table && { table },
   };
 }

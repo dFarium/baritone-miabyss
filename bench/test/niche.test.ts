@@ -32,6 +32,18 @@ test("el relleno deja las casillas pedidas y el número de cofres está acotado"
   assert.throws(() => nicheSite(box, 4));
 });
 
+test("la mesa de trabajo va empotrada en la pared del oeste, junto a su sitio y lejos de la lava", () => {
+  assert.equal(nicheSite(box, 1).table, undefined);
+  const { carve, setup, table, lava } = nicheSite(box, 1, true, true);
+  const { chest, stand } = table!;
+  assert.deepEqual([stand.x - chest.x, stand.y - chest.y, stand.z - chest.z], [1, 0, 0]);
+  const open = (p: Vec3) => carve.some(({ min, max }) => p.x >= min.x && p.x <= max.x && p.y >= min.y && p.y <= max.y && p.z >= min.z && p.z <= max.z);
+  assert.ok(open(stand) && !open(chest) && chest.z < box.min.z, "se llega a su lado sin tocar el área");
+  assert.ok(Math.abs(lava!.chest.x - chest.x) >= LAVA_GAP);
+  assert.equal(setup[0], `setblock ${chest.x} ${chest.y} ${chest.z} minecraft:crafting_table`);
+  assert.equal(setup.at(-1), `setblock ${lava!.chest.x} ${lava!.chest.y} ${lava!.chest.z} minecraft:lava`);
+});
+
 test("la estación de lava va al este, a 4 de los cofres, con roca a los lados y detrás y la lava lo último", () => {
   assert.equal(nicheSite(box, 1).lava, undefined);
   for (const n of [1, 2, 3]) {

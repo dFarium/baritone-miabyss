@@ -28,6 +28,8 @@ El encantamiento se lee del objeto, no de la casilla. La elección ocurre en `Mi
 
 ## Compactado (segunda entrega)
 
+**Probado en el juego** con 1 y 2 workers, con lava y con rampa ([resultados](resultados/2026-12-25-compactado.md)).
+
 En una **mesa de trabajo junto al depósito**, antes de guardar. Se declara en `storage` con la categoría `crafting`: `chest` es la mesa y `stand`, donde pararse. Una como máximo; sin ella todo se guarda suelto, como hoy.
 
 - **Qué:** solo lo que se deshace sin pérdida, de 9 en 9: carbón, hierro, cobre y oro crudos, redstone, lapislázuli, diamante y esmeralda. El cuarzo no: no se puede deshacer.
@@ -38,4 +40,10 @@ En una **mesa de trabajo junto al depósito**, antes de guardar. Se declara en `
 
 ## Recambio de picos (tercera entrega)
 
-Propuesto al usuario, sin respuesta explícita: cofre `tools` en el depósito; el worker deja el pico gastado antes de que se rompa y toma otro del mismo tipo; el usuario los repara. Sin recambio, espera y avisa.
+Decidido con el usuario (2026-12-25). Cofre `tools` en el depósito, uno o varios, con picos de recambio.
+
+- **Cuándo:** al llegar un pico al 10 % de durabilidad se pide un viaje al depósito. **Con un 5 % ya no se usa**: así nunca se rompe. Si queda otro pico que sirva, se sigue con él hasta el viaje. Los dos umbrales son provisionales.
+- **Cómo:** deja en el cofre el gastado y toma uno **del mismo tipo** (Toque de seda, Fortuna o sin ninguno) con más del 10 %. El recambio va a la casilla del que salió. Primero se toma y después se deja: nunca se queda sin pico.
+- **Los gastados se quedan en el cofre** para que el usuario los repare, y no se vuelven a tomar: están por debajo del umbral.
+- **Sin recambio:** `WAITING_FOR_OPERATOR`, aviso, y vuelve a mirar cada 15 s. Al reponer el cofre sigue solo. Si aún tiene un pico útil para lo que toca, no espera.
+- Un pico irrompible o sin durabilidad no se vigila.

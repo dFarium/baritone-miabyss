@@ -35,7 +35,8 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 8. ~~Cuota de piedra con estación de lava fija junto al depósito ([docs/08](docs/08-deposito.md))~~ (hecha, con hasta 4 workers).
 9. ~~Rampa con fluidos en el trazado, y retomarla tras un cierre~~ (hecha).
 10. ~~Dos picos y una cuota por tipo de piedra ([docs/14](docs/14-herramientas.md))~~ (hecho, con 1 worker).
-11. Compactar minerales, y después recambio de picos.
+11. ~~Compactar minerales~~ (hecho) y recambio de picos ([docs/14](docs/14-herramientas.md)).
+12. Pociones y comida; después, seguridad con cuarto seguro ([docs/05](docs/05-contexto-operativo.md)), y mochilas.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -175,14 +176,14 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [ ] Vigilar la durabilidad, cambiar a tiempo y no agotar nunca un pico.
 - [ ] Verificar `autoTool`, `itemSaver`, `allowInventory` y `considerPotionEffects` en Baritone 1.20.0.
 - [x] Estrategia de Toque de seda y Fortuna, con cuota aparte para `stone` y `cobblestone` ([docs/14](docs/14-herramientas.md)).
-- [ ] Compactar los minerales en bloques junto al depósito.
+- [x] Compactar los minerales en bloques junto al depósito ([resultados](docs/resultados/2026-12-25-compactado.md)).
 - [ ] Reparación o suministro: el área gasta unos 296 picos de netherite.
 
 ### Seguridad (§16)
 - [ ] ThreatMonitor: pasivos, dóciles, hostiles y desconocidos, sin fiarse del tipo vanilla.
-- [ ] Retirada inmediata, sin combate, y vuelta automática con umbrales contra oscilaciones.
+- [ ] Retirada inmediata al cuarto seguro, sin combate, y vuelta automática cuando la zona esté despejada, con umbrales contra oscilaciones.
 - [ ] Alerta si la amenaza dura más de 5 minutos.
-- [ ] Muerte: registrar, reaparecer, ir a la estación de espera, avisar y quedar detenido.
+- [ ] Muerte: registrar, reaparecer, ir al cuarto seguro, avisar y quedar detenido hasta que el usuario lo reactive (confirmado el 2026-12-25).
 - [ ] Salud, hambre, caídas, maldición y física de Cartridge.
 - [ ] Probar la hipótesis del techo: con roca a menos de 20 bloques por encima no deberían aparecer mobs (docs/03 §8).
 
@@ -248,7 +249,7 @@ Nada automatizado se conecta al servidor de Mine in Abyss hasta completar los tr
 - [ ] Configurar desde el dashboard el servidor de destino, el área y el depósito, con lista de servidores permitidos. Hasta la tarea real, solo 127.0.0.1.
 - [ ] 👤 Coordenadas del área en el mapa nuevo.
 - [x] 👤 Cuota de stone: unos 10 cofres dobles, 34.560 bloques. Todo lo demás se conserva.
-- [ ] 👤 Armar el depósito.
+- [ ] 👤 Armar el depósito y el cuarto seguro.
 - [ ] Reunir pociones, mochilas y picos: el servidor empieza de cero.
 - [ ] Comprobar la versión del servidor: 1.21.11 o 26.3.
 - [ ] Empezar con un solo worker vigilado e ir sumando.
