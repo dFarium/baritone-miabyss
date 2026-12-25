@@ -11,6 +11,15 @@ public static class Planner
     private static readonly string[] Categories = ["stone", "valuables", "potions", "food", "tools", "lava", "crafting", "safe"];
     private const int MaxSafeSpots = 8;
 
+    /// <summary>
+    /// Fuera de estas alturas las secciones públicas de DeeperWorld se solapan: lo que se rompe o se guarda ahí se
+    /// repite en la sección vecina (docs/18).
+    /// </summary>
+    public const int LowestY = -224;
+    public const int HighestY = 224;
+
+    private static bool Overlaps(int min, int max) => min < LowestY || max > HighestY;
+
     /// <summary>De arriba hacia abajo; el último piso se queda con lo que sobre.</summary>
     public static IEnumerable<LayerPlan> Layers(Box box, int height)
     {
@@ -74,6 +83,8 @@ public static class Planner
         var box = request.Box;
         if (box.Min.X > box.Max.X || box.Min.Y > box.Max.Y || box.Min.Z > box.Max.Z)
             errors.Add("box: min no puede superar a max");
+        else if (Overlaps(box.Min.Y, box.Max.Y))
+            errors.Add($"box: Y debe estar entre {LowestY} y {HighestY}; fuera, el mapa repite los bloques en otra sección");
         else if (request.SectorSize > 0 && request.LayerHeight > 0)
         {
             var width = Width(box.Min.X, box.Max.X);
@@ -109,6 +120,9 @@ public static class Planner
         foreach (var storage in sites ?? [])
             if (storage is null || !Categories.Contains(storage.Category))
                 errors.Add($"storage: categoría desconocida '{storage?.Category}'");
+
+        if ((sites ?? []).Any(s => s is { Chest: { } c, Stand: { } p } && (Overlaps(c.Y, c.Y) || Overlaps(p.Y, p.Y))))
+            errors.Add($"storage: Y debe estar entre {LowestY} y {HighestY}");
 
         // La estación de lava destruye piedra: `chest` es la casilla de la lava y `stand`, donde se para el worker.
         var lava = (sites ?? []).Where(s => s?.Category == "lava").ToList();

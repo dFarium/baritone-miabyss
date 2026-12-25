@@ -128,8 +128,7 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 ### Excavación (§5)
 - [ ] Volumen por coordenadas, sin romper nada fuera de los límites.
 - [ ] Verificar cada pasada completa antes de bajar.
-- [ ] Límite de altura por sección del mapa: al llegar, parar y avisar. La transición la hace el usuario.
-- [ ] Rechazar zonas de solape de DeeperWorld: lo que se rompe ahí se replica en la otra sección.
+- [x] Rechazar zonas de solape de DeeperWorld: solo se admiten áreas y sitios entre Y −224 y 224 ([docs/18](docs/18-arranque-y-mapa.md)). Con eso no hace falta parar por altura.
 - [ ] Bloques especiales: deepslate, grava que cae, agua y lava.
 
 ### Minerales (§8)

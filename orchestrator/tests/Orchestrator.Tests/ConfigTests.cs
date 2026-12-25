@@ -56,6 +56,18 @@ public class ConfigTests(PostgresCluster cluster)
         Assert.All(notices, n => Assert.Equal(("ConfigurationChanged", 0), (n.Type, ((ProjectConfig)n.Body).Openings.Count)));
     }
 
+    [Theory]
+    [InlineData(-224, 224, true)]
+    [InlineData(-225, -200, false)]
+    [InlineData(200, 225, false)]
+    public void Heights_WhereTheMapRepeatsBlocksAreRejected(int bottom, int top, bool valid)
+    {
+        var request = new CreateProjectRequest("área", new Box(new Position(0, bottom, 0), new Position(15, top, 15)));
+        Assert.Equal(valid, Planner.Validate(request).Count == 0);
+        Assert.Equal(valid, Planner.ValidateSites(
+            [new StorageLocation("stone", new Position(0, bottom, 0), new Position(1, top, 0))], null).Count == 0);
+    }
+
     [Fact]
     public async Task Servers_OnlyListedOnesCanBeChosenAndTheOnesInUseStay()
     {
