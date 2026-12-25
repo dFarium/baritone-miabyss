@@ -19,7 +19,7 @@ import { launch, waitForExit, type ManagedProcess } from "./process.ts";
 import { findJava, startServer, type BenchServer } from "./server.ts";
 import { gameCommand, MAX_WORKERS } from "./team.ts";
 import { countSolid, fill, parseTest, prepareTerrain, prepareWorld, TOP_Y, volume, type Vec3 } from "./terrain.ts";
-import { wallCells, wallsSite } from "./walls.ts";
+import { inBox, wallCells, wallsSite } from "./walls.ts";
 import { cellKey, rampBoxes, rampCells, rampNiche, rampSupports } from "./ramp.ts";
 import { parseVariant, variantDir } from "./variants.ts";
 
@@ -499,6 +499,11 @@ async function runOnce(name: string): Promise<boolean> {
         const open: string[] = [];
         for (const cell of wallCells(box, openings)) {
           if (!await isBlock(cell, "minecraft:stone") && !await isBlock(cell, "minecraft:cobblestone")) open.push(`${cell.x} ${cell.y} ${cell.z}`);
+        }
+        // Y lo roto detrás de la superficie: un hueco encerrado no se ve desde dentro.
+        for (const { type, cancelled, pos: [x, y, z] } of events) {
+          if (type !== "break" || cancelled || inBox(box, { x, y, z }) || openings.some((opening) => inBox(opening, { x, y, z }))) continue;
+          if (await isBlock({ x, y, z }, "minecraft:air")) open.push(`${x} ${y} ${z} (encerrado)`);
         }
         const unplugged: string[] = [];
         for (const cell of site?.plugged ?? []) {

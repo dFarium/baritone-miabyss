@@ -171,18 +171,19 @@ public final class Walls {
 			if (cell == Cell.SOLID || cell == Cell.ORE || cell == Cell.LOOSE && !opened.contains(start) || !seen.add(start)) continue;
 			explore(world, start, seen, mine, fluids, holes);
 		}
+		Map<Pos, Integer> depths = depths(seen);
 		// El fluido antes que nada.
-		Pos fluid = deepest(fluids, from);
+		Pos fluid = deepest(fluids, depths, from);
 		if (fluid != null) return stone ? new Step.Fill(fluid) : new Step.NeedStone();
 		// Un hueco del suelo no se deja abierto: al cruzar el sector se caería en él.
 		List<Pos> open = holes.stream().filter(p -> mined.contains(p) || area.distance(p) == 1).toList();
-		Pos pit = deepest(open.stream().filter(p -> p.y < area.minY).toList(), from);
+		Pos pit = deepest(open.stream().filter(p -> p.y < area.minY).toList(), depths, from);
 		if (pit != null && stone) return new Step.Fill(pit);
 		Pos ore = mine.stream().filter(p -> !givenUp.contains(p)).min(Comparator.<Pos>comparingInt(area::distance).thenComparingInt(p -> apart(p, from))).orElse(null);
 		if (ore != null) return new Step.Mine(ore);
 		if (toCollect) return new Step.Collect();
 		// De dentro afuera. De una cueva que ya estaba solo se tapa la superficie.
-		Pos hole = deepest(open, from);
+		Pos hole = deepest(open, depths, from);
 		if (hole != null) return stone ? new Step.Fill(hole) : new Step.NeedStone();
 		return new Step.Done();
 	}
@@ -232,9 +233,33 @@ public final class Walls {
 			&& openings.stream().noneMatch(opening -> opening.contains(p));
 	}
 
-	private Pos deepest(Collection<Pos> cells, Pos from) {
+	/**
+	 * A cuántos pasos de la pared está cada casilla abierta, andando por el propio hueco. No vale la distancia al área: en
+	 * una veta que tuerce, tapar primero la más cercana deja la otra encerrada.
+	 */
+	private Map<Pos, Integer> depths(Set<Pos> cells) {
+		Map<Pos, Integer> depths = new HashMap<>();
+		ArrayDeque<Pos> queue = new ArrayDeque<>();
+		for (Pos p : surface) {
+			if (!cells.contains(p)) continue;
+			depths.put(p, 0);
+			queue.add(p);
+		}
+		while (!queue.isEmpty()) {
+			Pos at = queue.removeFirst();
+			for (int[] side : SIDES) {
+				Pos next = new Pos(at.x + side[0], at.y + side[1], at.z + side[2]);
+				if (!cells.contains(next) || depths.containsKey(next)) continue;
+				depths.put(next, depths.get(at) + 1);
+				queue.add(next);
+			}
+		}
+		return depths;
+	}
+
+	private Pos deepest(Collection<Pos> cells, Map<Pos, Integer> depths, Pos from) {
 		return cells.stream().filter(p -> !givenUp.contains(p))
-			.min(Comparator.<Pos>comparingInt(p -> -area.distance(p)).thenComparingInt(p -> apart(p, from))).orElse(null);
+			.min(Comparator.<Pos>comparingInt(p -> -depths.get(p)).thenComparingInt(p -> apart(p, from))).orElse(null);
 	}
 
 	private static int apart(Pos a, Pos b) {
