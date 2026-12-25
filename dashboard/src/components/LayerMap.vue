@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { layerStatus, NO_DATA, sectorName, sectorStatus, whole } from '../format';
+import { layerName, layerStatus, NO_DATA, sectorName, sectorStatus, whole } from '../format';
 import type { Project, Sector, SectorStatus } from '../types';
 import SectorIcon from './SectorIcon.vue';
 
@@ -8,8 +8,11 @@ const props = defineProps<{ project: Project; workerName: (id: number) => string
 
 /** Nulo: se sigue al piso abierto. */
 const chosen = ref<number | null>(null);
-const following = computed(() => props.project.progress.openLayer ?? props.project.layers.length - 1);
-const layer = computed(() => props.project.layers[chosen.value ?? following.value] ?? props.project.layers[0]!);
+const following = computed(() => props.project.progress.openLayer ?? props.project.layers.at(-1)!.number);
+// Por número y no por posición: la rampa, si la hay, es el piso −1.
+const layer = computed(
+  () => props.project.layers.find((l) => l.number === (chosen.value ?? following.value)) ?? props.project.layers[0]!,
+);
 const columns = computed(() => Math.max(...layer.value.sectors.map((s) => s.ix)) + 1);
 const dense = computed(() => columns.value > 10);
 const selected = ref<string | null>(null);
@@ -27,20 +30,20 @@ function describe(sector: Sector) {
 <template>
   <section class="card map" aria-labelledby="map-title">
     <div class="card-head">
-      <h2 id="map-title">Mapa del piso {{ layer.number + 1 }}</h2>
+      <h2 id="map-title">Mapa: {{ layerName(layer.number) }}</h2>
       <label>
         Ver
         <select v-model="chosen">
           <option :value="null">el piso abierto</option>
           <option v-for="l in project.layers" :key="l.number" :value="l.number">
-            piso {{ l.number + 1 }} (Y {{ l.minY }}–{{ l.maxY }}), {{ layerStatus[l.status] }}
+            {{ layerName(l.number) }} (Y {{ l.minY }}–{{ l.maxY }}), {{ layerStatus[l.status] }}
           </option>
         </select>
       </label>
     </div>
     <p class="muted axis">X →, Z ↓</p>
     <div class="scroll">
-      <ul class="grid" :class="{ dense }" :style="{ '--columns': columns }" :aria-label="`Sectores del piso ${layer.number + 1}`">
+      <ul class="grid" :class="{ dense }" :style="{ '--columns': columns }" :aria-label="`Sectores: ${layerName(layer.number)}`">
         <li
           v-for="sector in layer.sectors"
           :key="sectorName(sector)"

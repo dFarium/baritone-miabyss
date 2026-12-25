@@ -30,6 +30,10 @@ final class OrchestratedController implements Controller {
 	/** Como en `WorkerController`: por debajo, el jugador está parado. */
 	private static final double STILL = 0.003;
 	private static final int LANE_WIDTH = 3;
+	/** Cuánto vale una inundación para `onFoot`, y su tope de casillas. */
+	private static final long SCAN_NANOS = 3_000_000_000L;
+	private static final int SCAN_CELLS = 50_000;
+	private static final int SCAN_MARGIN = 8;
 
 	/** Desde dónde se entra a un sector ya bajado y en qué sentido se recorre. */
 	private record Side(double x, double z, int forward, boolean leftToRight) {}
@@ -46,6 +50,11 @@ final class OrchestratedController implements Controller {
 	private AssignedWork.Assignment working;
 	private LaneController lanes;
 	private MineTask mine;
+	/** La excavación de la rampa, cuando lo asignado es ella en vez de un sector. */
+	private RampTask ramp;
+	/** La última inundación desde el jugador, y cuándo se hizo. */
+	private Flood.Result walk;
+	private long walked;
 	/** Bloques que había al empezar. */
 	private int initial;
 
@@ -92,6 +101,11 @@ final class OrchestratedController implements Controller {
 			drop();
 		} else if (lanes != null && work.progressDue()) {
 			work.progress(Math.max(0, initial - lanes.remaining(mc)), player.getBlockX(), player.getBlockY(), player.getBlockZ());
+		} else if (ramp != null && ramp.finished()) {
+			work.completed(Math.max(0, initial - ramp.remaining()), working.verify() ? ramp.clean() : null);
+			drop();
+		} else if (ramp != null && work.progressDue()) {
+			work.progress(Math.max(0, initial - ramp.remaining()), player.getBlockX(), player.getBlockY(), player.getBlockZ());
 		}
 		work.state(switch (worker.state()) {
 			case WAITING -> "WAITING_FOR_ASSIGNMENT";
@@ -100,15 +114,43 @@ final class OrchestratedController implements Controller {
 	}
 
 	private void drop() {
-		worker.remove(mine);
-		lanes.stop(mc);
-		if (deposit != null) deposit.lanes(null);
+		if (ramp != null) {
+			worker.remove(ramp);
+			ramp = null;
+		} else {
+			worker.remove(mine);
+			lanes.stop(mc);
+			if (deposit != null) deposit.lanes(null);
+			lanes = null;
+			mine = null;
+		}
 		working = null;
-		lanes = null;
-		mine = null;
+	}
+
+	/** La rampa no es un sector: se baja peldaño a peldaño por fuera del área. */
+	private void beginRamp(AssignedWork.Assignment given) {
+		List<BlockPos> steps = rampSteps();
+		if (steps.isEmpty()) throw new IllegalStateException("Asignada la rampa sin que la configuración la describa");
+		AssignedWork.Box project = work.projectBox();
+		BlockPos first = steps.getFirst();
+		// Un paso antes del primer peldaño, sobre el terreno; si ahí no se puede estar, desde el borde del área.
+		BlockPos head = steps.size() < 2 ? first.above()
+			: new BlockPos(2 * first.getX() - steps.get(1).getX(), first.getY() + 1, 2 * first.getZ() - steps.get(1).getZ());
+		if (!standable(head.getX() + 0.5, head.getY(), head.getZ() + 0.5)) {
+			head = new BlockPos(Math.clamp(first.getX(), project.minX(), project.maxX()), first.getY() + 1,
+				Math.clamp(first.getZ(), project.minZ(), project.maxZ()));
+		}
+		ramp = new RampTask(mc, steps, head, given.verify(), () -> pace.allow(work.maxBlocksPerSecond(), System.nanoTime()));
+		working = given;
+		initial = ramp.remaining();
+		worker.add(ramp);
 	}
 
 	private void begin(AssignedWork.Assignment given) {
+		if (given.ramp()) {
+			beginRamp(given);
+			return;
+		}
 		AssignedWork.Box b = given.box();
 		AssignedWork.Box project = work.projectBox();
 		Area area = new Area(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ());
@@ -125,7 +167,17 @@ final class OrchestratedController implements Controller {
 		boolean dig = above && rock >= area.minY() && walkable(project, area, pit);
 		boolean drop = above && !dig && standable(pit.entryX(), area.minY(), pit.entryZ());
 		Side side = null;
-		if (above ? !dig && !drop : !inside) {
+		// Se viene de abajo o de fuera (el depósito, el final de la rampa): se mira por dónde se llega.
+		boolean below = !above && (!inside || player.getY() < area.minY() - 0.5);
+		if (below) {
+			Flood.Result found = scan();
+			side = sides(area).stream()
+				.filter(s -> standable(s.x, area.minY(), s.z) && reach(found, s.x, area.minY(), s.z) == Flood.Reach.YES)
+				.min(Comparator.comparingDouble(s -> Math.hypot(s.x - player.getX(), s.z - player.getZ()))).orElse(null);
+			// Sin ningún lado, la boca del pozo, por arriba.
+			dig = side == null && rock >= area.minY() && reach(found, pit.entryX(), area.maxY() + 1, pit.entryZ()) == Flood.Reach.YES;
+		}
+		if (below ? side == null && !dig : above && !dig && !drop) {
 			// Primero los que se alcanzan andando; si no hay ninguno, el más cercano.
 			side = sides(area).stream().filter(s -> standable(s.x, area.minY(), s.z))
 				.min(Comparator.<Side, Boolean>comparing(s -> !onFoot(s.x, area.minY(), s.z))
@@ -140,7 +192,7 @@ final class OrchestratedController implements Controller {
 		if (!given.verify() && repairWalls()) lanes.walls(new Walls(cube(b), cube(project), openings()));
 		initial = lanes.remaining(mc);
 		mine = new MineTask(mc, lanes);
-		Integer fall = above ? area.maxY() - area.minY() + 1 : null;
+		Integer fall = above || below && rock < area.maxY() ? area.maxY() - area.minY() + 1 : null;
 		if (side != null) {
 			mine.startAt(side.x, area.minY(), side.z, fall);
 		} else if (drop) {
@@ -150,6 +202,8 @@ final class OrchestratedController implements Controller {
 			mine.startAt(slice.entryX(), rock + 1, slice.entryZ(), rock < area.maxY() ? fall : null);
 		}
 		worker.add(mine);
+		// Lo que caiga en el peldaño de la rampa pegado al sector, a la altura de su suelo, se recoge asomándose.
+		lanes.openings(rampSteps().stream().filter(p -> p.getY() == area.minY() && beside(area, p)).toList());
 		if (deposit != null) {
 			deposit.lanes(lanes);
 			lanes.afterSector(() -> deposit.request("sector"));
@@ -161,15 +215,35 @@ final class OrchestratedController implements Controller {
 		return value != null && value.getAsBoolean();
 	}
 
-	/** Accesos del proyecto: ahí no se saca ni se tapa. */
+	/** Accesos del proyecto y la rampa, con sus apoyos: ahí no se saca ni se tapa. */
 	private List<Walls.Cube> openings() {
+		List<Walls.Cube> found = new ArrayList<>();
+		for (BlockPos step : rampSteps()) {
+			found.add(new Walls.Cube(step.getX(), step.getY() - 1, step.getZ(), step.getX(), step.getY() + 2, step.getZ()));
+		}
 		JsonElement list = work.config().get("openings");
+		if (list == null) return found;
+		for (JsonElement entry : list.getAsJsonArray()) {
+			BlockPos min = position(entry.getAsJsonObject().getAsJsonObject("min"));
+			BlockPos max = position(entry.getAsJsonObject().getAsJsonObject("max"));
+			found.add(new Walls.Cube(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ()));
+		}
+		return found;
+	}
+
+	/** Los peldaños de la rampa, de arriba abajo; vacío si el proyecto no la pide. */
+	private List<BlockPos> rampSteps() {
+		JsonElement list = work.config().get("ramp");
 		if (list == null) return List.of();
-		return list.getAsJsonArray().asList().stream().map(JsonElement::getAsJsonObject).map(box -> {
-			BlockPos min = position(box.getAsJsonObject("min"));
-			BlockPos max = position(box.getAsJsonObject("max"));
-			return new Walls.Cube(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ());
-		}).toList();
+		return list.getAsJsonArray().asList().stream().map(step -> position(step.getAsJsonObject())).toList();
+	}
+
+	/** Pegada por un lado al área, sin ser una esquina. */
+	private static boolean beside(Area area, BlockPos p) {
+		boolean alongX = p.getX() >= area.minX() && p.getX() <= area.maxX();
+		boolean alongZ = p.getZ() >= area.minZ() && p.getZ() <= area.maxZ();
+		return alongX && (p.getZ() == area.minZ() - 1 || p.getZ() == area.maxZ() + 1)
+			|| alongZ && (p.getX() == area.minX() - 1 || p.getX() == area.maxX() + 1);
 	}
 
 	private boolean wallsClean() {
@@ -192,31 +266,62 @@ final class OrchestratedController implements Controller {
 		if (Mth.floor(player.getY() + 0.01) != level) return true;
 		int goalX = Mth.floor(pit.entryX());
 		int goalZ = Mth.floor(pit.entryZ());
-		// La boca puede estar ya abierta.
-		return Flood.reaches(project.minX(), project.minZ(), project.maxX(), project.maxZ(), player.getBlockX(), player.getBlockZ(),
-			goalX, goalZ, (x, z) -> x == goalX && z == goalZ || standable(x + 0.5, level, z + 0.5));
+		// La boca puede estar ya abierta: vale llegar a su lado.
+		Flood.Result found = scan();
+		for (int[] side : new int[][] {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+			if (found.to(goalX + side[0], level, goalZ + side[1]) != Flood.Reach.NO) return true;
+		}
+		return false;
 	}
 
-	/**
-	 * Se llega andando por casillas pisables, estando el jugador a esa altura; si está a otra no se puede saber y se
-	 * supone que sí. La caja cubre el área, los cofres y el jugador, para incluir el nicho del depósito.
-	 */
+	/** Se llega andando, subiendo o bajando; si no se puede saber, se supone que sí. */
 	private boolean onFoot(double x, int level, double z) {
+		Flood.Result found = walk != null && System.nanoTime() - walked < SCAN_NANOS ? walk : scan();
+		return reach(found, x, level, z) != Flood.Reach.NO;
+	}
+
+	private Flood.Result scan() {
 		LocalPlayer player = mc.player;
-		if (Mth.floor(player.getY() + 0.01) != level) return true;
+		walked = System.nanoTime();
+		Walls.Cube around = around(player);
+		return walk = Flood.from(player.getBlockX(), Mth.floor(player.getY() + 0.01), player.getBlockZ(), SCAN_CELLS, new Flood.Terrain() {
+			@Override
+			public boolean loaded(int x, int z) {
+				return mc.level.hasChunkAt(new BlockPos(x, player.getBlockY(), z));
+			}
+
+			@Override
+			public boolean open(int x, int y, int z) {
+				// Lo de fuera de la zona de trabajo cuenta como pared: por ahí no hay camino que interese.
+				return x >= around.minX() && x <= around.maxX() && z >= around.minZ() && z <= around.maxZ()
+					&& !solid(new BlockPos(x, y, z));
+			}
+		});
+	}
+
+	/** Proyecto, rampa, cofres y jugador, con margen. Solo cuentan X y Z. */
+	private Walls.Cube around(LocalPlayer player) {
 		AssignedWork.Box project = work.projectBox();
-		int minX = Math.min(project.minX(), player.getBlockX());
-		int maxX = Math.max(project.maxX(), player.getBlockX());
-		int minZ = Math.min(project.minZ(), player.getBlockZ());
-		int maxZ = Math.max(project.maxZ(), player.getBlockZ());
-		for (DepositTask.Depot depot : depots) {
-			minX = Math.min(minX, Mth.floor(depot.x()));
-			maxX = Math.max(maxX, Mth.floor(depot.x()));
-			minZ = Math.min(minZ, Mth.floor(depot.z()));
-			maxZ = Math.max(maxZ, Mth.floor(depot.z()));
+		List<BlockPos> points = new ArrayList<>(rampSteps());
+		points.add(new BlockPos(project.minX(), 0, project.minZ()));
+		points.add(new BlockPos(project.maxX(), 0, project.maxZ()));
+		points.add(player.blockPosition());
+		for (DepositTask.Depot depot : depots) points.add(depot.chest());
+		int minX = Integer.MAX_VALUE;
+		int minZ = Integer.MAX_VALUE;
+		int maxX = Integer.MIN_VALUE;
+		int maxZ = Integer.MIN_VALUE;
+		for (BlockPos p : points) {
+			minX = Math.min(minX, p.getX());
+			maxX = Math.max(maxX, p.getX());
+			minZ = Math.min(minZ, p.getZ());
+			maxZ = Math.max(maxZ, p.getZ());
 		}
-		return Flood.reaches(minX - 2, minZ - 2, maxX + 2, maxZ + 2, player.getBlockX(), player.getBlockZ(),
-			Mth.floor(x), Mth.floor(z), (cx, cz) -> standable(cx + 0.5, level, cz + 0.5));
+		return new Walls.Cube(minX - SCAN_MARGIN, 0, minZ - SCAN_MARGIN, maxX + SCAN_MARGIN, 0, maxZ + SCAN_MARGIN);
+	}
+
+	private static Flood.Reach reach(Flood.Result found, double x, int level, double z) {
+		return found.to(Mth.floor(x), level, Mth.floor(z));
 	}
 
 	/** Los cuatro puntos pegados al sector desde los que se puede empezar a picarlo. */
@@ -270,6 +375,7 @@ final class OrchestratedController implements Controller {
 	@Override
 	public String activity(Minecraft mc) {
 		if (mine != null && worker.current() == mine) return mine.activity();
+		if (ramp != null && worker.current() == ramp) return ramp.activity();
 		if (deposit != null && worker.current() == deposit) return "deposito";
 		return work.paused() ? "pausa" : "sin objetivo";
 	}
@@ -295,6 +401,7 @@ final class OrchestratedController implements Controller {
 	public void stop(Minecraft mc) {
 		if (lanes != null) lanes.stop(mc);
 		if (mc.player != null) {
+			if (ramp != null) ramp.release();
 			Walker.stop(mc);
 			Travel.halt(mc);
 			if (deposit != null) deposit.close();

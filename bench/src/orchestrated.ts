@@ -5,6 +5,7 @@
 import type { ClientTick, ItemCounts, ServerEvent } from "./metrics.ts";
 import { arena, PASS_HEIGHT, sunken, type Box, type Terrain, type Vec3 } from "./terrain.ts";
 import { LOOSE, ORES } from "./walls.ts";
+import { cellKey, rampCells } from "./ramp.ts";
 
 /** Lado de los sectores y alto de los pisos del orquestador. */
 export const SECTOR = 16;
@@ -54,6 +55,15 @@ export interface WallsData {
   /** Con `--prueba=paredes`: mineral que había que sacar y casillas de fluido que había que tapar y no lo están. */
   readonly mustBreak: readonly Vec3[];
   readonly unplugged: readonly string[];
+}
+
+/** La rampa excavada: su trazado y, al terminar, lo que no quedó bien según el mundo. */
+export interface RampData {
+  readonly steps: readonly Vec3[];
+  /** Casillas del trazado que no quedaron despejadas. */
+  readonly blocked: readonly string[];
+  /** Peldaños sin apoyo. */
+  readonly unsupported: readonly string[];
 }
 
 /** Hasta dónde llega desde su sector lo que un worker pica en la pared. */
@@ -108,6 +118,8 @@ export interface OrchestratedData {
   readonly storage?: StorageData | null;
   /** Null sin `--paredes`. */
   readonly walls?: WallsData | null;
+  /** Null si la corrida no excava la rampa. */
+  readonly ramp?: RampData | null;
 }
 
 export interface OrchestratedMetrics {
@@ -134,7 +146,8 @@ export interface OrchestratedMetrics {
 const inside = ({ min, max }: Box, [x, y, z]: readonly [number, number, number]): boolean =>
   x >= min.x && x <= max.x && y >= min.y && y <= max.y && z >= min.z && z <= max.z;
 
-const sectorName = (s: { layer: number; ix: number; iz: number }) => `piso ${s.layer + 1} sector ${s.ix},${s.iz}`;
+const sectorName = (s: { layer: number; ix: number; iz: number }) =>
+  s.layer < 0 ? "rampa" : `piso ${s.layer + 1} sector ${s.ix},${s.iz}`;
 const key = (s: { layer: number; ix: number; iz: number }) => `${s.layer}/${s.ix}/${s.iz}`;
 const round = (value: number) => Number(value.toFixed(2));
 
@@ -177,7 +190,13 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     const ends = assignments.filter((a) => a.layer === layer && a.kind === "verify" && a.end === "completed").map((a) => a.to!);
     if (ends.length > 0) closed.set(layer, Math.max(...ends));
   }
-  const early = (layer: number, at: number) => layer > 0 && !(at >= (closed.get(layer - 1) ?? Infinity) - TOLERANCE_BEFORE_MS);
+  // Con rampa, antes del primer piso está el −1.
+  const first = Math.min(...sectors.map((s) => s.layer), 0);
+  const early = (layer: number, at: number) => layer > first && !(at >= (closed.get(layer - 1) ?? Infinity) - TOLERANCE_BEFORE_MS);
+  const ramp = new Set(rampCells(data.ramp?.steps ?? []).map(cellKey));
+  /** Quien tiene asignada la excavación de la rampa en ese momento. */
+  const digsRamp = (event: ServerEvent): boolean => assignments.some((a) => a.layer < 0 && a.kind === "mine" && a.worker === event.player
+    && event.ms! >= a.from - TOLERANCE_BEFORE_MS && event.ms! <= (a.to ?? Infinity) + TOLERANCE_AFTER_MS);
 
   const breaks = data.server.filter((e) => e.type === "break" && !e.cancelled);
   let outside = 0;
@@ -188,7 +207,7 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   const wallOf = (event: ServerEvent): boolean => {
     const [x, y, z] = event.pos;
     return assignments.some((a) => {
-      if (a.kind !== "mine" || a.worker !== event.player || !(event.ms! >= a.from - TOLERANCE_BEFORE_MS)
+      if (a.kind !== "mine" || a.layer < 0 || a.worker !== event.player || !(event.ms! >= a.from - TOLERANCE_BEFORE_MS)
         || !(event.ms! <= (a.to ?? Infinity) + TOLERANCE_AFTER_MS)) return false;
       const minX = box.min.x + a.ix * SECTOR;
       const minZ = box.min.z + a.iz * SECTOR;
@@ -202,6 +221,10 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   for (const event of breaks) {
     if (!inside(box, event.pos)) {
       const at = event.pos.join(" ");
+      if (ramp.has(at)) {
+        if (!digsRamp(event) && unassigned++ === 0) firstUnassigned = `${event.player} en ${at} (rampa)`;
+        continue;
+      }
       const wanted = ORES.has(event.state!) || LOOSE.has(event.state!) && dug.has(at);
       if (data.walls && wanted && wallOf(event)) dug.add(at);
       else outside++;
@@ -221,7 +244,11 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   if (outside > 0) motivos.push(`${outside} roturas fuera del área`);
 
   const places = data.server.filter((e) => e.type === "place" && !e.cancelled);
-  const wrong = places.filter((e) => !data.walls || inside(box, e.pos) || e.state !== STONE || !wallOf(e));
+  // En la rampa se pone piedra para apoyar un peldaño o tapar un fluido pegado a ella.
+  const nearRamp = ([x, y, z]: readonly [number, number, number]): boolean => [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
+    .some(([dx, dy, dz]) => ramp.has(`${x + dx!} ${y + dy!} ${z + dz!}`));
+  const wrong = places.filter((e) => inside(box, e.pos) || e.state !== STONE
+    || !(data.walls && wallOf(e) || nearRamp(e.pos) && digsRamp(e)));
   if (wrong.length > 0) {
     motivos.push(`${wrong.length} bloques puestos donde no tocaba; el primero, ${wrong[0]!.state} en ${wrong[0]!.pos.join(" ")}`);
   }
@@ -234,6 +261,11 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
       const { x, y, z } = missed[0]!;
       motivos.push(`${missed.length} minerales de la pared sin sacar; el primero, ${x} ${y} ${z}`);
     }
+  }
+  if (data.ramp) {
+    const { blocked, unsupported } = data.ramp;
+    if (blocked.length > 0) motivos.push(`${blocked.length} casillas de la rampa sin despejar; la primera, ${blocked[0]}`);
+    if (unsupported.length > 0) motivos.push(`${unsupported.length} peldaños sin apoyo; el primero, ${unsupported[0]}`);
   }
   if (unassigned > 0) motivos.push(`${unassigned} roturas sin asignación vigente; la primera, ${firstUnassigned}`);
   if (ahead > 0) motivos.push(`${ahead} roturas en un piso antes de cerrar el anterior`);

@@ -96,6 +96,13 @@ public static class Planner
                                    || o.Min.X > o.Max.X || o.Min.Y > o.Max.Y || o.Min.Z > o.Max.Z))
             errors.Add("openings: cada caja necesita min y max, y min no puede superar a max");
 
+        if (request.Ramp is { } ramp)
+        {
+            if (!Ramp.Sides.Contains(ramp.Side)) errors.Add($"ramp.side: north, south, east o west, no '{ramp.Side}'");
+            else if (errors.Count == 0 && Ramp.Length(box, ramp.Side) < Ramp.MinSide)
+                errors.Add($"ramp: el lado debe medir al menos {Ramp.MinSide}");
+        }
+
         errors.AddRange(Validate(request.ActiveWorkers, request.MaxBlocksPerSecond, request.StoneQuota));
         return errors;
     }

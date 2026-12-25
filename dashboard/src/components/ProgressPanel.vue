@@ -8,6 +8,7 @@ const progress = computed(() => props.project.progress);
 const percent = computed(() => (progress.value.clearedBlocks / progress.value.totalBlocks) * 100);
 const open = computed(() => props.project.layers.find((l) => l.number === progress.value.openLayer));
 const config = computed(() => props.project.config);
+const floors = computed(() => props.project.layers.filter((l) => l.number >= 0).length);
 // Solo con el proyecto en marcha y el ritmo conocido; el orquestador ya lo deja vacío si no.
 const remaining = computed(() => (props.project.status === 'running' ? progress.value.remainingSeconds : null));
 </script>
@@ -22,7 +23,7 @@ const remaining = computed(() => (props.project.status === 'running' ? progress.
     </div>
     <div class="card tile">
       <h3>Piso abierto</h3>
-      <p class="figure">{{ open ? `${open.number + 1} de ${project.layers.length}` : '—' }}</p>
+      <p class="figure">{{ open ? (open.number < 0 ? 'Rampa' : `${open.number + 1} de ${floors}`) : '—' }}</p>
       <p class="muted">
         {{ open ? `Y ${open.minY} a ${open.maxY} · ${layerStatus[open.status]} · ${open.verifiedSectors}/${open.totalSectors} verificados` : 'Ninguno: todo terminado' }}
       </p>

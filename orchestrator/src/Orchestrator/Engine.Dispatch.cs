@@ -115,7 +115,8 @@ public sealed partial class Engine
             .SetProperty(w => w.LastIx, ix)
             .SetProperty(w => w.LastIz, iz));
         var body = new TaskAssignedBody(kind, projectId, layer.Number, new SectorRef(sector.Ix, sector.Iz),
-            new Box(new Position(sector.MinX, layer.MinY, sector.MinZ), new Position(sector.MaxX, layer.MaxY, sector.MaxZ)));
+            new Box(new Position(sector.MinX, layer.MinY, sector.MinZ), new Position(sector.MaxX, layer.MaxY, sector.MaxZ)),
+            layer.Number == Ramp.Layer ? true : null);
         return new Notice(workerId, $"assign-{assignment.Id}", "TaskAssigned", body, assignment.Id, generation);
     }
 

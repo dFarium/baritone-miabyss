@@ -9,6 +9,8 @@ export const whole = (value: number) => integers.format(value);
 export const decimal = (value: number) => (value >= 100 ? integers : decimals).format(value);
 export const time = (iso: string) => clock.format(new Date(iso));
 export const sectorName = (sector: SectorRef) => `${sector.ix},${sector.iz}`;
+/** El piso −1 es la excavación de la rampa al fondo, que se reparte antes del primero. */
+export const layerName = (number: number) => (number < 0 ? 'rampa' : `piso ${number + 1}`);
 
 export function duration(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
@@ -64,7 +66,12 @@ export const workerState = (state?: string | null) => (state ? (workerStates[sta
 
 export function alertText(alert: Alert, workerName: (id: number) => string): string {
   const who = alert.workerId ? workerName(alert.workerId) : 'un worker';
-  const where = alert.sector ? `sector ${sectorName(alert.sector)} del piso ${(alert.layer ?? 0) + 1}` : 'un sector';
+  const ramp = (alert.layer ?? 0) < 0;
+  const where = !alert.sector
+    ? 'un sector'
+    : ramp
+      ? 'tramo de la rampa'
+      : `sector ${sectorName(alert.sector)} del piso ${(alert.layer ?? 0) + 1}`;
   switch (alert.kind) {
     case 'quota_reached':
       return 'Cuota de piedra llena';

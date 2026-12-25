@@ -13,19 +13,22 @@ import { countCommands, emptyCommands, FILLER, fillerCommands, nicheSite, type N
 import { parseClear, type ClientTick, type ItemCounts, type PluginSummary, type ServerEvent } from "./metrics.ts";
 import { PROFILES, startNetwork } from "./network.ts";
 import { BASIN_DEPTH, evaluateOrchestrated, interrupts, LAYER, ORCHESTRATED_TESTS, orchestratedTerrain, parseSectors, SECTOR, TOLERANCE_AFTER_MS, TOLERANCE_BEFORE_MS,
-  type AssignmentRow, type OrchestratedTest, type SectorRow, type StorageData, type WallsData } from "./orchestrated.ts";
+  type AssignmentRow, type OrchestratedTest, type RampData, type SectorRow, type StorageData, type WallsData } from "./orchestrated.ts";
 import { buildOrchestrator, launchSim, startStack, type Stack } from "./orchestrator-stack.ts";
 import { launch, waitForExit, type ManagedProcess } from "./process.ts";
 import { findJava, startServer, type BenchServer } from "./server.ts";
 import { gameCommand, MAX_WORKERS } from "./team.ts";
 import { countSolid, fill, parseTest, prepareTerrain, prepareWorld, TOP_Y, volume, type Vec3 } from "./terrain.ts";
 import { wallCells, wallsSite } from "./walls.ts";
+import { cellKey, rampBoxes, rampCells, rampNiche, rampSupports } from "./ramp.ts";
 import { parseVariant, variantDir } from "./variants.ts";
 
 /**
  * Workers con el controlador `orquestado` contra el orquestador real (docs/12).
  * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo|cofre-lleno|cofres-llenos|paredes] [--deposito=N] [--paredes]
- * [--rep=1] [--segundos=tope]. `--paredes`: se saca el mineral de las paredes y se parchan; `--prueba=paredes` lo implica
+ * [--rep=1] [--segundos=tope] [--rampa=existe|excavar]. `--rampa`: rampa por el lado norte y, con `--deposito`, los cofres
+ * a su final, en el fondo (admite varios pisos). `existe` la talla antes de empezar; `excavar` la hace un worker.
+ * `--paredes`: se saca el mineral de las paredes y se parchan; `--prueba=paredes` lo implica
  * y pone antes los casos (1 worker, 1x1, alto 5).
  * `--deposito=N`: N cofres dobles por categoría en un nicho de la pared; sin vaciado por RCON. Solo en el juego y con un piso.
  * `relevo` (con --workers=2): W2 no recibe trabajo hasta que, cortado W1, su sector a medias queda libre.
@@ -44,10 +47,15 @@ const rehearsal = process.argv.includes("--ensayo");
 const layers = Math.ceil(height / LAYER);
 const chestsPerCategory = flag("deposito") === undefined ? 0 : Number(flag("deposito"));
 if (process.argv.includes("--deposito")) throw new Error("--deposito=N: falta cuántos cofres por categoría");
-if (chestsPerCategory && (rehearsal || layers > 1)) throw new Error("--deposito es solo para el juego y con un piso (--alto de 5 como mucho)");
+const rampMode = flag("rampa") ?? null;
+if (rampMode !== null && rampMode !== "existe" && rampMode !== "excavar") throw new Error("--rampa debe ser existe o excavar");
+if (rampMode === "existe" && !chestsPerCategory) throw new Error("--rampa=existe es para llegar a un depósito: falta --deposito=N");
+if (chestsPerCategory && rehearsal) throw new Error("--deposito es solo para el juego");
+if (chestsPerCategory && !rampMode && layers > 1) throw new Error("--deposito con varios pisos necesita --rampa");
+const RAMP = { side: "north" };
 if (test === "cofre-lleno" && chestsPerCategory < 2) throw new Error("--prueba=cofre-lleno necesita --deposito=2 o más");
 if (test === "cofres-llenos" && !chestsPerCategory) throw new Error("--prueba=cofres-llenos necesita --deposito=N");
-const seconds = Number(flag("segundos") ?? 300 + Math.ceil(150 * columns * rows * layers / count));
+const seconds = Number(flag("segundos") ?? 300 + Math.ceil(150 * columns * rows * layers / count) + (rampMode ? 15 * height : 0));
 const terrain = orchestratedTerrain(columns, rows, height);
 const walls = test === "paredes" || process.argv.includes("--paredes");
 if (walls && rehearsal) throw new Error("--paredes es solo para el juego");
@@ -55,7 +63,6 @@ if (test === "paredes" && (count !== 1 || columns * rows !== 1 || height !== LAY
   throw new Error(`--prueba=paredes es con --workers=1 --sectores=1x1 y --alto=${LAYER}`);
 }
 const site = test === "paredes" ? wallsSite(terrain.box) : null;
-const niche = chestsPerCategory ? nicheSite(terrain.box, chestsPerCategory) : null;
 const variant = parseVariant(flag("variante") ?? "cartridge-orey");
 if (!variant.probe) throw new Error(`bench:orq necesita bench-probe, que ${variant.id} no admite`);
 const serverDir = variantDir(variant);
@@ -71,7 +78,7 @@ const SIM_SECTOR_SECONDS = 6;
 const SIM_REOPEN_SECONDS = 16;
 
 const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
-const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${niche ? `-d${chestsPerCategory}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}`);
+const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}`);
 const tokens = join(session, "tokens");
 await mkdir(tokens, { recursive: true });
 const removeTokens = () => rmSync(tokens, { recursive: true, force: true });
@@ -171,6 +178,16 @@ async function runOnce(name: string): Promise<boolean> {
   const { box } = terrain;
   const top = box.max.y + 1;
   const orchestrator = stack!;
+  const area = { box: { min: box.min, max: box.max }, sectorSize: SECTOR, layerHeight: LAYER };
+  // El trazado lo decide el orquestador: se le pide con un proyecto que no llega a empezar.
+  let steps: readonly Vec3[] = [];
+  if (rampMode) {
+    const probe = await orchestrator.api<{ id: number }>("POST", "/projects", { name: `${name}-trazado`, ...area, ramp: RAMP });
+    steps = (await orchestrator.api<{ config: { ramp: Vec3[] } }>("GET", `/projects/${probe.id}`)).config.ramp;
+  }
+  const niche = !chestsPerCategory ? null : rampMode ? rampNiche(box, steps, chestsPerCategory) : nicheSite(box, chestsPerCategory);
+  /** Lo que no es pared: la puerta o el nicho del depósito y la rampa. */
+  const openings = [...niche?.carve ?? [], ...rampBoxes(steps)];
 
   if (!rehearsal) {
     for (const w of workers) {
@@ -179,6 +196,10 @@ async function runOnce(name: string): Promise<boolean> {
     await sleep(500);
     await prepareTerrain(server!.rcon, terrain);
     await rcon("gamerule block_drops true");
+    // Una rampa que ya existe: se talla antes de empezar, con los mismos puntos.
+    if (rampMode === "existe") {
+      for (const cell of rampCells(steps)) await fill(server!.rcon, { min: cell, max: cell }, "minecraft:air");
+    }
     if (niche) {
       // Antes de `bench start`: lo que se quita para el nicho no es parte de la corrida.
       for (const part of niche.carve) await fill(server!.rcon, part, "minecraft:air");
@@ -209,12 +230,14 @@ async function runOnce(name: string): Promise<boolean> {
   }
 
   const { id: project } = await orchestrator.api<{ id: number }>("POST", "/projects", {
-    name, box: { min: box.min, max: box.max }, sectorSize: SECTOR, layerHeight: LAYER, activeWorkers: count,
+    name, ...area, activeWorkers: count,
+    // Con `existe` el proyecto no la pide: no hay nada que excavar.
+    ramp: rampMode === "excavar" ? RAMP : undefined,
     storage: niche?.chests.map((c) => ({ category: c.category, chest: c.halves[0], stand: c.stand })),
     // La API parcha por defecto: sin `--paredes` hay que decir que no.
     repairWalls: walls,
-    // La puerta y el nicho no son pared: si no, el worker tapiaría el depósito.
-    openings: walls ? niche?.carve : undefined,
+    // La puerta, el nicho y la rampa no son pared: si no, el worker los tapiaría.
+    openings: walls ? openings : undefined,
   });
 
   /** Fallos de los clientes: su aviso de error o su cierre. */
@@ -284,9 +307,9 @@ async function runOnce(name: string): Promise<boolean> {
     if (niche) return;
     for (const [i, w] of workers.entries()) {
       for (const type of DRAINED) {
-        // Con paredes se le deja un montón de piedra para parchar.
+        // Con paredes o rampa por excavar se le deja un montón de piedra para parchar o apoyar.
         let max = "";
-        if (walls && type === "minecraft:cobblestone") {
+        if ((walls || rampMode === "excavar") && type === "minecraft:cobblestone") {
           const spare = (await countItems(server!.rcon, type, w.name)) - 64;
           if (spare <= 0) continue;
           max = ` ${spare}`;
@@ -462,6 +485,7 @@ async function runOnce(name: string): Promise<boolean> {
   const collected: Record<string, number> = {};
   let storage: StorageData | null = null;
   let repaired: WallsData | null = null;
+  let ramp: RampData | null = null;
   const isBlock = async ({ x, y, z }: Vec3, block: string) => /^Test passed/i.test(await rcon(`execute if block ${x} ${y} ${z} ${block}`));
   if (!rehearsal) {
     await attempt(async () => {
@@ -473,7 +497,7 @@ async function runOnce(name: string): Promise<boolean> {
       left = await countSolid(server!.rcon, box);
       if (walls) {
         const open: string[] = [];
-        for (const cell of wallCells(box, niche?.carve)) {
+        for (const cell of wallCells(box, openings)) {
           if (!await isBlock(cell, "minecraft:stone") && !await isBlock(cell, "minecraft:cobblestone")) open.push(`${cell.x} ${cell.y} ${cell.z}`);
         }
         const unplugged: string[] = [];
@@ -481,6 +505,17 @@ async function runOnce(name: string): Promise<boolean> {
           if (!await isBlock(cell, "minecraft:cobblestone")) unplugged.push(`${cell.x} ${cell.y} ${cell.z}`);
         }
         repaired = { open, unplugged, mustBreak: site?.mustBreak ?? [] };
+      }
+      if (rampMode === "excavar") {
+        const blocked: string[] = [];
+        for (const cell of rampCells(steps)) if (!await isBlock(cell, "minecraft:air")) blocked.push(cellKey(cell));
+        const unsupported: string[] = [];
+        for (const cell of rampSupports(steps)) {
+          for (const nothing of ["minecraft:air", "minecraft:water", "minecraft:lava"]) {
+            if (await isBlock(cell, nothing)) unsupported.push(cellKey(cell));
+          }
+        }
+        ramp = { steps, blocked, unsupported };
       }
       const types = new Set([...DRAINED, ...Object.keys(plugin.drops)]);
       const chests: { category: NicheChest["category"]; items: ItemCounts }[] = [];
@@ -506,7 +541,7 @@ async function runOnce(name: string): Promise<boolean> {
 
   const summary = plugin as PluginSummary | null;
   const data = {
-    box, test, storage: storage as StorageData | null, walls: repaired as WallsData | null, cutWorker, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
+    box, test, storage: storage as StorageData | null, walls: repaired as WallsData | null, ramp: ramp as RampData | null, cutWorker, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
     drops: summary?.drops ?? {}, collected: collected as ItemCounts, ground: summary?.ground ?? {}, despawned: summary?.despawned ?? {},
     workers: await Promise.all(workers.map(async (w, i) => ({ name: w.name, ticks: (await Promise.all(tickFiles[i]!.map(readTicks))).flat() }))),
   };

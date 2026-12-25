@@ -45,9 +45,9 @@ public record ProjectConfig(
     long ProjectId, string ProjectStatus, int Revision, int ActiveWorkers, double MaxBlocksPerSecond,
     int StoneQuota, long StoneDeposited, bool QuotaReached,
     Box Box, int LayerHeight, int SectorSize, IReadOnlyList<StorageLocation> Storage,
-    bool RepairWalls, IReadOnlyList<Box> Openings);
+    bool RepairWalls, IReadOnlyList<Box> Openings, IReadOnlyList<Position>? Ramp = null);
 public record SectorRef(int Ix, int Iz);
-public record TaskAssignedBody(string Kind, long ProjectId, int Layer, SectorRef Sector, Box Box);
+public record TaskAssignedBody(string Kind, long ProjectId, int Layer, SectorRef Sector, Box Box, bool? Ramp = null);
 public record CurrentAssignment(long AssignmentId, int Generation, TaskAssignedBody Task);
 public record WelcomeBody(long WorkerId, long SessionId, Timings Timings, ProjectConfig? Config = null, CurrentAssignment? Assignment = null);
 public record AckBody(string ReplyTo, string Status, string? Reason = null);

@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useAction } from '../action';
 import { api } from '../api';
-import { duration, NO_DATA, sectorName, whole, workerState } from '../format';
+import { duration, layerName, NO_DATA, sectorName, whole, workerState } from '../format';
 import type { Worker } from '../types';
 
 const props = defineProps<{ workers: Worker[]; since: (iso: string) => number }>();
@@ -50,7 +50,7 @@ const task = (w: Worker) => (w.task ? (w.task === 'mine' ? 'Excavar' : 'Repasar'
             </td>
             <td data-label="Estado">{{ workerState(w.state) }}</td>
             <td data-label="Sector">
-              <template v-if="w.sector">{{ task(w) }} {{ sectorName(w.sector) }} · piso {{ w.layer! + 1 }}</template>
+              <template v-if="w.sector">{{ task(w) }} {{ w.layer! < 0 ? 'Rampa' : `${sectorName(w.sector)} · ${layerName(w.layer!)}` }}</template>
               <span v-else class="muted">ninguno</span>
             </td>
             <td data-label="Avance">

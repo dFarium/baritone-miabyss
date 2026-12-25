@@ -202,7 +202,7 @@ final class WallRepair {
 	}
 
 	/** La cara de un bloque vecino que, al pulsarla, pone el nuevo en `pos`; null si no se ve ninguna. */
-	private static BlockHitResult against(Minecraft mc, Vec3 eye, BlockPos pos) {
+	static BlockHitResult against(Minecraft mc, Vec3 eye, BlockPos pos) {
 		for (Direction side : Direction.values()) {
 			BlockPos neighbor = pos.relative(side);
 			BlockState state = mc.level.getBlockState(neighbor);
@@ -363,7 +363,7 @@ final class WallRepair {
 	}
 
 	/** Dónde hay piedra: casilla del inventario del jugador (la barra es 0..8), o −1. */
-	private static int stoneSlot(LocalPlayer player) {
+	static int stoneSlot(LocalPlayer player) {
 		var items = player.getInventory().getNonEquipmentItems();
 		for (int slot = 0; slot < items.size(); slot++) {
 			if (items.get(slot).is(Items.COBBLESTONE)) return slot;
@@ -372,7 +372,7 @@ final class WallRepair {
 	}
 
 	/** Casilla de la barra a la que traer la piedra: una vacía o la última, nunca la del pico. */
-	private int spare(Inventory inventory) {
+	static int spare(Inventory inventory) {
 		for (int slot = 0; slot < 9; slot++) {
 			if (slot != inventory.getSelectedSlot() && inventory.getItem(slot).isEmpty()) return slot;
 		}

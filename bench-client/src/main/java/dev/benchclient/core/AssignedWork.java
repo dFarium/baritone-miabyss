@@ -35,7 +35,9 @@ public final class AssignedWork {
 		}
 	}
 
-	public record Assignment(long id, int generation, String kind, long projectId, int layer, int ix, int iz, Box box) {
+	/** `ramp`: no es un sector, es la rampa al fondo (docs/08); sus casillas van en la configuración. */
+	public record Assignment(long id, int generation, String kind, long projectId, int layer, int ix, int iz, Box box,
+		boolean ramp) {
 		public boolean verify() {
 			return kind.equals("verify");
 		}
@@ -44,7 +46,7 @@ public final class AssignedWork {
 			JsonObject sector = task.getAsJsonObject("sector");
 			return new Assignment(id, generation, task.get("kind").getAsString(), task.get("projectId").getAsLong(),
 				task.get("layer").getAsInt(), sector.get("ix").getAsInt(), sector.get("iz").getAsInt(),
-				Box.of(task.getAsJsonObject("box")));
+				Box.of(task.getAsJsonObject("box")), task.has("ramp") && task.get("ramp").getAsBoolean());
 		}
 	}
 

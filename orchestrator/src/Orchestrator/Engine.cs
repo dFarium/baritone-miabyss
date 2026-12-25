@@ -47,7 +47,8 @@ public sealed partial class Engine(IDbContextFactory<OrchestratorContext> databa
             revision.StoneQuota, deposited, deposited >= revision.StoneQuota, BoxOf(project), project.LayerHeight, project.SectorSize,
             storage.Select(s => new StorageLocation(s.Category,
                 new Position(s.ChestX, s.ChestY, s.ChestZ), new Position(s.StandX, s.StandY, s.StandZ))).ToList(),
-            project.RepairWalls, openings.Select(o => new Box(new Position(o.MinX, o.MinY, o.MinZ), new Position(o.MaxX, o.MaxY, o.MaxZ))).ToList());
+            project.RepairWalls, openings.Select(o => new Box(new Position(o.MinX, o.MinY, o.MinZ), new Position(o.MaxX, o.MaxY, o.MaxZ))).ToList(),
+            project.RampSide is { } side ? Ramp.Plan(BoxOf(project), side) : null);
     }
 
     private static async Task<long> StoneDeposited(OrchestratorContext db, long projectId) =>

@@ -14,7 +14,7 @@ Fecha: 2026-12-24. Paso 1 **probado en el juego**: [resultados](resultados/2026-
 
 Decisión del usuario (2026-12-24): normalmente **ya existe**. Si no, se excava **en el primer bloque fuera del límite**, serpenteando por un lado del área; cada tramo mide como máximo lo que mide el lado.
 
-Lo que se deduce, sin programar ni probar:
+Lo que se dedujo al decidirlo:
 
 - **No hacen falta puertas:** la rampa va pegada al área, así que cada piso queda abierto a ella donde pasa por su altura. Por piso, eso toca a uno o dos sectores.
 - Baja un bloque por paso. Con un lado de 128 y 147 de alto: un tramo entero y otro corto de unos 20, unos 450 bloques en total (cálculo).
@@ -23,6 +23,24 @@ Lo que se deduce, sin programar ni probar:
 - Por debajo del piso en curso la rampa es un túnel cerrado; por encima queda abierta al hueco, con riesgo de caída para quien baje desde la superficie.
 - La rampa es un acceso: ni se tapia ni se cuenta como hueco de la pared.
 - Un worker en un pozo aún sin conectar con el sector de la rampa no puede salir a depositar hasta que se abra paso.
+
+### Cómo quedó implementada
+
+Programada el 2026-12-24; pruebas puras y de orquestador pasando, **sin probar en el juego**.
+
+- **Se pide por proyecto:** `ramp: { side }` (`north`, `south`, `east` o `west`), con un lado de 4 o más. Sin él no se excava nada: se supone que ya existe.
+- **Trazado** (`orchestrator/src/Orchestrator/Ramp.cs`, única fuente): los puntos donde van los pies, de `maxY` a `minY`, uno más abajo cada vez, por la primera fila de fuera del lado. En cada punto se despejan 3 casillas. En la esquina rodea por la segunda fila: (fin, fila 1, h) → (fin, fila 2, h−1) → (fin−1, fila 2, h−2) → (fin−1, fila 1, h−3). La configuración lleva los puntos.
+- **Reparto:** un piso previo, el −1, con un solo sector cuya caja envuelve la rampa. Hay que excavarlo y repasarlo antes del primer piso; `TaskAssigned` lleva además `ramp: true`. El volumen que cuenta es 3 por punto.
+- **Excavación** (`RampTask`): de pie en un punto despeja el siguiente de arriba abajo, pone piedra si le falta el apoyo y tapa el agua o la lava pegada; si no puede, o no tiene piedra, queda en `WAITING_FOR_OPERATOR` y sigue intentando. Retomada a medias, salta lo hecho mirando el mundo. El repaso la recorre sin tocar nada.
+- **Accesos:** las casillas y los apoyos de la rampa no se pican ni se tapan al arreglar paredes.
+- **Objetos en los peldaños:** al excavar un piso solo se recogen, asomándose, los del peldaño pegado al sector **a la altura de su suelo**. Los que caigan en peldaños más altos o más bajos se quedan.
+- **Llegar andando:** la inundación (`Flood`) sube de uno en uno y baja hasta tres. Sirve para saber si el cofre se alcanza estando a otra altura y por dónde entrar a un sector viniendo de abajo (lado del sector; si no, boca del pozo). Con tope de casillas o chunks sin cargar la respuesta es «no se sabe» y se supone que sí.
+
+Pruebas en el juego, desde `bench/` (la rampa por el norte; con `--deposito`, los cofres a su final, en el fondo):
+
+1. `node src/orchestrated-cli.ts --ports=100 --workers=1 --sectores=1x1 --rampa=existe --deposito=1`
+2. `node src/orchestrated-cli.ts --ports=100 --workers=1 --sectores=1x1 --rampa=excavar`
+3. `node src/orchestrated-cli.ts --ports=100 --workers=1 --sectores=1x1 --alto=10 --rampa=excavar --deposito=1`
 
 ## Cuándo va
 

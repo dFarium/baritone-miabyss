@@ -69,7 +69,8 @@ public sealed partial class Engine
             .FirstOrDefaultAsync();
         return t is null ? null : new CurrentAssignment(t.Id, t.Generation,
             new TaskAssignedBody(t.Kind, projectId, t.Number, new SectorRef(t.Ix, t.Iz),
-                new Box(new Position(t.MinX, t.MinY, t.MinZ), new Position(t.MaxX, t.MaxY, t.MaxZ))));
+                new Box(new Position(t.MinX, t.MinY, t.MinZ), new Position(t.MaxX, t.MaxY, t.MaxZ)),
+                t.Number == Ramp.Layer ? true : null));
     }
 
     private Task<int> Seen(OrchestratorContext db, long workerId)
@@ -259,7 +260,10 @@ public sealed partial class Engine
         {
             // Muestra final con el sector entero, para que el ritmo cuente también lo hecho tras el último avance.
             var volume = await db.Sectors.Where(s => s.Id == done.SectorId)
-                .Select(s => (s.MaxX - s.MinX + 1) * (s.MaxZ - s.MinZ + 1) * (s.Layer.MaxY - s.Layer.MinY + 1))
+                // En la rampa la caja solo envuelve el trazado: se despejan sus casillas, no la caja.
+                .Select(s => s.Layer.Number == Ramp.Layer
+                    ? (s.Layer.MaxY - s.Layer.MinY + 1 - (Ramp.Height - 1)) * Ramp.Height
+                    : (s.MaxX - s.MinX + 1) * (s.MaxZ - s.MinZ + 1) * (s.Layer.MaxY - s.Layer.MinY + 1))
                 .SingleAsync();
             db.MetricSamples.Add(new MetricSample
             {

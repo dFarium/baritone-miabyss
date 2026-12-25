@@ -47,6 +47,7 @@ public sealed class OrchestratorContext(DbContextOptions<OrchestratorContext> op
                 t.HasCheckConstraint("projects_status_check", "status IN ('created','running','paused','stopped','completed')");
                 t.HasCheckConstraint("projects_layer_height_check", "layer_height > 0");
                 t.HasCheckConstraint("projects_sector_size_check", "sector_size > 0");
+                t.HasCheckConstraint("projects_ramp_side_check", "ramp_side IN ('north','south','east','west')");
                 t.HasCheckConstraint("projects_check", "min_x <= max_x AND min_y <= max_y AND min_z <= max_z");
             });
             e.HasKey(x => x.Id).HasName("projects_pkey");
@@ -62,6 +63,7 @@ public sealed class OrchestratorContext(DbContextOptions<OrchestratorContext> op
             e.Property(x => x.LayerHeight).HasColumnName("layer_height");
             e.Property(x => x.SectorSize).HasColumnName("sector_size");
             e.Property(x => x.RepairWalls).HasColumnName("repair_walls");
+            e.Property(x => x.RampSide).HasColumnName("ramp_side");
             e.Property(x => x.Revision).HasColumnName("revision").HasDefaultValue(1);
             e.Property(x => x.QuotaReachedAt).HasColumnName("quota_reached_at");
             e.Property(x => x.CreatedAt).HasColumnName("created_at");

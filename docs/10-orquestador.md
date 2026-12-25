@@ -27,6 +27,8 @@ El área se divide en pisos de 5 de alto (el último, con lo que sobre) y cada p
 3. **Si el repaso encuentra algo, el sector vuelve a `pending`** y se limpia otra vez. Nada se detiene. A la tercera vez se avisa. Al rehacerlo, sus vecinos se repasan de nuevo, por si una veta los alcanzó.
 4. Se reparte de a un sector, el libre **alcanzable** más cercano al último del worker ([docs/12](12-mod-y-orquestador.md)). Quien termina antes toma el siguiente, así un worker lento frena menos a los demás.
 
+**La rampa al fondo** ([docs/08](08-deposito.md)), si el proyecto la pide (`ramp: { side }`, guardado en `projects.ramp_side`), es un piso previo, el −1, con un solo sector (0,0) cuya caja envuelve el trazado: valen los mismos plazos, generaciones, repaso y «completo antes de bajar». Su volumen son 3 casillas por punto, no la caja. Los puntos van en la configuración (`ramp`) y no se guardan: salen del área y el lado. Programado y probado sin el juego el 2026-12-24; **sin probar en el juego**.
+
 ## Asignaciones
 
 - Cada asignación tiene una **generación** que crece por sector. Un mensaje con una generación vieja se rechaza y no cambia nada.

@@ -20,7 +20,7 @@ public sealed partial class Engine
                 Name = request.Name, Status = "created",
                 MinX = box.Min.X, MinY = box.Min.Y, MinZ = box.Min.Z, MaxX = box.Max.X, MaxY = box.Max.Y, MaxZ = box.Max.Z,
                 LayerHeight = request.LayerHeight, SectorSize = request.SectorSize, CreatedAt = Now,
-                RepairWalls = request.RepairWalls,
+                RepairWalls = request.RepairWalls, RampSide = request.Ramp?.Side,
             };
             db.Projects.Add(project);
             await db.SaveChangesAsync();
@@ -39,13 +39,29 @@ public sealed partial class Engine
                 ProjectId = project.Id, MinX = o.Min.X, MinY = o.Min.Y, MinZ = o.Min.Z, MaxX = o.Max.X, MaxY = o.Max.Y, MaxZ = o.Max.Z,
             }));
 
+            var ramp = request.Ramp is { } r ? Ramp.Plan(box, r.Side) : null;
+            if (ramp is not null)
+            {
+                // Un piso previo con un solo sector: así valen los plazos, el repaso y «completo antes de bajar».
+                var bounds = Ramp.Bounds(ramp);
+                var before = new Layer
+                {
+                    ProjectId = project.Id, Number = Ramp.Layer, MinY = bounds.Min.Y, MaxY = bounds.Max.Y, Status = "mining",
+                };
+                db.Layers.Add(before);
+                db.Sectors.Add(new Sector
+                {
+                    Layer = before, Ix = 0, Iz = 0, MinX = bounds.Min.X, MinZ = bounds.Min.Z, MaxX = bounds.Max.X, MaxZ = bounds.Max.Z,
+                });
+            }
+
             var sectors = Planner.Sectors(box, request.SectorSize).ToList();
             foreach (var plan in Planner.Layers(box, request.LayerHeight))
             {
                 var layer = new Layer
                 {
                     ProjectId = project.Id, Number = plan.Number, MinY = plan.MinY, MaxY = plan.MaxY,
-                    Status = plan.Number == 0 ? "mining" : "locked",
+                    Status = plan.Number == 0 && ramp is null ? "mining" : "locked",
                 };
                 db.Layers.Add(layer);
                 db.Sectors.AddRange(sectors.Select(s => new Sector

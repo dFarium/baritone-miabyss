@@ -25,6 +25,8 @@ public sealed class Project
     public long Version { get; set; }
     /// <summary>Los workers sacan el mineral de las paredes y tapan lo abierto (docs/11-paredes.md).</summary>
     public bool RepairWalls { get; set; }
+    /// <summary>Lado por el que baja la rampa al fondo (docs/08), o nulo si no hay que excavarla.</summary>
+    public string? RampSide { get; set; }
 }
 
 public sealed class Layer

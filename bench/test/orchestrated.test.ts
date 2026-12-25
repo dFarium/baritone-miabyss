@@ -136,3 +136,28 @@ test("con paredes se admiten hasta 2 objetos enganchados arriba, en el canto; en
   assert.equal(lost(38, 1), 1);
   assert.equal(lost(42, 1, false), 1);
 });
+
+test("con rampa: va antes del primer piso y solo la rompe, por su trazado, quien la tiene", () => {
+  /** Como `good`, con la rampa asignada antes; el trazado va por la fila de fuera z = -1. */
+  const steps = [42, 41, 40].map((y, i) => ({ x: 448 + i, y, z: -1 }));
+  const before = [row(5, -1, "mine", 100, 500), row(6, -1, "verify", 500, 900)];
+  const dig = (ms: number, x: number, y: number, z = -1, player = "W1"): ServerEvent =>
+    ({ type: "break", pos: [x, y, z], player, ms, cancelled: false });
+  const data: OrchestratedData = {
+    ...good, assignments: [...before, ...good.assignments], sectors: [{ ...sectors[0]!, layer: -1 }, ...sectors],
+    server: [dig(200, 448, 42), dig(300, 449, 43), ...good.server],
+    ramp: { steps, blocked: [], unsupported: [] },
+  };
+  assert.deepEqual(evaluateOrchestrated(data).motivos, []);
+  const wrong = evaluateOrchestrated({
+    ...data, server: [...data.server, dig(300, 448, 41), dig(1_600, 448, 43), dig(300, 448, 42, -1, "W2")],
+    ramp: { steps, blocked: ["450 40 -1"], unsupported: ["448 41 -1"] },
+  });
+  // La casilla bajo un peldaño no es del trazado; en el repaso y para otro worker, no hay permiso.
+  assert.equal(wrong.fueraDelArea, 1);
+  assert.equal(wrong.sinAsignacion, 2);
+  for (const text of ["sin despejar", "sin apoyo"]) assert.ok(wrong.motivos.some((m) => m.includes(text)), wrong.motivos.join("; "));
+  // Sin cerrar la rampa no se puede empezar el primer piso.
+  const early = evaluateOrchestrated({ ...data, assignments: [...before, row(1, 0, "mine", 600, 5_000), ...good.assignments.slice(1)] });
+  assert.ok(early.motivos.some((m) => m.includes("antes de cerrar el piso anterior")), early.motivos.join("; "));
+});

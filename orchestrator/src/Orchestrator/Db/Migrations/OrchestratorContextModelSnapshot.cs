@@ -429,6 +429,10 @@ namespace Orchestrator.Db.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("quota_reached_at");
 
+                    b.Property<string>("RampSide")
+                        .HasColumnType("text")
+                        .HasColumnName("ramp_side");
+
                     b.Property<bool>("RepairWalls")
                         .HasColumnType("boolean")
                         .HasColumnName("repair_walls");
@@ -462,6 +466,8 @@ namespace Orchestrator.Db.Migrations
                             t.HasCheckConstraint("projects_check", "min_x <= max_x AND min_y <= max_y AND min_z <= max_z");
 
                             t.HasCheckConstraint("projects_layer_height_check", "layer_height > 0");
+
+                            t.HasCheckConstraint("projects_ramp_side_check", "ramp_side IN ('north','south','east','west')");
 
                             t.HasCheckConstraint("projects_sector_size_check", "sector_size > 0");
 

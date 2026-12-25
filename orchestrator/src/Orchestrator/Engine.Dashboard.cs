@@ -43,8 +43,10 @@ public sealed partial class Engine
                 Ix = (int?)a!.Sector.Ix,
                 Iz = (int?)a!.Sector.Iz,
                 Blocks = (int?)a!.BlocksCleared,
-                SectorBlocks = (int?)((a!.Sector.MaxX - a.Sector.MinX + 1) * (a.Sector.MaxZ - a.Sector.MinZ + 1)
-                                      * (a.Sector.Layer.MaxY - a.Sector.Layer.MinY + 1)),
+                SectorBlocks = (int?)(a!.Sector.Layer.Number == Ramp.Layer
+                    ? (a.Sector.Layer.MaxY - a.Sector.Layer.MinY + 1 - (Ramp.Height - 1)) * Ramp.Height
+                    : (a.Sector.MaxX - a.Sector.MinX + 1) * (a.Sector.MaxZ - a.Sector.MinZ + 1)
+                      * (a.Sector.Layer.MaxY - a.Sector.Layer.MinY + 1)),
             }).ToListAsync();
         var workers = rows.Select(r => new DashboardWorker(r.Id, r.Name, connected.Contains(r.Id),
             connected.Contains(r.Id) ? r.State : null, r.LastSeenAt, r.Task, r.Layer,
@@ -71,7 +73,8 @@ public sealed partial class Engine
         long total = 0, cleared = 0;
         foreach (var layer in layers)
         {
-            var volume = area * (layer.MaxY - layer.MinY + 1);
+            var height = layer.MaxY - layer.MinY + 1;
+            var volume = layer.Number == Ramp.Layer ? (height - (Ramp.Height - 1)) * Ramp.Height : area * height;
             total += volume * layer.TotalSectors;
             cleared += layer.Sectors.Sum(s => Planner.IsExcavated(s.Status) ? volume : Math.Min(s.BlocksCleared, volume));
         }
