@@ -52,9 +52,13 @@ export const orchestratedTerrain = (columns: number, rows: number, height: numbe
 export interface WallsData {
   /** Casillas de pared que no quedaron con piedra: hueco, mineral u otra cosa. */
   readonly open: readonly string[];
+  /** Lo roto detrás de la superficie que quedó hueco. */
+  readonly sealed?: readonly string[];
   /** Con `--prueba=paredes`: mineral que había que sacar y casillas de fluido que había que tapar y no lo están. */
   readonly mustBreak: readonly Vec3[];
   readonly unplugged: readonly string[];
+  /** Lo que sueltan los minerales con lava pegada detrás: puede quemarse, uno por mineral. */
+  readonly byLava?: readonly string[];
 }
 
 /** La rampa excavada: su trazado y, al terminar, lo que no quedó bien según el mundo. */
@@ -72,6 +76,8 @@ const WALL_REACH = 6;
 const LEDGE_HEIGHT = 2;
 /** Objetos que pueden quedar enganchados en el canto de la pared sin invalidar la corrida. */
 export const MAX_ON_LEDGE = 2;
+/** Huecos de 1 bloque que se admiten detrás de la pared ya entera: se picaron por un ángulo desde el que no se puede tapar. */
+export const MAX_SEALED = 2;
 
 export interface AssignmentRow {
   readonly id: number;
@@ -138,6 +144,9 @@ export interface OrchestratedMetrics {
   readonly sinTerminar: number;
   /** Objetos enganchados en el canto de la pared, fuera del alcance del jugador (docs/11). */
   readonly enRepisa: number;
+  /** Objetos que se llevó la lava puesta por la prueba. */
+  readonly quemados: number;
+  readonly encerrados: number;
   /** Bloques puestos en las paredes. */
   readonly colocados: number;
   readonly workers: readonly { readonly nombre: string; readonly roturas: number; readonly paquetesPorSegundo: number; readonly segundosEsperando: number }[];
@@ -255,6 +264,8 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   if (data.walls) {
     const { open, mustBreak, unplugged } = data.walls;
     if (open.length > 0) motivos.push(`${open.length} casillas de pared sin piedra; la primera, ${open[0]}`);
+    const sealed = data.walls.sealed ?? [];
+    if (sealed.length > MAX_SEALED) motivos.push(`${sealed.length} huecos encerrados tras la pared; el primero, ${sealed[0]}`);
     if (unplugged.length > 0) motivos.push(`fluido sin tapar en ${unplugged.join(", ")}`);
     const missed = mustBreak.filter(({ x, y, z }) => !dug.has(`${x} ${y} ${z}`));
     if (missed.length > 0) {
@@ -310,10 +321,18 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   }
   const onLedge = [...ledge.values()].reduce((sum, n) => sum + n, 0);
   if (onLedge > MAX_ON_LEDGE) motivos.push(`${onLedge} objetos enganchados en el canto de la pared`);
+  let burned = 0;
   for (const type of new Set([...Object.keys(data.drops), ...Object.keys(data.collected)])) {
     const dropped = data.drops[type] ?? 0;
     // La piedra puesta en las paredes salió de lo recogido.
     const collected = (data.collected[type] ?? 0) + (type === STONE ? places.length : 0) + (ledge.get(type) ?? 0);
+    // Ni recogido, ni en el suelo, ni caducado: solo la lava lo explica, y solo donde la prueba la puso.
+    const vanished = dropped - (data.collected[type] ?? 0) - (type === STONE ? places.length : 0) - (data.ground[type] ?? 0) - (data.despawned[type] ?? 0);
+    const allowed = data.walls?.byLava?.filter((item) => item === type).length ?? 0;
+    if (vanished > 0 && vanished <= allowed && dropped - collected === vanished) {
+      burned += vanished;
+      continue;
+    }
     if (dropped !== collected) motivos.push(`${type}: recogidos ${collected} de ${dropped} (suelo ${data.ground[type] ?? 0}, desaparecidos ${data.despawned[type] ?? 0})`);
   }
 
@@ -337,6 +356,8 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     retrabajos,
     sinTerminar: assignments.filter((a) => a.end !== "completed").length,
     enRepisa: onLedge,
+    quemados: burned,
+    encerrados: data.walls?.sealed?.length ?? 0,
     colocados: places.length,
     workers: data.workers.map(({ name, ticks }) => ({
       nombre: name,

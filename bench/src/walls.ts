@@ -34,6 +34,8 @@ export interface WallsSite {
   readonly mustBreak: readonly Vec3[];
   /** Donde estaban el agua y la lava: tienen que acabar tapados con piedra. */
   readonly plugged: readonly Vec3[];
+  /** Lo que suelta el mineral que tapa la lava. */
+  readonly byLava: readonly string[];
 }
 
 /** Un caso de cada del diseño sobre un sector de 16 x 16 y 5 de alto. */
@@ -65,5 +67,5 @@ export function wallsSite({ min, max }: Box): WallsSite {
   const water = put(at(east + 1, 1, 2), "water");
   const hot = put({ x: min.x + 9, y: min.y + 1, z: south }, "iron_ore");
   const lava = put({ x: min.x + 9, y: min.y + 1, z: south + 1 }, "lava");
-  return { setup, mustBreak: [...lone, ...vein, ...deep.slice(0, 3), gravel, wet, hot], plugged: [water, lava] };
+  return { setup, mustBreak: [...lone, ...vein, ...deep.slice(0, 3), gravel, wet, hot], plugged: [water, lava], byLava: ["minecraft:raw_iron"] };
 }

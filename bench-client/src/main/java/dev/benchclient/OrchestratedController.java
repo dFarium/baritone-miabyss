@@ -204,6 +204,9 @@ final class OrchestratedController implements Controller {
 		worker.add(mine);
 		// Lo que caiga en el peldaño de la rampa pegado al sector, a la altura de su suelo, se recoge asomándose.
 		lanes.openings(rampSteps().stream().filter(p -> p.getY() == area.minY() && beside(area, p)).toList());
+		// Y lo que quede en los accesos, a cualquier altura de este piso, yendo a por ello al final.
+		lanes.accesses(openings().stream().filter(a -> a.maxY() >= area.minY() && a.minY() <= area.maxY()
+			&& a.maxX() >= area.minX() - 2 && a.minX() <= area.maxX() + 2 && a.maxZ() >= area.minZ() - 2 && a.minZ() <= area.maxZ() + 2).toList());
 		if (deposit != null) {
 			deposit.lanes(lanes);
 			lanes.afterSector(() -> deposit.request("sector"));

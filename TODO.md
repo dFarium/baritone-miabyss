@@ -30,8 +30,9 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 3. ~~Depósito con cofre sin fondo~~ (hecho).
 4. ~~Mod conectado al orquestador, en el juego~~ (hecho).
 5. ~~Depósito con varios cofres y con varios workers~~ (hecho).
-6. Mineral de las paredes y parchado ([docs/11](docs/11-paredes.md)).
-7. Ruta real al depósito del fondo: falta decidirla con el usuario.
+6. ~~Mineral de las paredes y parchado ([docs/11](docs/11-paredes.md))~~ (hecho).
+7. ~~Rampa al depósito del fondo, existente o excavada ([docs/08](docs/08-deposito.md))~~ (hecha, con 1 worker y por el norte).
+8. Rampa con varios workers, y cuota de piedra: soltar solo la sobrante.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -134,7 +135,7 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 ### Reparación (§9)
 - [ ] Mineral en la pasada actual: extraer sin rellenar.
 - [ ] Mineral en pasadas futuras: dejarlo o reparar el suelo.
-- [ ] Mineral en las paredes: sacarlo, recogerlo y **parchar el hueco** (decisión del usuario del 2026-12-24). Solo dentro del límite autorizado. Solo cuenta como pared el contorno del **área completa**, más el fondo final y el techo de la primera pasada; el límite con el sector de otro worker no se parcha. El worker debe conocer los dos límites. En la fase D quedaron unos 60 bloques por corrida, casi todos en las paredes.
+- [x] **Hecho** ([resultados](docs/resultados/2026-12-24-paredes-y-rampa.md)). Mineral en las paredes: sacarlo, recogerlo y **parchar el hueco** (decisión del usuario del 2026-12-24). Solo dentro del límite autorizado. Solo cuenta como pared el contorno del **área completa**, más el fondo final y el techo de la primera pasada; el límite con el sector de otro worker no se parcha. El worker debe conocer los dos límites. En la fase D quedaron unos 60 bloques por corrida, casi todos en las paredes.
 - [ ] Registrar y verificar las reparaciones pendientes. Reserva de bloques configurable.
 
 ### Inventario y mochilas (§10)
@@ -145,6 +146,8 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 ### Depósitos (§11)
 - [x] Investigada la maldición y las formas de subir: [docs/09](docs/09-maldicion-y-subida.md). La escalera de mano queda descartada.
 - [x] 👤 Depósito definitivo: uno fijo al fondo, fuera del área, con rampa.
+- [x] Rampa al fondo: excavarla si no existe y recoger lo que caiga en ella ([resultados](docs/resultados/2026-12-24-paredes-y-rampa.md)).
+- [ ] Rampa con varios workers y sectores, por los otros tres lados y con fluidos en el trazado.
 - [ ] Medir cuánto cuesta un viaje al fondo y decidir si compensan depósitos temporales.
 - [ ] Contenedores por categoría, estación de espera y zonas seguras.
 - [ ] Depositar, reabastecerse y volver.

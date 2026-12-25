@@ -3,8 +3,10 @@ package dev.benchclient;
 import dev.benchclient.core.Walls;
 import java.util.ArrayDeque;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.Predicate;
@@ -61,6 +63,8 @@ final class LaneController implements Controller {
 	 * expulsión y lo sigue viendo en la pared. Tras parchar se va a por lo que parezca estar hasta a esta distancia.
 	 */
 	private static final double EMBEDDED = 1;
+	/** Un objeto se sostiene en el borde de un bloque con el centro hasta a esta distancia: la mitad de su ancho, y algo. */
+	private static final double OVERHANG = 0.15;
 	/** Tope del repaso de un sector: pasado esto se sigue, aunque quede algo. */
 	private static final int SECTOR_END_TICKS = 1200;
 	/** Distancia mínima al borde de la franja donde el vecino ya bajó. */
@@ -121,6 +125,14 @@ final class LaneController implements Controller {
 	 * se recogen asomándose desde dentro.
 	 */
 	private List<BlockPos> openings = List.of();
+	private List<Walls.Cube> accesses = List.of();
+	/** Viaje en curso a un acceso o de vuelta, objeto al que se va (o null) y si se está fuera del sector. */
+	private Travel climb;
+	private Integer climbItem;
+	private boolean climbed;
+	private int climbWait;
+	/** Objetos de los accesos ya intentados: una vez cada uno. */
+	private final Set<Integer> climbTried = new HashSet<>();
 	/** Aviso interno de sector terminado, antes del que va al runner. */
 	private Runnable onSectorEnd = () -> {};
 	/** Sector suelto del orquestador: el piso lo cierra él, aquí se termina con el sector. */
@@ -177,6 +189,11 @@ final class LaneController implements Controller {
 		return solid(mc, slices.getFirst().sector()).size();
 	}
 
+	/** Accesos junto al sector (la rampa, el depósito), a cualquier altura: al final se va a por lo que haya caído en ellos. */
+	void accesses(List<Walls.Cube> accesses) {
+		this.accesses = accesses;
+	}
+
 	void openings(List<BlockPos> openings) {
 		this.openings = openings;
 	}
@@ -231,7 +248,7 @@ final class LaneController implements Controller {
 	boolean canYield(Minecraft mc) {
 		// Con un hueco a medias no se va al depósito: primero se parcha.
 		return grounded >= GROUNDED_TICKS && !miner.busy() && returned(mc) == null && !activity.equals("baja")
-			&& !(repairing && repair.busy());
+			&& !(repairing && repair.busy()) && !climbing();
 	}
 
 	/**
@@ -620,9 +637,22 @@ final class LaneController implements Controller {
 
 	/** Con la pared ya hecha, el cliente lo ve fuera del área y pegado a ella: ver `EMBEDDED`. */
 	private boolean embedded(ItemMemory.Item item) {
-		return repaired && (item.x < area.minX() || item.x > area.maxX() + 1 || item.z < area.minZ() || item.z > area.maxZ() + 1)
+		return repaired && !inAccess(item) && (item.x < area.minX() || item.x > area.maxX() + 1 || item.z < area.minZ() || item.z > area.maxZ() + 1)
 			&& item.x > area.minX() - EMBEDDED && item.x < area.maxX() + 1 + EMBEDDED
 			&& item.z > area.minZ() - EMBEDDED && item.z < area.maxZ() + 1 + EMBEDDED;
+	}
+
+	/**
+	 * Hasta qué altura cuenta como posado en el suelo. Con la pared ya hecha no queda nada donde apoyarse más arriba:
+	 * lo que el cliente vea alto ya cayó en el servidor. En los accesos sí puede estar alto.
+	 */
+	private double ceiling(ItemMemory.Item item, double floor) {
+		return repaired && !inAccess(item) ? area.maxY() + 1 : floor + 1;
+	}
+
+	private boolean inAccess(ItemMemory.Item item) {
+		return accesses.stream().anyMatch(a -> item.x > a.minX() - OVERHANG && item.x < a.maxX() + 1 + OVERHANG
+			&& item.z > a.minZ() - OVERHANG && item.z < a.maxZ() + 1 + OVERHANG && item.y > a.minY() && item.y < a.maxY() + 1);
 	}
 
 	/** Se ve posado, o lleva tanto sin posarse que el cliente ya no sabe dónde está. */
@@ -647,7 +677,7 @@ final class LaneController implements Controller {
 	private ItemMemory.Item nearest(Minecraft mc, Predicate<ItemMemory.Item> scope) {
 		double floor = floor();
 		return items.all().stream()
-			.filter(item -> !item.abandoned && settled(item) && item.y > floor - (repaired ? 1.25 : 0.75) && item.y < floor + 1)
+			.filter(item -> !item.abandoned && settled(item) && item.y > floor - (repaired ? 1.25 : 0.75) && item.y < ceiling(item, floor))
 			.filter(item -> reachable(mc, item))
 			.filter(scope)
 			.min(Comparator.comparingDouble(item -> distance(mc.player, item))).orElse(null);
@@ -687,6 +717,8 @@ final class LaneController implements Controller {
 			// Lo que haya salido de la pared se repasa con un tope nuevo.
 			sectorEnd = tick;
 		}
+		// Fuera del sector no vale el repaso: primero se termina y se vuelve.
+		if (climbing() && climb(mc, sector)) return;
 		boolean expired = tick - sectorEnd > SECTOR_END_TICKS;
 		if (!expired && sweep(mc)) return;
 		List<BlockPos> left = solid(mc, sector);
@@ -696,6 +728,7 @@ final class LaneController implements Controller {
 			clear(mc, left);
 			return;
 		}
+		if (climb(mc, sector)) return;
 		if (expired) {
 			long objects = items.all().stream().filter(item -> reachable(mc, item)).count();
 			BenchClient.LOGGER.warn("Repaso del sector {} sin terminar tras {} ticks: quedan {} bloques y {} objetos",
@@ -714,6 +747,64 @@ final class LaneController implements Controller {
 		segment = slices.get(slice).segments().size() - 1;
 		next();
 		pause = pauseTicks;
+	}
+
+	private boolean climbing() {
+		return climb != null || climbItem != null || climbed;
+	}
+
+	/** Va por los accesos a por lo caído en ellos, subiendo si es la rampa, y vuelve al sector. Devuelve false cuando no queda nada. */
+	private boolean climb(Minecraft mc, Area sector) {
+		LocalPlayer player = mc.player;
+		if (climb != null) {
+			activity = "rampa";
+			try {
+				if (!climb.tick(mc, null)) return true;
+			} catch (IllegalStateException error) {
+				// Sin poder volver no se sigue; sin poder llegar a un objeto, se deja.
+				if (climbItem == null) throw error;
+				if (!Travel.halt(mc)) return true;
+				BenchClient.LOGGER.info("Sin camino hasta un objeto de un acceso: {}", error.getMessage());
+			}
+			climb = null;
+			climbWait = SETTLE_TICKS;
+			return true;
+		}
+		if (climbItem != null) {
+			activity = "rampa";
+			if (climbWait-- > 0 && mc.level.getEntity(climbItem) != null) return true;
+			climbItem = null;
+		}
+		ItemEntity next = null;
+		BlockPos goal = null;
+		for (Walls.Cube access : accesses) {
+			AABB zone = new AABB(access.minX() - OVERHANG, Math.max(access.minY(), sector.minY()), access.minZ() - OVERHANG,
+				access.maxX() + 1 + OVERHANG, Math.min(access.maxY(), sector.maxY()) + 1, access.maxZ() + 1 + OVERHANG);
+			for (ItemEntity item : mc.level.getEntitiesOfClass(ItemEntity.class, zone)) {
+				if (climbTried.contains(item.getId()) || !zone.contains(item.position())) continue;
+				// Lo que está en el suelo del sector ya lo recoge el repaso.
+				if (sector.contains(item.blockPosition()) && item.getY() < sector.minY() + 0.9) continue;
+				BlockPos stand = new BlockPos(Math.clamp(item.getBlockX(), access.minX(), access.maxX()), Mth.floor(item.getY() + 0.1),
+					Math.clamp(item.getBlockZ(), access.minZ(), access.maxZ()));
+				if (mc.level.getBlockState(stand.below()).getCollisionShape(mc.level, stand.below()).isEmpty()) continue;
+				if (next == null || player.distanceToSqr(item) < player.distanceToSqr(next)) {
+					next = item;
+					goal = stand;
+				}
+			}
+		}
+		if (next != null) {
+			climbTried.add(next.getId());
+			climbItem = next.getId();
+			climbed = true;
+			climb = new Travel(goal.getX() + 0.5, goal.getY(), goal.getZ() + 0.5);
+			return true;
+		}
+		if (!climbed) return false;
+		climbed = false;
+		climb = new Travel(Math.clamp(player.getX(), sector.minX() + 0.5, sector.maxX() + 0.5), sector.minY(),
+			Math.clamp(player.getZ(), sector.minZ() + 0.5, sector.maxZ() + 0.5));
+		return true;
 	}
 
 	/** Los objetos que el cliente aún ve junto al sector al darlo por terminado, para poder explicar un resto. */
@@ -947,5 +1038,7 @@ final class LaneController implements Controller {
 		Walker.stop(mc);
 		miner.stop(mc);
 		if (repair != null) repair.release(mc);
+		if (climb != null) climbed = true;
+		climb = null;
 	}
 }

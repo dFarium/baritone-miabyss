@@ -252,6 +252,7 @@ final class WallRepair {
 		}
 		if (stands.isEmpty()) {
 			walls.unreachable(target);
+			BenchClient.LOGGER.info("Sin alcance desde el sector, se deja: {} en {} {} {}", cell(mc, target), target.x(), target.y(), target.z());
 			walking = 0;
 			step = null;
 			return;

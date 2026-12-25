@@ -237,7 +237,7 @@ async function runOnce(name: string): Promise<boolean> {
     // La API parcha por defecto: sin `--paredes` hay que decir que no.
     repairWalls: walls,
     // La puerta, el nicho y la rampa no son pared: si no, el worker los tapiaría.
-    openings: walls ? openings : undefined,
+    openings: openings.length > 0 ? openings : undefined,
   });
 
   /** Fallos de los clientes: su aviso de error o su cierre. */
@@ -497,19 +497,20 @@ async function runOnce(name: string): Promise<boolean> {
       left = await countSolid(server!.rcon, box);
       if (walls) {
         const open: string[] = [];
+        const sealed: string[] = [];
         for (const cell of wallCells(box, openings)) {
           if (!await isBlock(cell, "minecraft:stone") && !await isBlock(cell, "minecraft:cobblestone")) open.push(`${cell.x} ${cell.y} ${cell.z}`);
         }
         // Y lo roto detrás de la superficie: un hueco encerrado no se ve desde dentro.
         for (const { type, cancelled, pos: [x, y, z] } of events) {
           if (type !== "break" || cancelled || inBox(box, { x, y, z }) || openings.some((opening) => inBox(opening, { x, y, z }))) continue;
-          if (await isBlock({ x, y, z }, "minecraft:air")) open.push(`${x} ${y} ${z} (encerrado)`);
+          if (await isBlock({ x, y, z }, "minecraft:air")) sealed.push(`${x} ${y} ${z}`);
         }
         const unplugged: string[] = [];
         for (const cell of site?.plugged ?? []) {
           if (!await isBlock(cell, "minecraft:cobblestone")) unplugged.push(`${cell.x} ${cell.y} ${cell.z}`);
         }
-        repaired = { open, unplugged, mustBreak: site?.mustBreak ?? [] };
+        repaired = { open, sealed, unplugged, mustBreak: site?.mustBreak ?? [], byLava: site?.byLava };
       }
       if (rampMode === "excavar") {
         const blocked: string[] = [];

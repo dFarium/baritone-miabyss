@@ -54,7 +54,7 @@ Al excavar un sector, el worker queda en un pozo de 5 de hondo. No puede subir s
 
 **Depósito con varios cofres (probado el 2026-12-24, [resultados](resultados/2026-12-24-deposito-equipo.md)):** el controlador toma de `storage` todos los cofres de `stone` y `valuables`, envía un `DepositMade` por cofre, informa `WAITING_FOR_OPERATOR` con todos llenos (el orquestador lo convierte en aviso solo al cambiar) y, al entrar en un sector ya bajado, prefiere el lado al que se llega andando. Detalle y pruebas en [docs/08](08-deposito.md).
 
-## La rampa (sin probar en el juego)
+## La rampa (probada en el juego)
 
 - `TaskAssigned` con `ramp: true` (piso −1) no crea carriles sino `RampTask`, con los puntos de `config.ramp`. Informa y entrega como un sector; en el repaso, `clean` es «todo despejado y con apoyo».
 - **Entrada viniendo de abajo o de fuera** (depósito, final de la rampa): una sola inundación desde el jugador y, por orden, lado del sector alcanzable, boca del pozo alcanzable y, si no se sabe, el lado más cercano. Desde arriba no cambia nada.

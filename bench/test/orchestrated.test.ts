@@ -137,6 +137,25 @@ test("con paredes se admiten hasta 2 objetos enganchados arriba, en el canto; en
   assert.equal(lost(42, 1, false), 1);
 });
 
+test("con paredes se admiten hasta 2 huecos encerrados detrás", () => {
+  const run = (sealed: string[]) => evaluateOrchestrated({ ...good, walls: { open: [], mustBreak: [], unplugged: [], sealed } });
+  assert.deepEqual([run(["465 42 0", "466 42 0"]).motivos.length, run(["465 42 0"]).encerrados], [0, 1]);
+  assert.equal(run(["465 42 0", "466 42 0", "467 42 0"]).motivos.length, 1);
+});
+
+test("lo que se quema solo se admite para el mineral con lava detrás, y uno por mineral", () => {
+  const run = (vanished: number, ground: number, byLava: string[]) => evaluateOrchestrated({
+    ...good, walls: { open: [], mustBreak: [], unplugged: [], byLava }, drops: { "minecraft:raw_iron": 5 },
+    collected: { "minecraft:raw_iron": 5 - vanished - ground }, ground: { "minecraft:raw_iron": ground },
+    server: ground ? [...good.server, { type: "ground", pos: [450, 38, 15], item: "minecraft:raw_iron", amount: ground }] : good.server,
+  });
+  assert.deepEqual([run(1, 0, ["minecraft:raw_iron"]).motivos.length, run(1, 0, ["minecraft:raw_iron"]).quemados], [0, 1]);
+  assert.equal(run(2, 0, ["minecraft:raw_iron"]).motivos.length, 1);
+  assert.equal(run(1, 0, []).motivos.length, 1);
+  assert.equal(run(0, 1, ["minecraft:raw_iron"]).motivos.length, 1);
+  assert.equal(run(1, 1, ["minecraft:raw_iron"]).motivos.length, 1);
+});
+
 test("con rampa: va antes del primer piso y solo la rompe, por su trazado, quien la tiene", () => {
   /** Como `good`, con la rampa asignada antes; el trazado va por la fila de fuera z = -1. */
   const steps = [42, 41, 40].map((y, i) => ({ x: 448 + i, y, z: -1 }));

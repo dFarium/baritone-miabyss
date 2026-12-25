@@ -26,14 +26,14 @@ Lo que se dedujo al decidirlo:
 
 ### Cómo quedó implementada
 
-Programada el 2026-12-24; pruebas puras y de orquestador pasando, **sin probar en el juego**.
+Programada el 2026-12-24; **probada en el juego** por el norte y con 1 worker ([resultados](resultados/2026-12-24-paredes-y-rampa.md)).
 
-- **Se pide por proyecto:** `ramp: { side }` (`north`, `south`, `east` o `west`), con un lado de 4 o más. Sin él no se excava nada: se supone que ya existe.
+- **Se pide por proyecto:** `ramp: { side }` (`north`, `south`, `east` o `west`), con un lado de 4 o más. Sin él no se excava nada: se supone que ya existe. **Una rampa existente hay que declararla en `openings`** (una o varias cajas, hasta 256): si no, el worker no recoge lo que caiga en ella y puede tapiarla al arreglar paredes.
 - **Trazado** (`orchestrator/src/Orchestrator/Ramp.cs`, única fuente): los puntos donde van los pies, de `maxY` a `minY`, uno más abajo cada vez, por la primera fila de fuera del lado. En cada punto se despejan 3 casillas. En la esquina rodea por la segunda fila: (fin, fila 1, h) → (fin, fila 2, h−1) → (fin−1, fila 2, h−2) → (fin−1, fila 1, h−3). La configuración lleva los puntos.
 - **Reparto:** un piso previo, el −1, con un solo sector cuya caja envuelve la rampa. Hay que excavarlo y repasarlo antes del primer piso; `TaskAssigned` lleva además `ramp: true`. El volumen que cuenta es 3 por punto.
 - **Excavación** (`RampTask`): de pie en un punto despeja el siguiente de arriba abajo, pone piedra si le falta el apoyo y tapa el agua o la lava pegada; si no puede, o no tiene piedra, queda en `WAITING_FOR_OPERATOR` y sigue intentando. Retomada a medias, salta lo hecho mirando el mundo. El repaso la recorre sin tocar nada.
 - **Accesos:** las casillas y los apoyos de la rampa no se pican ni se tapan al arreglar paredes.
-- **Objetos en los peldaños:** al excavar un piso solo se recogen, asomándose, los del peldaño pegado al sector **a la altura de su suelo**. Los que caigan en peldaños más altos o más bajos se quedan.
+- **Objetos en los peldaños:** los del peldaño a la altura del suelo del sector se recogen asomándose. A por los demás, a cualquier altura del piso, se va andando al acabar el sector y se vuelve. Vale para la rampa y para cualquier acceso declarado.
 - **Llegar andando:** la inundación (`Flood`) sube de uno en uno y baja hasta tres. Sirve para saber si el cofre se alcanza estando a otra altura y por dónde entrar a un sector viniendo de abajo (lado del sector; si no, boca del pozo). Con tope de casillas o chunks sin cargar la respuesta es «no se sabe» y se supone que sí.
 
 Pruebas en el juego, desde `bench/` (la rampa por el norte; con `--deposito`, los cofres a su final, en el fondo):

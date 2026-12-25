@@ -6,7 +6,7 @@ public record SectorPlan(int Ix, int Iz, int MinX, int MinZ, int MaxX, int MaxZ)
 /// <summary>División del área en pisos y sectores, y validación de lo que llega por la API.</summary>
 public static class Planner
 {
-    private const int MaxOpenings = 64;
+    private const int MaxOpenings = 256;
     const int MaxSectors = 100_000;
     private static readonly string[] Categories = ["stone", "valuables", "potions", "food", "tools"];
 

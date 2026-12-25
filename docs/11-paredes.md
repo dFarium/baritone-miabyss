@@ -44,17 +44,19 @@ Al terminar cada sector que toque el contorno, **antes de ir al depósito**: el 
 
 ## Qué quedó hecho
 
-Implementado el 2026-12-24, solo en el controlador `orquestado`. **Sin probar en el juego.**
+Implementado el 2026-12-24, solo en el controlador `orquestado`. **Probado en el juego** ([resultados](resultados/2026-12-24-paredes-y-rampa.md)).
 
 - **Activación:** `repairWalls` (por defecto `true` en la API) y `openings` (cajas), guardados en `projects.repair_walls` y `project_openings` (migración `Paredes`, solo añade) y enviados en la configuración. Los proyectos que ya existían quedan sin paredes.
 - **Decisión** (`core/Walls.java`, con pruebas): qué picar, qué tapar y en qué orden. La lista de minerales está en `core/Ores.java`.
 - **En el juego** (`WallRepair.java`): corre al final del sector, antes de entregarlo y del depósito. Se acerca sin salir del sector, a puntos desde los que ya se ve la casilla (como mucho 4 intentos); sin ninguno, la da por inalcanzable. Espera 10 ticks tras romper y 20 tras poner. Con un hueco a medias no cede el control (tampoco a una pausa), salvo que falte piedra.
-- **Orden:** fluido, mineral (y grava caída), recoger (hasta 5 s), rellenar de dentro afuera y recoger otra vez.
+- **Orden:** fluido, mineral (y grava caída), recoger lo alcanzable (1,5 s por objeto), rellenar de lo más hondo a lo más cercano, contado por dentro del hueco, y recoger otra vez. Los huecos del suelo se tapan al momento, para no caer en ellos.
 - **Repaso:** con un hueco, fluido o mineral en la pared de su sector, `clean=false`.
 - **Migraciones:** con dos, dos orquestadores que arrancan a la vez podían chocar (EF suelta el bloqueo entre una y otra); `Database.Migrate` ahora repite.
 
 Límites conocidos:
 
+- Si la veta dobla, puede quedar un hueco de 1 bloque detrás de la pared ya entera: se alcanza a picar, pero no a tapar. Se anota en el registro.
+- La lava de detrás de un mineral puede quemar lo que este suelta.
 - Un bloque no entero que no se puede sustituir (losa, antorcha) no se toca ni se tapa.
 - Un mineral que se ve tras un fluido se deja, salvo el que ya daba al área.
 - La grava de una pared que no ha caído se deja puesta.
