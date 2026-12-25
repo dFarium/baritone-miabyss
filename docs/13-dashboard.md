@@ -19,9 +19,21 @@ Fecha: 2026-12-24. Primera versión, con workers simulados. Cubre la especificac
 5. **Workers:** conexión, estado, sector, avance y último latido; dar de alta uno nuevo y mostrar su token una vez.
 6. **Avisos:** cuota llena, sectores que se rehacen, plazos vencidos y desconexiones.
 
-## Qué no muestra todavía
+## Ampliación (2026-12-25)
 
-Salud, hambre, durabilidad, Haste, pociones, inventario, amenazas y saturación de depósitos: el worker aún no los envía. Llegan con su función en la parte 6. No se ponen casillas vacías.
+**Diseño; sin programar.** Va en dos pasos.
+
+### Paso 1: ver cómo está cada worker
+
+- El latido lleva, además, un `status` opcional: posición, vida, hambre, segundos de prisa minera, durabilidad del pico más gastado en %, pociones, unidades de comida, casillas libres del inventario y de las mochilas. Sin mochilas o sin pico, el dato no se envía.
+- **Solo en memoria:** el orquestador guarda el último de cada worker y no escribe en la base. Al desconectarse deja de mostrarse, para no enseñar datos viejos como actuales.
+- Avisos nuevos, una vez por causa: `no_potions`, `no_food`, `no_pick` y `storage_full`. Van por el campo `alert` que ya existe.
+- Panel de logística: la lista de sitios declarados por categoría con sus coordenadas, y lo guardado frente a la cuota. No dice cuánto queda libre en cada cofre: nadie lo sabe sin abrirlo.
+
+### Paso 2: configurar la tarea real
+
+- Declarar y corregir desde la página los cofres, la mesa, la lava, el cuarto seguro, los accesos y la rampa, al crear el proyecto y también con él en pausa. Hasta ahora solo se podía por la API.
+- El servidor de destino, con una lista de servidores permitidos. **El mod sigue bloqueado a 127.0.0.1** hasta que llegue la tarea real: la página lo dirá.
 
 ## Cómo se prueba
 
