@@ -49,6 +49,8 @@ final class OrchestratedController implements Controller {
 	private List<DepositTask.Depot> depots = List.of();
 	/** La mesa de trabajo del depósito, o null. */
 	private DepositTask.Depot table;
+	/** Los cofres con picos de recambio. */
+	private final List<DepositTask.Depot> tools = new ArrayList<>();
 	/** La asignación que se está haciendo, y su excavación; null sin trabajo. */
 	private AssignedWork.Assignment working;
 	private LaneController lanes;
@@ -321,6 +323,7 @@ final class OrchestratedController implements Controller {
 		points.add(player.blockPosition());
 		for (DepositTask.Depot depot : depots) points.add(depot.chest());
 		if (table != null) points.add(table.chest());
+		for (DepositTask.Depot chest : tools) points.add(chest.chest());
 		int minX = Integer.MAX_VALUE;
 		int minZ = Integer.MAX_VALUE;
 		int maxX = Integer.MIN_VALUE;
@@ -370,19 +373,22 @@ final class OrchestratedController implements Controller {
 				default -> null;
 			};
 			boolean crafting = storage.get("category").getAsString().equals("crafting");
-			if (category == null && !crafting) continue;
+			boolean spares = storage.get("category").getAsString().equals("tools");
+			if (category == null && !crafting && !spares) continue;
 			BlockPos chest = position(storage.getAsJsonObject("chest"));
 			BlockPos stand = position(storage.getAsJsonObject("stand"));
 			DepositTask.Depot depot = new DepositTask.Depot(chest, stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5, category);
 			if (crafting) table = depot;
+			else if (spares) tools.add(depot);
 			else found.add(depot);
 		}
-		if (found.isEmpty()) return;
+		if (found.isEmpty() && tools.isEmpty()) return;
 		depots = found;
 		// La cuota se lee en cada consulta: la configuración cambia en marcha.
 		deposit = new DepositTask(mc, lanes, depots, kind -> flag(kind == Deposit.Kind.STONE ? "stoneReached" : "cobbleReached"));
 		deposit.onDelivered(work::deposited);
 		deposit.table(table);
+		deposit.tools(tools);
 		deposit.onFoot(depot -> onFoot(depot.x(), Mth.floor(depot.y()), depot.z()));
 		if (lanes != null) lanes.afterSector(() -> deposit.request("sector"));
 		worker.add(deposit);

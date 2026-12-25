@@ -65,3 +65,13 @@ test("la estación de lava va al este, a 4 de los cofres, con roca a los lados y
     ]);
   }
 });
+
+test("el cofre de picos va en la pared del oeste, con aire encima para que se abra", () => {
+  assert.equal(nicheSite(box, 1).tools, undefined);
+  const { carve, setup, tools, table } = nicheSite(box, 1, true, true, true);
+  const { chest, stand } = tools!;
+  const open = (p: Vec3) => carve.some(({ min, max }) => p.x >= min.x && p.x <= max.x && p.y >= min.y && p.y <= max.y && p.z >= min.z && p.z <= max.z);
+  assert.ok(open(stand) && !open(chest) && open({ ...chest, y: chest.y + 1 }) && chest.z < box.min.z);
+  assert.notDeepEqual(chest, table!.chest);
+  assert.ok(setup.includes(`setblock ${chest.x} ${chest.y} ${chest.z} minecraft:chest[facing=east]`));
+});

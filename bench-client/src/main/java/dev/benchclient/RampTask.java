@@ -111,7 +111,7 @@ final class RampTask implements Task {
 
 	@Override
 	public Worker.State state() {
-		if (waiting) return Worker.State.WAITING_FOR_OPERATOR;
+		if (waiting || !inspect && Miner.exhausted(mc.player)) return Worker.State.WAITING_FOR_OPERATOR;
 		return travel != null ? Worker.State.NAVIGATING : Worker.State.MINING;
 	}
 
@@ -155,6 +155,8 @@ final class RampTask implements Task {
 			if (miner.resume(mc)) wait = AFTER_BREAK_TICKS;
 			return;
 		}
+		// Sin pico servible no se sigue: ni se pica ni cuenta como atasco.
+		if (!inspect && Miner.exhausted(player)) return;
 		if (wait > 0) {
 			wait--;
 			return;

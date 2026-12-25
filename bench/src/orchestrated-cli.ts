@@ -10,6 +10,8 @@ import { buildAll, CLIENT_DIR, clientCommand, configureClient, gradle, installPl
 import { countItems, DRAINED, FORTUNE_PICKAXE, PICKAXE, SILK_PICKAXE } from "./kit.ts";
 import { watchMemory } from "./memory.ts";
 import { countCommands, emptyCommands, FILLER, fillerCommands, nicheSite, type NicheChest } from "./niche.ts";
+import { chestSlotQuery, readPick, pickItem, PICK_TYPES, playerSlotQuery, restockCommands, startDamage, toolChestCommands, traps,
+  type PickItem, type PicksData } from "./picks.ts";
 import { parseClear, type ClientTick, type ItemCounts, type PluginSummary, type ServerEvent } from "./metrics.ts";
 import { PROFILES, startNetwork } from "./network.ts";
 import { BASIN_DEPTH, BLOCKS, evaluateOrchestrated, interrupts, LAYER, ORCHESTRATED_TESTS, orchestratedTerrain, parseSectors, SECTOR, TOLERANCE_AFTER_MS, TOLERANCE_BEFORE_MS,
@@ -25,7 +27,7 @@ import { parseVariant, variantDir } from "./variants.ts";
 
 /**
  * Workers con el controlador `orquestado` contra el orquestador real (docs/12).
- * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo|cofre-lleno|cofres-llenos|paredes|rampa-fluidos]
+ * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo|cofre-lleno|cofres-llenos|paredes|rampa-fluidos|sin-picos]
  * [--deposito=N] [--paredes] [--compactar]
  * [--rep=1] [--segundos=tope] [--rampa=existe|excavar] [--lado=north|south|east|west]. `--rampa`: rampa por el lado norte y, con `--deposito`, los cofres
  * a su final, en el fondo (admite varios pisos). `existe` la talla antes de empezar; `excavar` la hace un worker.
@@ -36,6 +38,10 @@ import { parseVariant, variantDir } from "./variants.ts";
  * `--cuota=N` (con `--deposito`): cuota de N piedras y estación de lava junto a los cofres, donde se destruye la que
  * sobra. Solo sin `--prueba` o con `cofres-llenos` (ahí, sin llegar a la cuota, la piedra va a la lava y nadie espera).
  * La cuota es de lo que da el pico: `cobblestone` con uno y `stone` con `--picos=2`, donde `--cuota-cobble=N` fija la otra.
+ * `--recambio=N` (con `--picos=2` y `--deposito`): cofre `tools` con N picos nuevos de cada tipo y N dañados que no deben
+ * tomarse; los del worker se gastan (Irrompibilidad III) y piden recambio a mitad del sector (ver `picks.ts`).
+ * `sin-picos` (con `--recambio=0`, 1 worker): no hay recambio; el worker espera al operador sin romper nada y unos 20 s
+ * después se le repone.
  * `--compactar` (con `--deposito`): mesa de trabajo junto a los cofres; los minerales se guardan en bloques (docs/14).
  * `rampa-fluidos` (con --rampa=excavar, 1 worker y --alto=16 o más): pone en roca pegada a la rampa agua y lava, al
  * lado y encima, y quita un apoyo. `corte` con --rampa=excavar mata el juego a la mitad de las roturas de la rampa.
@@ -67,6 +73,12 @@ const compacting = process.argv.includes("--compactar");
 if (compacting && !chestsPerCategory) throw new Error("--compactar necesita --deposito=N");
 const picks = Number(flag("picos") ?? 1);
 if (process.argv.includes("--picos") || picks !== 1 && picks !== 2) throw new Error("--picos debe ser 1 o 2");
+const spares = flag("recambio") === undefined ? null : Number(flag("recambio"));
+if (process.argv.includes("--recambio")) throw new Error("--recambio=N: falta cuántos picos de cada tipo");
+if (spares !== null && (!Number.isInteger(spares) || spares < 0 || spares > 5)) throw new Error("--recambio debe estar entre 0 y 5");
+if (spares !== null && (picks !== 2 || !chestsPerCategory || height < LAYER)) throw new Error(`--recambio necesita --picos=2, --deposito=N y --alto=${LAYER} o más`);
+if (test === "sin-picos" && (spares !== 0 || count !== 1)) throw new Error("--prueba=sin-picos es con --recambio=0 y --workers=1");
+if (spares !== null && test !== "sin-picos" && spares < count) throw new Error("--recambio necesita al menos un pico de cada tipo por worker (0 solo con --prueba=sin-picos)");
 const quotaFlag = (name: string): number | null => {
   const value = flag(name) === undefined ? null : Number(flag(name));
   if (process.argv.includes(`--${name}`)) throw new Error(`--${name}=N: falta la cantidad de piedra`);
@@ -115,7 +127,7 @@ const SIM_SECTOR_SECONDS = 6;
 const SIM_REOPEN_SECONDS = 16;
 
 const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
-const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}${RAMP.side === "north" ? "" : `-${RAMP.side}`}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}${picks === 2 ? "-2p" : ""}${quota !== null ? `-q${quota}` : ""}${secondQuota !== null ? `-c${secondQuota}` : ""}${compacting ? "-compactar" : ""}`);
+const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}${RAMP.side === "north" ? "" : `-${RAMP.side}`}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}${picks === 2 ? "-2p" : ""}${quota !== null ? `-q${quota}` : ""}${secondQuota !== null ? `-c${secondQuota}` : ""}${compacting ? "-compactar" : ""}${spares !== null ? `-recambio${spares}` : ""}`);
 const tokens = join(session, "tokens");
 await mkdir(tokens, { recursive: true });
 const removeTokens = () => rmSync(tokens, { recursive: true, force: true });
@@ -223,7 +235,8 @@ async function runOnce(name: string): Promise<boolean> {
     steps = (await orchestrator.api<{ config: { ramp: Vec3[] } }>("GET", `/projects/${probe.id}`)).config.ramp;
   }
   const niche = !chestsPerCategory ? null
-    : rampMode ? rampNiche(box, steps, chestsPerCategory, station, compacting) : nicheSite(box, chestsPerCategory, station, compacting);
+    : rampMode ? rampNiche(box, steps, chestsPerCategory, station, compacting, spares !== null)
+    : nicheSite(box, chestsPerCategory, station, compacting, spares !== null);
   /** Lo que no es pared: la puerta o el nicho del depósito y la rampa. */
   const openings = [...niche?.carve ?? [], ...rampBoxes(steps)];
   const fluids = test === "rampa-fluidos" ? rampFluids(box, steps, niche?.carve) : null;
@@ -252,6 +265,12 @@ async function runOnce(name: string): Promise<boolean> {
         const reply = await rcon(command);
         if (!reply.startsWith("Replaced")) throw new Error(`No se pudo llenar el cofre: ${reply}`);
       }
+      if (spares !== null) {
+        for (const command of toolChestCommands(niche.tools!, spares)) {
+          const reply = await rcon(command);
+          if (!reply.startsWith("Replaced")) throw new Error(`No se pudo poner un pico en el cofre: ${reply}`);
+        }
+      }
     }
     for (const [i, w] of workers.entries()) {
       // Repartidos por las esquinas de la caja, arriba: desde ahí se puede empezar cualquier sector.
@@ -259,7 +278,8 @@ async function runOnce(name: string): Promise<boolean> {
       const z = i % 4 < 2 ? box.min.z + 1.5 : box.max.z - 0.5;
       for (const command of [
         `gamemode survival ${w.name}`, `tp ${w.name} ${x} ${top} ${z} 0 0`,
-        ...(picks === 2 ? [SILK_PICKAXE, FORTUNE_PICKAXE] : [PICKAXE]).map((pick, slot) => `item replace entity ${w.name} hotbar.${slot} with ${pick}`),
+        ...(spares !== null ? PICK_TYPES.map((type) => pickItem(type, startDamage(spares > 0)[type]))
+          : picks === 2 ? [SILK_PICKAXE, FORTUNE_PICKAXE] : [PICKAXE]).map((pick, slot) => `item replace entity ${w.name} hotbar.${slot} with ${pick}`),
         `effect give ${w.name} minecraft:saturation infinite 0 true`, `effect give ${w.name} minecraft:haste ${seconds + 600} 1`,
       ]) await rcon(command);
     }
@@ -280,6 +300,7 @@ async function runOnce(name: string): Promise<boolean> {
       ...niche.chests.map((c) => ({ category: c.category, chest: c.halves[0], stand: c.stand })),
       ...niche.lava ? [{ category: "lava", chest: niche.lava.chest, stand: niche.lava.stand }] : [],
       ...niche.table ? [{ category: "crafting", chest: niche.table.chest, stand: niche.table.stand }] : [],
+      ...niche.tools ? [{ category: "tools", chest: niche.tools.chest, stand: niche.tools.stand }] : [],
     ] || undefined,
     stoneQuota: stoneQuota ?? undefined,
     cobbleQuota: cobbleQuota ?? undefined,
@@ -324,6 +345,7 @@ async function runOnce(name: string): Promise<boolean> {
   let cutWorker: string | null = null;
   const removed = workers.map((): Record<string, number> => ({}));
   let waited: { worker: string; seconds: number } | null = null;
+  let pickWait: PicksData["waited"] = null;
   const inState = async (states: string) => (await orchestrator.query(`SELECT coalesce(string_agg(name, ','), '') FROM workers WHERE state IN (${states})`))
     .trim().split(",").filter(Boolean);
   const waitingSince = new Map<string, number>();
@@ -339,6 +361,19 @@ async function runOnce(name: string): Promise<boolean> {
       waited = { worker: name, seconds: elapsed };
       console.log(`  ${name} lleva ${elapsed} s esperando: se vacía un cofre`);
       for (const command of emptyCommands(niche!.chests[0]!)) await rcon(command);
+    }
+  };
+  /** Repone picos cuando alguien lleva el tiempo pedido esperando sin ninguno. */
+  const restock = async () => {
+    const waiting = await inState("'WAITING_FOR_OPERATOR'");
+    for (const name of [...waitingSince.keys()]) if (!waiting.includes(name)) waitingSince.delete(name);
+    for (const name of waiting) {
+      const since = waitingSince.get(name) ?? Date.now();
+      waitingSince.set(name, since);
+      if (pickWait || Date.now() - since < EMPTY_AFTER_SECONDS * 1_000) continue;
+      pickWait = { worker: name, from: since, to: Date.now() };
+      console.log(`  ${name} lleva ${Math.round((pickWait.to - since) / 1e3)} s sin picos: se reponen`);
+      for (const command of restockCommands(niche!.tools!)) await rcon(command);
     }
   };
   const chestItems = async (chest: NicheChest, types: Iterable<string>): Promise<ItemCounts> => {
@@ -486,6 +521,7 @@ async function runOnce(name: string): Promise<boolean> {
         await drain();
       }
       if (test === "cofres-llenos") await relieve();
+      if (test === "sin-picos") await restock();
       await sleep(1_000);
       if (done) return;
     }
@@ -547,6 +583,7 @@ async function runOnce(name: string): Promise<boolean> {
   let storage: StorageData | null = null;
   let repaired: WallsData | null = null;
   let ramp: RampData | null = null;
+  let pickData: PicksData | null = null;
   const isBlock = async ({ x, y, z }: Vec3, block: string) => /^Test passed/i.test(await rcon(`execute if block ${x} ${y} ${z} ${block}`));
   if (!rehearsal) {
     await attempt(async () => {
@@ -613,6 +650,22 @@ async function runOnce(name: string): Promise<boolean> {
           ramp = { ...ramp, flooded, exposed, lava: fluids.lava };
         }
       }
+      if (spares !== null) {
+        const held: PickItem[] = [];
+        const chest: PickItem[] = [];
+        for (const w of workers) {
+          for (let slot = 0; slot < 36; slot++) {
+            const pick = await readPick(playerSlotQuery(w.name, slot), rcon);
+            if (pick) held.push(pick);
+          }
+        }
+        for (let slot = 0; slot < 27; slot++) {
+          const pick = await readPick(chestSlotQuery(niche!.tools!, slot), rcon);
+          if (pick) chest.push(pick);
+        }
+        const each = count + spares + traps(spares) + (pickWait ? 1 : 0);
+        pickData = { traps: traps(spares), given: { silk: each, fortune: each }, held, chest, waited: pickWait };
+      }
       const types = new Set([...drained, ...Object.keys(plugin.drops), ...compacting ? Object.values(BLOCKS) : []]);
       const chests: { category: NicheChest["category"]; items: ItemCounts }[] = [];
       if (niche) {
@@ -638,7 +691,7 @@ async function runOnce(name: string): Promise<boolean> {
 
   const summary = plugin as PluginSummary | null;
   const data = {
-    box, test, storage: storage as StorageData | null, walls: repaired as WallsData | null, ramp: ramp as RampData | null, cutWorker, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
+    box, test, picks: pickData as PicksData | null, storage: storage as StorageData | null, walls: repaired as WallsData | null, ramp: ramp as RampData | null, cutWorker, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
     drops: summary?.drops ?? {}, collected: collected as ItemCounts, ground: summary?.ground ?? {}, despawned: summary?.despawned ?? {},
     workers: await Promise.all(workers.map(async (w, i) => ({ name: w.name, ticks: (await Promise.all(tickFiles[i]!.map(readTicks))).flat() }))),
   };
@@ -654,7 +707,7 @@ async function runOnce(name: string): Promise<boolean> {
   if (failure) await writeFile(join(dir, "fallo.txt"), `${failure.stack ?? failure.message}\n`);
   await writeFile(join(dir, "summary.json"), JSON.stringify(result, null, 2));
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
-    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, picos: picks, cuota: quota, cuotaCobble: secondQuota, compactar: compacting, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
+    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, picos: picks, cuota: quota, cuotaCobble: secondQuota, compactar: compacting, recambio: spares, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
     topeSegundos: seconds, toleranciaMs: { antes: TOLERANCE_BEFORE_MS, despues: TOLERANCE_AFTER_MS }, artefactos: hashes,
   }, null, 2));
   const line = `${name}: ${result.valida ? "válida" : `DESCARTADA: ${motivos.join("; ")}`}`;

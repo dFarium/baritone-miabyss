@@ -85,8 +85,8 @@ final class Miner {
 		if (!area.contains(pos) && !pos.equals(permitted)) throw new IllegalStateException("Fuera del área: " + pos);
 		permitted = null;
 		BlockState state = mc.level.getBlockState(pos);
-		// Con un bloque a medias no se cambia de casilla.
-		if (current == null) hold(mc, state);
+		// Con un bloque a medias no se cambia de casilla. Sin pico servible no se rompe: ni a mano ni con el gastado.
+		if (current == null && !hold(mc, state)) return false;
 		look(mc.player, hit.getLocation());
 		mc.gameMode.startDestroyBlock(pos, hit.getDirection());
 		if (state.getDestroyProgress(mc.player, mc.level, pos) >= 1) {
@@ -98,32 +98,42 @@ final class Miner {
 		return advance(mc, hit);
 	}
 
-	/** Deja en la mano el pico que toca para este bloque; si ya está, no manda nada. */
-	private void hold(Minecraft mc, BlockState state) {
+	/** No queda pico con el que picar: la excavación espera. Leerlo es local, sin paquetes. */
+	static boolean exhausted(LocalPlayer player) {
+		return !PickChoice.usable(picks(player.getInventory()));
+	}
+
+	/** Deja en la mano el pico que toca para este bloque; si ya está, no manda nada. False sin ninguno servible. */
+	private boolean hold(Minecraft mc, BlockState state) {
 		Inventory inventory = mc.player.getInventory();
 		int slot = PickChoice.choose(picks(inventory), inventory.getSelectedSlot(), Ores.ore(state.typeHolder().getRegisteredName()),
 			wantStone.getAsBoolean());
-		if (slot < 0) return;
+		if (slot < 0) return false;
 		inventory.setSelectedSlot(slot);
 		// `startDestroyBlock` no manda la casilla: sin esto el servidor recibiría la rotura con el pico anterior.
 		access(mc).bench$sendCarriedItem();
+		return true;
 	}
 
 	/** Los picos de la barra. */
-	private static List<PickChoice.Pick> picks(Inventory inventory) {
+	static List<PickChoice.Pick> picks(Inventory inventory) {
 		List<PickChoice.Pick> picks = new ArrayList<>();
-		for (int slot = 0; slot < 9; slot++) {
-			ItemStack item = inventory.getItem(slot);
-			if (!item.is(ItemTags.PICKAXES)) continue;
-			boolean silk = false;
-			int fortune = 0;
-			for (var enchantment : item.getEnchantments().entrySet()) {
-				if (enchantment.getKey().is(Enchantments.SILK_TOUCH)) silk = true;
-				if (enchantment.getKey().is(Enchantments.FORTUNE)) fortune = enchantment.getIntValue();
-			}
-			picks.add(new PickChoice.Pick(slot, silk, fortune));
-		}
+		for (int slot = 0; slot < 9; slot++) add(picks, slot, inventory.getItem(slot));
 		return picks;
+	}
+
+	/** Añade el montón si es un pico. */
+	static void add(List<PickChoice.Pick> picks, int slot, ItemStack item) {
+		if (!item.is(ItemTags.PICKAXES)) return;
+		boolean silk = false;
+		int fortune = 0;
+		for (var enchantment : item.getEnchantments().entrySet()) {
+			if (enchantment.getKey().is(Enchantments.SILK_TOUCH)) silk = true;
+			if (enchantment.getKey().is(Enchantments.FORTUNE)) fortune = enchantment.getIntValue();
+		}
+		// Un irrompible no cuenta como dañable.
+		double durability = item.isDamageableItem() ? 100.0 * (item.getMaxDamage() - item.getDamageValue()) / item.getMaxDamage() : 100;
+		picks.add(new PickChoice.Pick(slot, silk, fortune, durability));
 	}
 
 	/** Sigue con el bloque a medias. Devuelve true si se rompió. */

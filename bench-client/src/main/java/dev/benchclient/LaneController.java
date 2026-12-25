@@ -259,6 +259,16 @@ final class LaneController implements Controller {
 			&& !(repairing && repair.busy()) && !climbing();
 	}
 
+	/** Hay un bloque a medias. */
+	boolean striking() {
+		return miner.busy();
+	}
+
+	/** El sector solo se repasa: no se rompe nada. */
+	boolean inspecting() {
+		return inspect;
+	}
+
 	/**
 	 * Al recuperar el control, lo roto antes de soltarlo se vuelve a vigilar el tiempo completo: un rechazo llegado
 	 * entretanto no puede caducar sin mirarse. Los topes de los repasos tampoco cuentan el tiempo fuera.
@@ -1035,7 +1045,7 @@ final class LaneController implements Controller {
 
 	private void strike(Minecraft mc, BlockHitResult hit) {
 		if (activity.equals("sin objetivo")) activity = "pica";
-		if (!mayStrike.getAsBoolean()) return;
+		if (Miner.exhausted(mc.player) || !mayStrike.getAsBoolean()) return;
 		miner.start(mc, hit);
 		recent.add(new Broken(hit.getBlockPos().immutable(), tick));
 	}

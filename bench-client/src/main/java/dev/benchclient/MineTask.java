@@ -19,6 +19,8 @@ final class MineTask implements Task {
 	private Travel travel;
 	/** Caída permitida hasta llegar por primera vez, o null. */
 	private Integer maxFall;
+	/** Parado por no quedar ningún pico servible. */
+	private boolean stalled;
 
 	MineTask(Minecraft mc, LaneController lanes) {
 		this.mc = mc;
@@ -45,7 +47,7 @@ final class MineTask implements Task {
 	}
 
 	String activity() {
-		return travel != null ? "regresa" : lanes.activity(mc);
+		return stalled ? "sin-pico" : travel != null ? "regresa" : lanes.activity(mc);
 	}
 
 	@Override
@@ -60,11 +62,14 @@ final class MineTask implements Task {
 
 	@Override
 	public boolean canYield() {
+		// Sin pico se suelta aunque haya algo a medias: hay que poder ir a por otro.
+		if (noPick()) return mc.player.onGround() && !lanes.striking();
 		return travel != null ? mc.player.onGround() : lanes.canYield(mc);
 	}
 
 	@Override
 	public Worker.State state() {
+		if (stalled) return Worker.State.WAITING_FOR_OPERATOR;
 		if (travel != null) return Worker.State.NAVIGATING;
 		if (lanes.needsStone()) return Worker.State.WAITING_FOR_OPERATOR;
 		return lanes.waitingOrder() ? Worker.State.WAITING : Worker.State.MINING;
@@ -83,13 +88,28 @@ final class MineTask implements Task {
 			maxFall = null;
 			lanes.rewatch();
 		}
+		if (!lanes.striking() && noPick()) {
+			if (!stalled) BenchClient.LOGGER.warn("Sin pico servible: la excavación espera");
+			stalled = true;
+			Walker.stop(mc);
+			return;
+		}
+		if (stalled) {
+			stalled = false;
+			lanes.rewatch();
+		}
 		lanes.tick(mc);
 		if (Double.isNaN(x) || Math.hypot(mc.player.getX() - x, mc.player.getZ() - z) > MOVED) mark();
+	}
+
+	private boolean noPick() {
+		return !lanes.inspecting() && Miner.exhausted(mc.player);
 	}
 
 	@Override
 	public void take() {
 		Walker.stop(mc);
+		stalled = false;
 		if (!Double.isNaN(x) && (Math.hypot(mc.player.getX() - x, mc.player.getZ() - z) >= Travel.ARRIVE
 			|| Math.abs(mc.player.getY() - y) >= Travel.LEVEL)) travel = new Travel(x, y, z, maxFall);
 		else lanes.rewatch();

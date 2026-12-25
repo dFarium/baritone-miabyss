@@ -16,6 +16,17 @@ class PickChoiceTest {
 	}
 
 	@Test
+	void unPicoGastadoNoSeEligeNuncaYSinServibleNoSePica() {
+		Pick worn = new Pick(0, true, 0, 5);
+		Pick almost = new Pick(1, false, 3, 5.1);
+		assertEquals(1, choose(0, false, true, worn, almost));
+		assertEquals(PickChoice.WORN, choose(0, false, true, worn, new Pick(1, false, 3, 2)));
+		assertEquals(PickChoice.NONE, choose(0, false, true));
+		assertEquals(false, PickChoice.usable(List.of(worn)));
+		assertEquals(true, PickChoice.usable(List.of(worn, almost)));
+	}
+
+	@Test
 	void conUnSoloPicoSiempreEseAunqueNoEsteEnLaMano() {
 		assertEquals(-1, choose(3, true, true));
 		assertEquals(0, choose(3, true, true, SILK));

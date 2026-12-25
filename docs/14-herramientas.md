@@ -40,10 +40,12 @@ En una **mesa de trabajo junto al depósito**, antes de guardar. Se declara en `
 
 ## Recambio de picos (tercera entrega)
 
+**Probado en el juego** con 1 worker ([resultados](resultados/2026-12-25-recambio-picos.md)); el cambio al 25 %, solo con pruebas unitarias.
+
 Decidido con el usuario (2026-12-25). Cofre `tools` en el depósito, uno o varios, con picos de recambio.
 
-- **Cuándo:** al llegar un pico al 10 % de durabilidad se pide un viaje al depósito. **Con un 5 % ya no se usa**: así nunca se rompe. Si queda otro pico que sirva, se sigue con él hasta el viaje. Los dos umbrales son provisionales.
-- **Cómo:** deja en el cofre el gastado y toma uno **del mismo tipo** (Toque de seda, Fortuna o sin ninguno) con más del 10 %. El recambio va a la casilla del que salió. Primero se toma y después se deja: nunca se queda sin pico.
+- **Cuándo:** en cada visita al depósito, que ya toca al acabar cada sector, se cambia el que esté **al 25 % o menos**: de ahí al 5 % da para unos 1.600 bloques, más que un sector. Así nadie se queda sin pico en un pozo sin salida. Además, al llegar al 10 % se pide un viaje aparte. **Con un 5 % ya no se usa**: así nunca se rompe. Si queda otro pico que sirva, se sigue con él hasta el viaje. Los dos umbrales son provisionales.
+- **Cómo:** deja en el cofre el gastado y toma uno **del mismo tipo** (Toque de seda, Fortuna o sin ninguno) con más del 25 %; si urge, vale uno con más del 10 %. El recambio va a la casilla del que salió. Primero se toma y después se deja: nunca se queda sin pico.
 - **Los gastados se quedan en el cofre** para que el usuario los repare, y no se vuelven a tomar: están por debajo del umbral.
 - **Sin recambio:** `WAITING_FOR_OPERATOR`, aviso, y vuelve a mirar cada 15 s. Al reponer el cofre sigue solo. Si aún tiene un pico útil para lo que toca, no espera.
 - Un pico irrompible o sin durabilidad no se vigila.

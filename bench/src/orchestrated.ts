@@ -6,6 +6,7 @@ import type { ClientTick, ItemCounts, ServerEvent } from "./metrics.ts";
 import { arena, PASS_HEIGHT, sunken, type Box, type Terrain, type Vec3 } from "./terrain.ts";
 import { LOOSE, ORES } from "./walls.ts";
 import { cellKey, rampCells } from "./ramp.ts";
+import { durability, pickProblems, type PicksData } from "./picks.ts";
 
 /** Lado de los sectores y alto de los pisos del orquestador. */
 export const SECTOR = 16;
@@ -21,7 +22,7 @@ export const BASIN_DEPTH = 20;
 export const TOLERANCE_BEFORE_MS = 100;
 export const TOLERANCE_AFTER_MS = 500;
 
-export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo", "cofre-lleno", "cofres-llenos", "paredes", "rampa-fluidos"] as const;
+export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo", "cofre-lleno", "cofres-llenos", "paredes", "rampa-fluidos", "sin-picos"] as const;
 export type OrchestratedTest = typeof ORCHESTRATED_TESTS[number];
 /** Las que cortan o reinician algo a mitad; las de cofres solo preparan el depósito. */
 export const interrupts = (test: OrchestratedTest): boolean => test === "corte" || test === "orquestador" || test === "relevo";
@@ -163,6 +164,8 @@ export interface OrchestratedData {
   readonly walls?: WallsData | null;
   /** Null si la corrida no excava la rampa. */
   readonly ramp?: RampData | null;
+  /** Null sin `--recambio`. */
+  readonly picks?: PicksData | null;
 }
 
 export interface OrchestratedMetrics {
@@ -195,6 +198,10 @@ export interface OrchestratedMetrics {
   readonly compactados: number;
   /** Bloques de mineral que salieron sin romper: picados con Toque de seda. */
   readonly mineralEntero: number;
+  /** Picos cambiados en el cofre `tools`. */
+  readonly cambiosDePico: number;
+  /** El porcentaje del pico más gastado al terminar; null sin `--recambio`. */
+  readonly durabilidadMinima: number | null;
   readonly workers: readonly { readonly nombre: string; readonly roturas: number; readonly paquetesPorSegundo: number; readonly segundosEsperando: number }[];
 }
 
@@ -447,6 +454,18 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     if (Object.values(BLOCKS).every((block) => stored(block) === 0)) motivos.push("no llegó ningún bloque compactado a los cofres");
   }
 
+  const swaps = data.workers.reduce((sum, w) => sum + w.ticks.reduce((n, t) => n + (t.deposit?.picks ?? 0), 0), 0);
+  if (data.picks) motivos.push(...pickProblems(data.picks, swaps));
+  if (data.test === "sin-picos") {
+    const waited = data.picks?.waited;
+    if (!waited) motivos.push("ningún worker esperó sin picos");
+    else {
+      // La espera se ve algo después de empezar: desde ahí no puede romper nada.
+      const during = breaks.filter((e) => e.player === waited.worker && e.ms! > waited.from + TOLERANCE_AFTER_MS && e.ms! < waited.to).length;
+      if (during > 0) motivos.push(`${during} roturas de ${waited.worker} mientras esperaba sin picos`);
+    }
+  }
+
   const starts = assignments.map((a) => a.from);
   const times = breaks.map((e) => e.ms ?? 0);
   const seconds = starts.length && times.length ? (Math.max(...times) - Math.min(...starts)) / 1e3 : 0;
@@ -473,6 +492,8 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     destruidas: destroyed,
     compactados: compacted,
     mineralEntero: whole,
+    cambiosDePico: swaps,
+    durabilidadMinima: data.picks ? Math.min(...[...data.picks.held, ...data.picks.chest].map(durability)) : null,
     workers: data.workers.map(({ name, ticks }) => ({
       nombre: name,
       roturas: breaks.filter((e) => e.player === name).length,

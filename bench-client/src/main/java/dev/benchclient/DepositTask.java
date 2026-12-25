@@ -5,6 +5,8 @@ import dev.benchclient.core.Burn;
 import dev.benchclient.core.ChestChoice;
 import dev.benchclient.core.Compact;
 import dev.benchclient.core.Deposit;
+import dev.benchclient.core.PickChoice;
+import dev.benchclient.core.PickSwap;
 import dev.benchclient.core.Task;
 import dev.benchclient.core.Toss;
 import dev.benchclient.core.Transfer;
@@ -38,7 +40,8 @@ import net.minecraft.world.phys.Vec3;
 /**
  * Ir al depósito, traspasar y terminar, cofre a cofre; volver al trabajo lo hace la excavación. De cada cofre solo
  * sabe dónde está y dónde pararse: cómo se llega es cosa de `Travel`. En la estación de lava no traspasa: tira la
- * piedra que sobra. Si hay mesa de trabajo, antes que nada compacta allí los minerales.
+ * piedra que sobra. Si algún pico pide recambio, antes que nada lo cambia en los cofres `tools`; después, si hay mesa de
+ * trabajo, compacta allí los minerales.
  */
 final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Con estas casillas libres o menos se va sin esperar al final del sector. */
@@ -96,6 +99,18 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private boolean toTable;
 	/** Ya se pasó por la mesa en este viaje, bien o mal. */
 	private boolean compactDone;
+	/** Los cofres con picos de recambio, en orden. Vacía: un pico gastado solo lo cambia el usuario. */
+	private List<Depot> tools = List.of();
+	/** En un cofre `tools`, en vez de `transfer`. */
+	private PickSwap swap;
+	/** El trayecto en curso va a un cofre `tools`. */
+	private boolean toTools;
+	/** El cofre `tools` que toca. */
+	private int tool;
+	/** Ya se miraron los que hacía falta en este viaje. */
+	private boolean toolsDone;
+	/** Tipos sin recambio en el último viaje: no piden otro, se miran en el siguiente. */
+	private final Set<PickSwap.Type> missing = EnumSet.noneOf(PickSwap.Type.class);
 	/** Desde dónde y cómo se apuntó la última vez. */
 	private Vec3 aimedFrom;
 	private float aimedYaw;
@@ -119,6 +134,11 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** La mesa de trabajo del depósito; no es un cofre y no entra en la elección. */
 	void table(Depot crafting) {
 		table = crafting;
+	}
+
+	/** Los cofres con picos de recambio; como la mesa, no entran en la elección. */
+	void tools(List<Depot> chests) {
+		tools = List.copyOf(chests);
 	}
 
 	void onFoot(Predicate<Depot> reachable) {
@@ -172,19 +192,20 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	public Worker.State state() {
 		if (reason == null) return Worker.State.WAITING;
 		if (stuck) return Worker.State.WAITING_FOR_OPERATOR;
-		return transfer != null || burn != null || compact != null ? Worker.State.DEPOSITING : Worker.State.NAVIGATING;
+		return transfer != null || burn != null || compact != null || swap != null ? Worker.State.DEPOSITING : Worker.State.NAVIGATING;
 	}
 
 	@Override
 	public void observe() {
 		ticks++;
-		if (travel != null || transfer != null || burn != null || compact != null) return;
-		boolean deliverable = !Deposit.toDeliver(carried()).isEmpty();
-		if (reason == null && deliverable && free() <= FULL) request("lleno");
-		else if (reason != null && !deliverable) finish();
+		if (travel != null || transfer != null || burn != null || compact != null || swap != null) return;
+		boolean deliverable = !pendingKinds().isEmpty();
+		if (reason == null && swapPending()) request("picos");
+		else if (reason == null && deliverable && free() <= FULL) request("lleno");
+		else if (reason != null && !deliverable && !swapPending()) finish();
 		if (reason != null && onFoot != null && ticks - checked >= CHECK_TICKS && mc.player.onGround()) {
 			checked = ticks;
-			blocked = !onFoot.test(depots.get(choice.next(pendingKinds()).orElse(0)));
+			blocked = !onFoot.test(swapPending() && (!toolsDone || depots.isEmpty()) ? tools.get(tool) : depots.get(choice.next(pendingKinds()).orElse(0)));
 		}
 	}
 
@@ -195,9 +216,11 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		transfer = null;
 		burn = null;
 		compact = null;
+		swap = null;
 		if (announced) return;
 		announced = true;
 		choice.startTrip();
+		startTools();
 		note = new JsonObject();
 		note.addProperty("reason", reason);
 		note.addProperty("free", free());
@@ -207,7 +230,14 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	public void tick() {
 		if (retry > 0) {
 			Walker.stop(mc);
-			if (--retry == 0) choice.startOver();
+			if (--retry == 0) {
+				choice.startOver();
+				startTools();
+			}
+			return;
+		}
+		if (swap != null) {
+			swapTick();
 			return;
 		}
 		if (burn != null) {
@@ -220,7 +250,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		}
 		if (transfer == null) {
 			if (travel == null && !head()) return;
-			Depot depot = toTable ? table : depots.get(target);
+			Depot depot = toTools ? tools.get(tool) : toTable ? table : depots.get(target);
 			if (queueing(depot)) return;
 			try {
 				// Fuera del área no se recorta el objetivo a la franja propia.
@@ -233,7 +263,9 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 				return;
 			}
 			travel = null;
-			if (toTable) {
+			if (toTools) {
+				swap = new PickSwap(toolChest(depot.chest));
+			} else if (toTable) {
 				compact = new Compact(crafting());
 			} else if (depot.category == ChestChoice.Category.LAVA) {
 				burn = new Burn(this);
@@ -259,7 +291,91 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		if (!delivered.isEmpty()) stuck = false;
 		choice.visited(target, transfer.full());
 		transfer = null;
-		if (pendingKinds().isEmpty()) finish();
+		if (pendingKinds().isEmpty() && !swapPending()) finish();
+	}
+
+	private void startTools() {
+		tool = 0;
+		toolsDone = false;
+		missing.clear();
+	}
+
+	/**
+	 * Algún pico de la barra pide recambio y hay dónde buscarlo. Con uno servible todavía, lo que no se encontró espera
+	 * al siguiente viaje; sin ninguno, se insiste.
+	 */
+	private boolean swapPending() {
+		if (tools.isEmpty()) return false;
+		Set<PickSwap.Type> wanted = wantedPicks();
+		if (wanted.isEmpty()) return false;
+		return Miner.exhausted(mc.player) || !toolsDone && !missing.containsAll(wanted);
+	}
+
+	/** En un viaje ya empezado se cambian también los que no llegarían al final del próximo sector. */
+	private Set<PickSwap.Type> wantedPicks() {
+		return PickSwap.types(Miner.picks(mc.player.getInventory()), announced ? PickSwap.ROUTINE : PickSwap.REPLACE);
+	}
+
+	private void swapTick() {
+		Walker.stop(mc);
+		if (!swap.tick()) return;
+		note = new JsonObject();
+		note.addProperty("picks", swap.swapped());
+		if (swap.swapped() > 0) stuck = false;
+		if (swap.failure() != null) {
+			note.addProperty("swapFailed", swap.failure());
+			BenchClient.LOGGER.warn("No se pudo cambiar el pico: {} ({})", swap.failure(), tools.get(tool).chest.toShortString());
+		}
+		swap = null;
+		Set<PickSwap.Type> wanted = wantedPicks();
+		if (wanted.isEmpty() || ++tool >= tools.size()) {
+			toolsDone = true;
+			tool = 0;
+			missing.addAll(wanted);
+			if (!wanted.isEmpty()) {
+				note.addProperty("noSpare", wanted.toString());
+				BenchClient.LOGGER.warn("Sin pico de recambio en los cofres tools: {}", wanted);
+			}
+		}
+		if (pendingKinds().isEmpty() && !swapPending()) finish();
+	}
+
+	private PickSwap.Box toolChest(BlockPos pos) {
+		return new PickSwap.Box() {
+			@Override
+			public boolean open() {
+				return use(pos);
+			}
+
+			@Override
+			public boolean isOpen() {
+				// Un cofre de picos puede ser sencillo.
+				return mc.player.containerMenu instanceof ChestMenu;
+			}
+
+			@Override
+			public List<PickChoice.Pick> chest() {
+				List<PickChoice.Pick> picks = new ArrayList<>();
+				ChestMenu menu = (ChestMenu) mc.player.containerMenu;
+				for (int slot = 0; slot < menu.getRowCount() * 9; slot++) Miner.add(picks, slot, menu.getSlot(slot).getItem());
+				return picks;
+			}
+
+			@Override
+			public List<PickChoice.Pick> hotbar() {
+				return Miner.picks(mc.player.getInventory());
+			}
+
+			@Override
+			public void swap(int chestSlot, int hotbarSlot) {
+				mc.gameMode.handleContainerInput(mc.player.containerMenu.containerId, chestSlot, hotbarSlot, ContainerInput.SWAP, mc.player);
+			}
+
+			@Override
+			public void close() {
+				DepositTask.this.close();
+			}
+		};
 	}
 
 	private void compactTick() {
@@ -348,7 +464,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Espera a unos pasos mientras otro tira; al quedar libre sigue el camino. */
 	private boolean queueing(Depot depot) {
 		// La mesa la pueden abrir varios a la vez: solo se espera para no empujarse en la casilla.
-		if (depot != table && depot.category != ChestChoice.Category.LAVA || queued >= QUEUE_TICKS) return false;
+		if (!toTools && depot != table && depot.category != ChestChoice.Category.LAVA || queued >= QUEUE_TICKS) return false;
 		if (Math.abs(mc.player.getY() - depot.y) >= Travel.LEVEL || !mc.player.onGround()) return false;
 		double own = Math.hypot(mc.player.getX() - depot.x, mc.player.getZ() - depot.z);
 		// Ya dentro de la casilla no se aparta: se resuelve apuntando otra vez.
@@ -377,7 +493,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		// Sin poder usarla cuenta como llena: se sigue con lo que quede.
 		choice.visited(target, burn.unavailable());
 		burn = null;
-		if (pendingKinds().isEmpty()) finish();
+		if (pendingKinds().isEmpty() && !swapPending()) finish();
 	}
 
 	private IllegalStateException located(IllegalStateException error) {
@@ -389,11 +505,27 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private boolean head() {
 		Walker.stop(mc);
 		Set<Deposit.Kind> pending = pendingKinds();
+		toTable = false;
+		toTools = false;
+		// Los picos, antes que la mesa y los cofres.
+		if (!toolsDone && swapPending()) {
+			if (blocked) return false;
+			toTools = true;
+			Depot chest = tools.get(tool);
+			travel = new Travel(chest.x, chest.y, chest.z);
+			queued = 0;
+			return true;
+		}
 		if (pending.isEmpty()) {
-			finish();
+			if (swapPending()) {
+				// Ni un pico servible ni recambio: se espera junto al cofre.
+				stuck = true;
+				retry = RETRY_TICKS;
+			} else {
+				finish();
+			}
 			return false;
 		}
-		toTable = false;
 		if (table != null && !compactDone && !Compact.ready(plain()).isEmpty() && !blocked) {
 			if (onFoot == null || onFoot.test(table)) {
 				toTable = true;
@@ -420,6 +552,8 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	private void finish() {
 		reason = null;
+		toolsDone = false;
+		tool = 0;
 		announced = false;
 		compactDone = false;
 		stuck = false;
@@ -428,6 +562,8 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	}
 
 	private Set<Deposit.Kind> pendingKinds() {
+		// Con solo cofres `tools` no hay dónde guardar.
+		if (depots.isEmpty()) return EnumSet.noneOf(Deposit.Kind.class);
 		List<Deposit.Stack> carried = carried();
 		List<Integer> slots = Deposit.toDeliver(carried);
 		Set<Deposit.Kind> kinds = EnumSet.noneOf(Deposit.Kind.class);
@@ -439,11 +575,12 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	public void release() {
 		Walker.stop(mc);
 		// Al cerrar, lo que haya en la cuadrícula vuelve al inventario.
-		if (transfer != null || compact != null) close();
+		if (transfer != null || compact != null || swap != null) close();
 		travel = null;
 		transfer = null;
 		burn = null;
 		compact = null;
+		swap = null;
 	}
 
 	@Override

@@ -35,7 +35,7 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 8. ~~Cuota de piedra con estación de lava fija junto al depósito ([docs/08](docs/08-deposito.md))~~ (hecha, con hasta 4 workers).
 9. ~~Rampa con fluidos en el trazado, y retomarla tras un cierre~~ (hecha).
 10. ~~Dos picos y una cuota por tipo de piedra ([docs/14](docs/14-herramientas.md))~~ (hecho, con 1 worker).
-11. ~~Compactar minerales~~ (hecho) y recambio de picos ([docs/14](docs/14-herramientas.md)).
+11. ~~Compactar minerales y recambio de picos~~ (hechos) ([docs/14](docs/14-herramientas.md)).
 12. Pociones y comida; después, seguridad con cuarto seguro ([docs/05](docs/05-contexto-operativo.md)), y mochilas.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
@@ -173,11 +173,11 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [ ] Gestionar botellas vacías y medir bloques por poción.
 
 ### Herramientas (§13)
-- [ ] Vigilar la durabilidad, cambiar a tiempo y no agotar nunca un pico.
+- [x] Vigilar la durabilidad, cambiar a tiempo y no agotar nunca un pico ([resultados](docs/resultados/2026-12-25-recambio-picos.md)).
 - [ ] Verificar `autoTool`, `itemSaver`, `allowInventory` y `considerPotionEffects` en Baritone 1.20.0.
 - [x] Estrategia de Toque de seda y Fortuna, con cuota aparte para `stone` y `cobblestone` ([docs/14](docs/14-herramientas.md)).
 - [x] Compactar los minerales en bloques junto al depósito ([resultados](docs/resultados/2026-12-25-compactado.md)).
-- [ ] Reparación o suministro: el área gasta unos 296 picos de netherite.
+- [x] Suministro desde un cofre `tools`; los repara el usuario. El área gasta unos 296 picos de netherite.
 
 ### Seguridad (§16)
 - [ ] ThreatMonitor: pasivos, dóciles, hostiles y desconocidos, sin fiarse del tipo vanilla.
