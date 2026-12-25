@@ -63,6 +63,10 @@ final class LaneController implements Controller {
 	 * expulsión y lo sigue viendo en la pared. Tras parchar se va a por lo que parezca estar hasta a esta distancia.
 	 */
 	private static final double EMBEDDED = 1;
+	/** Hasta qué altura sobre los pies se recoge sin saltar: el cuerpo, 1,8, y el medio bloque de alcance. */
+	private static final double STANDING_REACH = 2.2;
+	/** Y saltando. Con lo que flote más arriba no se insiste: los demás workers estarían esperando para nada. */
+	private static final double JUMPING_REACH = 3.5;
 	/** Un objeto se sostiene en el borde de un bloque con el centro hasta a esta distancia: la mitad de su ancho, y algo. */
 	private static final double OVERHANG = 0.15;
 	/** Tope del repaso de un sector: pasado esto se sigue, aunque quede algo. */
@@ -647,7 +651,7 @@ final class LaneController implements Controller {
 	 * lo que el cliente vea alto ya cayó en el servidor. En los accesos sí puede estar alto.
 	 */
 	private double ceiling(ItemMemory.Item item, double floor) {
-		return repaired && !inAccess(item) ? area.maxY() + 1 : floor + 1;
+		return repaired && !inAccess(item) ? floor + JUMPING_REACH : floor + 1;
 	}
 
 	private boolean inAccess(ItemMemory.Item item) {
@@ -749,6 +753,29 @@ final class LaneController implements Controller {
 		pause = pauseTicks;
 	}
 
+	/** La casilla pisable del acceso más cercana al objeto, que puede colgar del borde o estar metido en un escalón; o null. */
+	private BlockPos stand(Minecraft mc, ItemEntity item) {
+		int y = Mth.floor(item.getY() + 0.1);
+		BlockPos best = null;
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				BlockPos pos = new BlockPos(item.getBlockX() + dx, y, item.getBlockZ() + dz);
+				boolean declared = accesses.stream().anyMatch(a -> a.contains(new Walls.Pos(pos.getX(), pos.getY(), pos.getZ())));
+				if (!declared || !empty(mc, pos) || !empty(mc, pos.above()) || empty(mc, pos.below())) continue;
+				if (best == null || flat(item, pos) < flat(item, best)) best = pos;
+			}
+		}
+		return best;
+	}
+
+	private static double flat(ItemEntity item, BlockPos pos) {
+		return Math.hypot(pos.getX() + 0.5 - item.getX(), pos.getZ() + 0.5 - item.getZ());
+	}
+
+	private static boolean empty(Minecraft mc, BlockPos pos) {
+		return mc.level.getBlockState(pos).getCollisionShape(mc.level, pos).isEmpty();
+	}
+
 	private boolean climbing() {
 		return climb != null || climbItem != null || climbed;
 	}
@@ -784,9 +811,8 @@ final class LaneController implements Controller {
 				if (climbTried.contains(item.getId()) || !zone.contains(item.position())) continue;
 				// Lo que está en el suelo del sector ya lo recoge el repaso.
 				if (sector.contains(item.blockPosition()) && item.getY() < sector.minY() + 0.9) continue;
-				BlockPos stand = new BlockPos(Math.clamp(item.getBlockX(), access.minX(), access.maxX()), Mth.floor(item.getY() + 0.1),
-					Math.clamp(item.getBlockZ(), access.minZ(), access.maxZ()));
-				if (mc.level.getBlockState(stand.below()).getCollisionShape(mc.level, stand.below()).isEmpty()) continue;
+				BlockPos stand = stand(mc, item);
+				if (stand == null) continue;
 				if (next == null || player.distanceToSqr(item) < player.distanceToSqr(next)) {
 					next = item;
 					goal = stand;
@@ -929,6 +955,8 @@ final class LaneController implements Controller {
 		double z = targetZ(item);
 		if (sector() != null) {
 			moveTo(mc, x, z);
+			// Medio metido en la pared, el juego lo deja flotando a su altura y no cae nunca: se alcanza saltando.
+			if (repaired && item.y - mc.player.getY() > STANDING_REACH && Math.hypot(x - mc.player.getX(), z - mc.player.getZ()) < 0.6) Walker.jump(mc);
 			return;
 		}
 		requireFloorTowards(mc, x, z);

@@ -19,14 +19,14 @@ import { launch, waitForExit, type ManagedProcess } from "./process.ts";
 import { findJava, startServer, type BenchServer } from "./server.ts";
 import { gameCommand, MAX_WORKERS } from "./team.ts";
 import { countSolid, fill, parseTest, prepareTerrain, prepareWorld, TOP_Y, volume, type Vec3 } from "./terrain.ts";
-import { inBox, wallCells, wallsSite } from "./walls.ts";
+import { inBox, ORES, wallCells, wallsSite } from "./walls.ts";
 import { cellKey, rampBoxes, rampCells, rampNiche, rampSupports } from "./ramp.ts";
 import { parseVariant, variantDir } from "./variants.ts";
 
 /**
  * Workers con el controlador `orquestado` contra el orquestador real (docs/12).
  * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo|cofre-lleno|cofres-llenos|paredes] [--deposito=N] [--paredes]
- * [--rep=1] [--segundos=tope] [--rampa=existe|excavar]. `--rampa`: rampa por el lado norte y, con `--deposito`, los cofres
+ * [--rep=1] [--segundos=tope] [--rampa=existe|excavar] [--lado=north|south|east|west]. `--rampa`: rampa por el lado norte y, con `--deposito`, los cofres
  * a su final, en el fondo (admite varios pisos). `existe` la talla antes de empezar; `excavar` la hace un worker.
  * `--paredes`: se saca el mineral de las paredes y se parchan; `--prueba=paredes` lo implica
  * y pone antes los casos (1 worker, 1x1, alto 5).
@@ -52,7 +52,12 @@ if (rampMode !== null && rampMode !== "existe" && rampMode !== "excavar") throw 
 if (rampMode === "existe" && !chestsPerCategory) throw new Error("--rampa=existe es para llegar a un depósito: falta --deposito=N");
 if (chestsPerCategory && rehearsal) throw new Error("--deposito es solo para el juego");
 if (chestsPerCategory && !rampMode && layers > 1) throw new Error("--deposito con varios pisos necesita --rampa");
-const RAMP = { side: "north" };
+const RAMP = { side: flag("lado") ?? "north" };
+if (!["north", "south", "east", "west"].includes(RAMP.side)) throw new Error("--lado debe ser north, south, east o west");
+if (chestsPerCategory && RAMP.side !== "north") throw new Error("--deposito solo está resuelto con la rampa por el norte");
+// Unas nueve décimas del volumen acaban en piedra: si no cabe, los workers esperan al operador y la corrida se atasca.
+const stoneChests = Math.ceil(columns * rows * SECTOR * SECTOR * height * 0.9 / (54 * 64));
+if (chestsPerCategory && chestsPerCategory < stoneChests) throw new Error(`--deposito=${chestsPerCategory} no basta para la piedra de esta área: hacen falta ${stoneChests}`);
 if (test === "cofre-lleno" && chestsPerCategory < 2) throw new Error("--prueba=cofre-lleno necesita --deposito=2 o más");
 if (test === "cofres-llenos" && !chestsPerCategory) throw new Error("--prueba=cofres-llenos necesita --deposito=N");
 const seconds = Number(flag("segundos") ?? 300 + Math.ceil(150 * columns * rows * layers / count) + (rampMode ? 15 * height : 0));
@@ -78,7 +83,7 @@ const SIM_SECTOR_SECONDS = 6;
 const SIM_REOPEN_SECONDS = 16;
 
 const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
-const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}`);
+const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}${RAMP.side === "north" ? "" : `-${RAMP.side}`}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}`);
 const tokens = join(session, "tokens");
 await mkdir(tokens, { recursive: true });
 const removeTokens = () => rmSync(tokens, { recursive: true, force: true });
@@ -498,8 +503,16 @@ async function runOnce(name: string): Promise<boolean> {
       if (walls) {
         const open: string[] = [];
         const sealed: string[] = [];
+        const oreAbove: string[] = [];
+        const isOre = async (cell: Vec3): Promise<boolean> => {
+          for (const ore of ORES) if (await isBlock(cell, ore)) return true;
+          return false;
+        };
+        // El piso más bajo no tiene otro debajo desde el que se le abra una veta.
+        const lowestTop = box.max.y - (layers - 1) * LAYER;
         for (const cell of wallCells(box, openings)) {
-          if (!await isBlock(cell, "minecraft:stone") && !await isBlock(cell, "minecraft:cobblestone")) open.push(`${cell.x} ${cell.y} ${cell.z}`);
+          if (await isBlock(cell, "minecraft:stone") || await isBlock(cell, "minecraft:cobblestone")) continue;
+          (cell.y > lowestTop && await isOre(cell) ? oreAbove : open).push(`${cell.x} ${cell.y} ${cell.z}`);
         }
         // Y lo roto detrás de la superficie: un hueco encerrado no se ve desde dentro.
         for (const { type, cancelled, pos: [x, y, z] } of events) {
@@ -510,7 +523,7 @@ async function runOnce(name: string): Promise<boolean> {
         for (const cell of site?.plugged ?? []) {
           if (!await isBlock(cell, "minecraft:cobblestone")) unplugged.push(`${cell.x} ${cell.y} ${cell.z}`);
         }
-        repaired = { open, sealed, unplugged, mustBreak: site?.mustBreak ?? [], byLava: site?.byLava };
+        repaired = { open, sealed, oreAbove, unplugged, mustBreak: site?.mustBreak ?? [], byLava: site?.byLava };
       }
       if (rampMode === "excavar") {
         const blocked: string[] = [];

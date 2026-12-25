@@ -26,7 +26,7 @@ Lo que se dedujo al decidirlo:
 
 ### Cómo quedó implementada
 
-Programada el 2026-12-24; **probada en el juego** por el norte y con 1 worker ([resultados](resultados/2026-12-24-paredes-y-rampa.md)).
+Programada el 2026-12-24; **probada en el juego** por los cuatro lados y con 1, 2 y 4 workers; con depósito, solo por el norte ([resultados](resultados/2026-12-24-paredes-y-rampa.md)).
 
 - **Se pide por proyecto:** `ramp: { side }` (`north`, `south`, `east` o `west`), con un lado de 4 o más. Sin él no se excava nada: se supone que ya existe. **Una rampa existente hay que declararla en `openings`** (una o varias cajas, hasta 256): si no, el worker no recoge lo que caiga en ella y puede tapiarla al arreglar paredes.
 - **Trazado** (`orchestrator/src/Orchestrator/Ramp.cs`, única fuente): los puntos donde van los pies, de `maxY` a `minY`, uno más abajo cada vez, por la primera fila de fuera del lado. En cada punto se despejan 3 casillas. En la esquina rodea por la segunda fila: (fin, fila 1, h) → (fin, fila 2, h−1) → (fin−1, fila 2, h−2) → (fin−1, fila 1, h−3). La configuración lleva los puntos.

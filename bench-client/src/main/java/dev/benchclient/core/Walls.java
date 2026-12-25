@@ -66,6 +66,8 @@ public final class Walls {
 	private final List<Cube> openings;
 	private final List<Pos> surface;
 	private final int floor;
+	/** Más arriba no se sigue una veta: se alcanza a picar, pero no a tapar, y esa pared ya se dio por hecha. */
+	private final int ceiling;
 	/** Casillas de fuera vistas abiertas: si ahora tienen grava, cayó dentro. */
 	private final Set<Pos> opened = new HashSet<>();
 	/** Lo que se ha roto aquí: se tapa aunque no toque el área. */
@@ -84,6 +86,7 @@ public final class Walls {
 		this.area = area;
 		this.openings = List.copyOf(openings);
 		surface = surface(sector, area, openings);
+		ceiling = Math.min(area.maxY(), sector.maxY() + 1);
 		floor = sector.minY() == area.minY() ? area.minY() - 1 : sector.minY();
 	}
 
@@ -229,7 +232,7 @@ public final class Walls {
 
 	/** Parte de fuera en la que se trabaja: ni el área, ni por encima de ella, ni los accesos. */
 	private boolean outside(Pos p) {
-		return !area.contains(p) && p.y >= floor && p.y <= area.maxY() && area.distance(p) <= DEPTH
+		return !area.contains(p) && p.y >= floor && p.y <= ceiling && area.distance(p) <= DEPTH
 			&& openings.stream().noneMatch(opening -> opening.contains(p));
 	}
 

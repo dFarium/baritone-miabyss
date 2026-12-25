@@ -38,9 +38,29 @@ Son excepciones al criterio de «todo recogido y todo tapado», decididas al ver
 - **`quemados`, 1:** el hierro que la prueba pone delante de la lava. Faltó en 2 corridas, sin quedar en el suelo ni caducar. Que se queme es lo más probable; no se ha visto directamente.
 - **`encerrados`, hasta 2:** hueco de 1 bloque detrás de una pared entera. Pasa cuando la veta dobla y se alcanza a picar por un ángulo desde el que no se ve dónde apoyar la piedra.
 
+## Varios workers y los otros lados (2026-12-25)
+
+| Prueba | Resultado | Bloques/s |
+|---|---|---:|
+| 2 workers, 2 × 1 sectores, 10 de alto, rampa existente, depósito | Válida | 25,4 |
+| 2 workers, 2 × 1, 10 de alto, rampa excavada, depósito | Válida | 21,6 |
+| 4 workers, 2 × 2, 10 de alto, rampa existente, paredes y depósito | Válida | 35,1 |
+| 4 workers, 2 × 2, 10 de alto, rampa excavada, paredes y depósito | 2 de 2 con el código final | 33,3 y 33,6 |
+| 1 worker, rampa por el sur y por el este | Válidas | 12,1 y 12,5 |
+| 1 worker, rampa por el oeste, 20 de alto, con giro | Válida | 12,1 |
+
+La de 4 workers con rampa excavada salió antes no válida tres veces:
+
+1. **Cofres llenos.** La prueba ponía 2 cofres de piedra para unas 9.000 piedras. Los workers esperaron al operador, como deben. El banco ahora calcula cuántos hacen falta y no empieza con menos.
+2. **3 objetos a 3 o más de alto, y un hueco sin tapar en el piso de arriba.** El juego deja flotando para siempre un objeto medio metido en un bloque: ahora se salta a por él. El hueco venía de seguir una veta hacia arriba, hasta donde se pica pero no se tapa: ahora solo se sigue 1 bloque por encima del sector.
+3. **4 objetos de unos 9.900.** Dos flotaban a 4 de alto, donde no se llega ni saltando, y dos quedaron en un hueco inalcanzable. Es un límite conocido y sigue invalidando la corrida. Lo corregido es no insistir: se perdían unos 2 minutos con los demás esperando.
+
+En la rampa por el oeste, a la primera quedaron 2 piedras pegadas a un escalón: el worker iba a la casilla maciza de al lado en vez de a la libre.
+
+Otra excepción que se cuenta aparte: **`mineralArriba`, hasta 2**, mineral a la vista en la pared de un piso ya cerrado, por el punto 2. No ha salido ninguno.
+
 ## Sin probar
 
-- Rampa por el sur, el este y el oeste: el trazado tiene pruebas, pero en el juego solo se ha usado el norte.
-- Rampa con varios workers, y con varios sectores a lo largo.
+- Más de 4 workers, y una rampa más larga que dos sectores.
 - Agua o lava en el trazado de la rampa, y retomarla a medias tras un cierre.
 - Un cierre del juego con un hueco de pared abierto.

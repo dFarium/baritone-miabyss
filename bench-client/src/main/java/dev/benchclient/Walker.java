@@ -23,9 +23,15 @@ final class Walker {
 		mc.options.keySprint.setDown(true);
 	}
 
+	/** Un salto: la tecla se suelta en el siguiente `stop`. */
+	static void jump(Minecraft mc) {
+		mc.options.keyJump.setDown(true);
+	}
+
 	static void stop(Minecraft mc) {
 		press(mc.options, false, false, false, false);
 		mc.options.keySprint.setDown(false);
+		mc.options.keyJump.setDown(false);
 	}
 
 	private static void press(Options options, boolean forward, boolean back, boolean left, boolean right) {

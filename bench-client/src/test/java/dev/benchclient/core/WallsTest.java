@@ -119,6 +119,17 @@ class WallsTest {
 	}
 
 	@Test
+	void unaVetaQueSubeALaParedDelPisoDeArribaSeSigueSoloUnBloque() {
+		Cube area = new Cube(0, 5, 0, 15, 14, 15);
+		Cube lower = new Cube(0, 5, 0, 15, 9, 15);
+		for (int y = 9; y <= 12; y++) rock.cells.put(new Pos(-1, y, 4), Cell.ORE);
+		rock.run(new Walls(lower, area, List.of()));
+		assertEquals(Cell.SOLID, rock.cell(new Pos(-1, 9, 4)));
+		assertEquals(Cell.SOLID, rock.cell(new Pos(-1, 10, 4)));
+		assertEquals(Cell.ORE, rock.cell(new Pos(-1, 11, 4)));
+	}
+
+	@Test
 	void sacaUnMineralSueltoYTapaElHueco() {
 		Pos ore = new Pos(-1, 11, 8);
 		rock.cells.put(ore, Cell.ORE);

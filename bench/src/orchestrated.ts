@@ -54,6 +54,8 @@ export interface WallsData {
   readonly open: readonly string[];
   /** Lo roto detrás de la superficie que quedó hueco. */
   readonly sealed?: readonly string[];
+  /** Mineral que asoma en la pared de un piso ya cerrado: la veta se abrió desde el piso de abajo, donde ya no se alcanza. */
+  readonly oreAbove?: readonly string[];
   /** Con `--prueba=paredes`: mineral que había que sacar y casillas de fluido que había que tapar y no lo están. */
   readonly mustBreak: readonly Vec3[];
   readonly unplugged: readonly string[];
@@ -78,6 +80,8 @@ const LEDGE_HEIGHT = 2;
 export const MAX_ON_LEDGE = 2;
 /** Huecos de 1 bloque que se admiten detrás de la pared ya entera: se picaron por un ángulo desde el que no se puede tapar. */
 export const MAX_SEALED = 2;
+/** Mineral que se admite en la pared de un piso ya cerrado. */
+export const MAX_ORE_ABOVE = 2;
 
 export interface AssignmentRow {
   readonly id: number;
@@ -147,6 +151,7 @@ export interface OrchestratedMetrics {
   /** Objetos que se llevó la lava puesta por la prueba. */
   readonly quemados: number;
   readonly encerrados: number;
+  readonly mineralArriba: number;
   /** Bloques puestos en las paredes. */
   readonly colocados: number;
   readonly workers: readonly { readonly nombre: string; readonly roturas: number; readonly paquetesPorSegundo: number; readonly segundosEsperando: number }[];
@@ -266,6 +271,8 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     if (open.length > 0) motivos.push(`${open.length} casillas de pared sin piedra; la primera, ${open[0]}`);
     const sealed = data.walls.sealed ?? [];
     if (sealed.length > MAX_SEALED) motivos.push(`${sealed.length} huecos encerrados tras la pared; el primero, ${sealed[0]}`);
+    const above = data.walls.oreAbove ?? [];
+    if (above.length > MAX_ORE_ABOVE) motivos.push(`${above.length} minerales en la pared de pisos ya cerrados; el primero, ${above[0]}`);
     if (unplugged.length > 0) motivos.push(`fluido sin tapar en ${unplugged.join(", ")}`);
     const missed = mustBreak.filter(({ x, y, z }) => !dug.has(`${x} ${y} ${z}`));
     if (missed.length > 0) {
@@ -312,7 +319,8 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   const ledge = new Map<string, number>();
   if (data.walls) {
     for (const e of data.server) {
-      if (e.type !== "ground" || !inside(box, e.pos)) continue;
+      // El mismo objeto, si la corrida dura más de 5 minutos, caduca donde estaba.
+      if (e.type !== "ground" && e.type !== "despawn" || !inside(box, e.pos)) continue;
       const [x, y, z] = e.pos;
       const edge = x === box.min.x || x === box.max.x || z === box.min.z || z === box.max.z;
       const above = y - Math.max(box.min.y, box.max.y - (Math.floor((box.max.y - y) / LAYER) + 1) * LAYER + 1);
@@ -358,6 +366,7 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     enRepisa: onLedge,
     quemados: burned,
     encerrados: data.walls?.sealed?.length ?? 0,
+    mineralArriba: data.walls?.oreAbove?.length ?? 0,
     colocados: places.length,
     workers: data.workers.map(({ name, ticks }) => ({
       nombre: name,

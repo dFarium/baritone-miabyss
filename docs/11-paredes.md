@@ -55,6 +55,8 @@ Implementado el 2026-12-24, solo en el controlador `orquestado`. **Probado en el
 
 Límites conocidos:
 
+- Un objeto medio metido en la pared flota y no cae. Se coge saltando hasta 3 de alto; a 4 se pierde.
+- Una veta se sigue como mucho 1 bloque por encima del sector. Lo de más arriba queda a la vista en la pared del piso ya cerrado.
 - Si la veta dobla, puede quedar un hueco de 1 bloque detrás de la pared ya entera: se alcanza a picar, pero no a tapar. Se anota en el registro.
 - La lava de detrás de un mineral puede quemar lo que este suelta.
 - Un bloque no entero que no se puede sustituir (losa, antorcha) no se toca ni se tapa.

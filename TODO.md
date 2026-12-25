@@ -31,8 +31,8 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 4. ~~Mod conectado al orquestador, en el juego~~ (hecho).
 5. ~~Depósito con varios cofres y con varios workers~~ (hecho).
 6. ~~Mineral de las paredes y parchado ([docs/11](docs/11-paredes.md))~~ (hecho).
-7. ~~Rampa al depósito del fondo, existente o excavada ([docs/08](docs/08-deposito.md))~~ (hecha, con 1 worker y por el norte).
-8. Rampa con varios workers, y cuota de piedra: soltar solo la sobrante.
+7. ~~Rampa al depósito del fondo, existente o excavada ([docs/08](docs/08-deposito.md))~~ (hecha, con hasta 4 workers).
+8. 👤 Cuota de piedra: decidir si la sobrante va a un pozo de lava fijo junto al depósito.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -147,7 +147,8 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 - [x] Investigada la maldición y las formas de subir: [docs/09](docs/09-maldicion-y-subida.md). La escalera de mano queda descartada.
 - [x] 👤 Depósito definitivo: uno fijo al fondo, fuera del área, con rampa.
 - [x] Rampa al fondo: excavarla si no existe y recoger lo que caiga en ella ([resultados](docs/resultados/2026-12-24-paredes-y-rampa.md)).
-- [ ] Rampa con varios workers y sectores, por los otros tres lados y con fluidos en el trazado.
+- [x] Rampa con 2 y 4 workers, y por los cuatro lados.
+- [ ] Rampa con fluidos en el trazado, y retomarla tras un cierre.
 - [ ] Medir cuánto cuesta un viaje al fondo y decidir si compensan depósitos temporales.
 - [ ] Contenedores por categoría, estación de espera y zonas seguras.
 - [ ] Depositar, reabastecerse y volver.
