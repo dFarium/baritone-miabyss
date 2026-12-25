@@ -10,6 +10,7 @@ import dev.benchclient.core.Link;
 import dev.benchclient.core.Outbox;
 import dev.benchclient.core.Pace;
 import dev.benchclient.core.PickChoice;
+import dev.benchclient.core.ServerMatch;
 import dev.benchclient.core.Supplies;
 import dev.benchclient.core.Task;
 import dev.benchclient.core.Vitals;
@@ -23,8 +24,10 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.DeathScreen;
+import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
@@ -70,6 +73,12 @@ final class OrchestratedController implements Controller {
 	private final ArrayDeque<String> alerts = new ArrayDeque<>();
 	private final Supplies.Once noPick = new Supplies.Once();
 	private final Supplies.Once storageFull = new Supplies.Once();
+	private final Supplies.Once wrongServer = new Supplies.Once();
+	/** El juego está en otro servidor que el del proyecto: no se trabaja. */
+	private boolean elsewhere;
+	/** Los sitios y accesos de la configuración con los que se montó lo de abajo. */
+	private JsonElement builtStorage;
+	private JsonElement builtOpenings;
 	private final SafetyTask safety;
 	/** Los sitios del cuarto seguro; vacía sin cuarto. */
 	private List<DepositTask.Depot> safes = List.of();
@@ -179,25 +188,29 @@ final class OrchestratedController implements Controller {
 		if (mc.gui.screen() instanceof DeathScreen) mc.gui.setScreen(null);
 		// Una vez por segundo: el latido sale cada dos y contar las mochilas lee sus componentes.
 		if (ticks % 20 == 1) link.status(vitals(player).json());
+		watchServer();
 		// Esperando en el cuarto se está tan quieto como sin tarea.
 		boolean quiet = worker.idle() || worker.current() == safety && safety.standing();
 		work.update(quiet && player.onGround() && player.getDeltaMovement().horizontalDistance() < STILL);
-		readSafes();
 
 		// Antes de cada tick de la excavación: sin asignación vigente se suelta aquí mismo.
 		AssignedWork.Assignment given = work.assignment();
-		if (working != null && (given == null || given.id() != working.id())) drop();
+		if (working != null && (elsewhere || given == null || given.id() != working.id())) drop();
+		applySites();
 		// De camino al cuarto no se planea la entrada al sector; sin camino, sí: excavar abre la salida.
-		if (given != null && working == null && !(safety.retreating() && worker.current() == safety)) begin(given);
-		addDeposit();
+		// En pausa se espera a reanudar: la entrada se decide desde donde esté entonces.
+		if (given != null && working == null && !elsewhere && !work.paused() && !(safety.retreating() && worker.current() == safety)) begin(given);
 		unassigned = working == null && given == null && !work.dead() ? unassigned + 1 : 0;
 		// Solo con mochilas; se mira una vez por segundo.
 		if (deposit != null && unassigned >= UNASSIGNED_TICKS && unassigned % 20 == 0 && deposit.carrying()) deposit.request("espera");
 
 		if (work.paused() || work.dead()) worker.pause();
 		else worker.resume();
-		worker.observe();
-		worker.tick();
+		// En otro servidor no corre ninguna tarea: las coordenadas del proyecto no valen ahí.
+		if (!elsewhere) {
+			worker.observe();
+			worker.tick();
+		}
 
 		if (lanes != null && lanes.finished()) {
 			int left = lanes.remaining(mc);
@@ -212,14 +225,28 @@ final class OrchestratedController implements Controller {
 		} else if (ramp != null && work.progressDue()) {
 			work.progress(Math.max(0, initial - ramp.remaining()), player.getBlockX(), player.getBlockY(), player.getBlockZ());
 		}
-		watchSupplies(player);
-		work.state(work.dead() ? "DEAD" : switch (worker.state()) {
+		if (!elsewhere) watchSupplies(player);
+		work.state(work.dead() ? "DEAD" : elsewhere ? "WAITING_FOR_OPERATOR" : switch (worker.state()) {
 			case WAITING -> "WAITING_FOR_ASSIGNMENT";
 			// Comer sin asignación sigue siendo esperarla.
 			case MINING -> worker.current() == consume && working == null ? "WAITING_FOR_ASSIGNMENT" : "MINING";
 			default -> worker.state().name();
 		}, alerts.poll());
 		while (!alerts.isEmpty()) work.alert(alerts.poll());
+	}
+
+	/** Al pasar a otro servidor suelta una vez lo que estuviera haciendo; al volver, sigue solo. */
+	private void watchServer() {
+		ServerData current = mc.getCurrentServer();
+		boolean wrong = !ServerMatch.matches(work.server(), current == null ? null : current.ip);
+		if (wrong && !elsewhere) {
+			BenchClient.LOGGER.warn("El proyecto es del servidor {}: aquí no se trabaja", work.server());
+			worker.halt();
+			Walker.stop(mc);
+			Travel.halt(mc);
+		}
+		elsewhere = wrong;
+		if (wrongServer.report(wrong)) alerts.add("wrong_server");
 	}
 
 	/** Los avisos de pico y de depósito; los de pociones y comida salen de `ConsumeTask`. */
@@ -379,7 +406,7 @@ final class OrchestratedController implements Controller {
 			&& a.maxX() >= area.minX() - 2 && a.minX() <= area.maxX() + 2 && a.maxZ() >= area.minZ() - 2 && a.minZ() <= area.maxZ() + 2).toList());
 		if (deposit != null) {
 			deposit.lanes(lanes);
-			lanes.afterSector(() -> deposit.request("sector"));
+			lanes.afterSector(this::sectorDone);
 		}
 	}
 
@@ -533,49 +560,62 @@ final class OrchestratedController implements Controller {
 		return !mc.level.getBlockState(pos).getCollisionShape(mc.level, pos).isEmpty();
 	}
 
-	/** Los sitios `safe` salen de la configuración; el cofre no importa, solo dónde pararse. */
-	private void readSafes() {
-		if (!safes.isEmpty() || work.config() == null) return;
-		List<DepositTask.Depot> found = new ArrayList<>();
-		for (JsonElement entry : work.config().getAsJsonArray("storage")) {
-			JsonObject storage = entry.getAsJsonObject();
-			if (!storage.get("category").getAsString().equals("safe")) continue;
-			BlockPos stand = position(storage.getAsJsonObject("stand"));
-			found.add(new DepositTask.Depot(stand, stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5, ChestChoice.Category.STONE));
-		}
-		safes = found;
-	}
+	/**
+	 * El cuarto seguro, el depósito y los accesos salen de la configuración, que llega con la bienvenida y puede cambiar
+	 * en pausa. Se rehacen solo si cambian y cuando ninguna tarea que los use tiene el control; lo que se lleva encima
+	 * sigue en el inventario.
+	 */
+	private void applySites() {
+		if (work.config() == null) return;
+		JsonElement storage = work.config().get("storage");
+		JsonElement openings = work.config().get("openings");
+		if (Objects.equals(storage, builtStorage) && Objects.equals(openings, builtOpenings)) return;
+		Task current = worker.current();
+		if (current != null && (current == deposit || current == mine || current == ramp)) return;
+		// La excavación guarda los accesos al empezar: con otros, se empieza de nuevo.
+		if (working != null && !Objects.equals(openings, builtOpenings)) drop();
+		builtOpenings = openings;
+		walk = null;
+		if (Objects.equals(storage, builtStorage)) return;
+		builtStorage = storage;
 
-	/** El depósito sale de la configuración, que llega con la bienvenida. */
-	private void addDeposit() {
-		if (deposit != null || work.config() == null) return;
+		String pending = deposit == null ? null : deposit.pending();
+		if (deposit != null) worker.remove(deposit);
+		deposit = null;
+		table = null;
+		tools.clear();
+		potions.clear();
+		food.clear();
 		List<DepositTask.Depot> found = new ArrayList<>();
-		for (JsonElement entry : work.config().getAsJsonArray("storage")) {
-			JsonObject storage = entry.getAsJsonObject();
-			ChestChoice.Category category = switch (storage.get("category").getAsString()) {
-				case "stone" -> ChestChoice.Category.STONE;
+		List<DepositTask.Depot> spots = new ArrayList<>();
+		for (JsonElement entry : storage.getAsJsonArray()) {
+			JsonObject site = entry.getAsJsonObject();
+			BlockPos chest = position(site.getAsJsonObject("chest"));
+			BlockPos stand = position(site.getAsJsonObject("stand"));
+			ChestChoice.Category category = switch (site.get("category").getAsString()) {
 				case "valuables" -> ChestChoice.Category.VALUABLES;
 				case "lava" -> ChestChoice.Category.LAVA;
-				default -> null;
+				default -> ChestChoice.Category.STONE;
 			};
-			boolean crafting = storage.get("category").getAsString().equals("crafting");
-			boolean spares = storage.get("category").getAsString().equals("tools");
-			boolean potion = storage.get("category").getAsString().equals("potions");
-			boolean meal = storage.get("category").getAsString().equals("food");
-			if (category == null && !crafting && !spares && !potion && !meal) continue;
-			BlockPos chest = position(storage.getAsJsonObject("chest"));
-			BlockPos stand = position(storage.getAsJsonObject("stand"));
-			DepositTask.Depot depot = new DepositTask.Depot(chest, stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5, category);
-			if (crafting) table = depot;
-			else if (spares) tools.add(depot);
-			else if (potion) potions.add(depot);
-			else if (meal) food.add(depot);
-			else found.add(depot);
+			// Del cuarto seguro, el cofre no importa: solo dónde pararse.
+			boolean safe = site.get("category").getAsString().equals("safe");
+			DepositTask.Depot depot = new DepositTask.Depot(safe ? stand : chest, stand.getX() + 0.5, stand.getY(),
+				stand.getZ() + 0.5, category);
+			switch (site.get("category").getAsString()) {
+				case "stone", "valuables", "lava" -> found.add(depot);
+				case "crafting" -> table = depot;
+				case "tools" -> tools.add(depot);
+				case "potions" -> potions.add(depot);
+				case "food" -> food.add(depot);
+				case "safe" -> spots.add(depot);
+				default -> {}
+			}
 		}
-		if (found.isEmpty() && tools.isEmpty() && potions.isEmpty() && food.isEmpty()) return;
-		if (!potions.isEmpty()) consume.stocked(Supplies.Kind.POTION);
-		if (!food.isEmpty()) consume.stocked(Supplies.Kind.FOOD);
+		safes = spots;
 		depots = found;
+		consume.stocked(Supplies.Kind.POTION, !potions.isEmpty());
+		consume.stocked(Supplies.Kind.FOOD, !food.isEmpty());
+		if (found.isEmpty() && tools.isEmpty() && potions.isEmpty() && food.isEmpty()) return;
 		// La cuota se lee en cada consulta: la configuración cambia en marcha.
 		deposit = new DepositTask(mc, lanes, depots, kind -> flag(kind == Deposit.Kind.STONE ? "stoneReached" : "cobbleReached"));
 		deposit.onDelivered(work::deposited);
@@ -583,8 +623,14 @@ final class OrchestratedController implements Controller {
 		deposit.tools(tools);
 		deposit.supplies(potions, food);
 		deposit.onFoot(depot -> onFoot(depot.x(), Mth.floor(depot.y()), depot.z()));
-		if (lanes != null) lanes.afterSector(() -> deposit.request("sector"));
+		if (pending != null) deposit.request(pending);
+		if (lanes != null) lanes.afterSector(this::sectorDone);
 		worker.add(deposit);
+	}
+
+	/** Al terminar un sector se pasa por el depósito, si en ese momento hay. */
+	private void sectorDone() {
+		if (deposit != null) deposit.request("sector");
 	}
 
 	private static BlockPos position(JsonObject p) {

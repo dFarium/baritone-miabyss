@@ -61,7 +61,7 @@ public record ProjectConfig(
     int StoneQuota, long StoneDeposited, bool StoneReached, int CobbleQuota, long CobbleDeposited, bool CobbleReached,
     bool QuotaReached,
     Box Box, int LayerHeight, int SectorSize, IReadOnlyList<StorageLocation> Storage,
-    bool RepairWalls, IReadOnlyList<Box> Openings, IReadOnlyList<Position>? Ramp = null);
+    bool RepairWalls, IReadOnlyList<Box> Openings, IReadOnlyList<Position>? Ramp = null, string? Server = null);
 public record SectorRef(int Ix, int Iz);
 public record TaskAssignedBody(string Kind, long ProjectId, int Layer, SectorRef Sector, Box Box, bool? Ramp = null);
 public record CurrentAssignment(long AssignmentId, int Generation, TaskAssignedBody Task);
@@ -76,11 +76,11 @@ public static class WorkerAlerts
 {
     public static readonly IReadOnlySet<string> All = new HashSet<string>
     {
-        "threat_persists", "dead_stranded", "no_potions", "no_food", "no_pick", "storage_full",
+        "threat_persists", "dead_stranded", "no_potions", "no_food", "no_pick", "storage_full", "wrong_server",
     };
 
     /// <summary>Los que ya dicen por qué se está esperando: con ellos sobra el aviso genérico.</summary>
-    public static readonly IReadOnlySet<string> ExplainWaiting = new HashSet<string> { "no_food", "no_pick", "storage_full" };
+    public static readonly IReadOnlySet<string> ExplainWaiting = new HashSet<string> { "no_food", "no_pick", "storage_full", "wrong_server" };
 }
 
 public static class WorkerStates

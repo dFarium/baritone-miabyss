@@ -87,34 +87,9 @@ public static class Planner
                 errors.Add($"box: saldrían más de {MaxSectors} sectores");
         }
 
-        foreach (var storage in request.Storage ?? [])
-            if (storage is null || !Categories.Contains(storage.Category))
-                errors.Add($"storage: categoría desconocida '{storage?.Category}'");
-
-        // La estación de lava destruye piedra: `chest` es la casilla de la lava y `stand`, donde se para el worker.
-        var lava = (request.Storage ?? []).Where(s => s?.Category == "lava").ToList();
-        if (lava.Count > 1) errors.Add("storage: como mucho una estación de lava");
-        if (lava.Count > 0 && !(request.Storage ?? []).Any(s => s?.Category == "stone"))
-            errors.Add("storage: la estación de lava necesita algún cofre de piedra");
-        if (lava.Any(s => s is { Chest: { } cell, Stand: { } stand } && stand.X == cell.X && stand.Z == cell.Z
-                          && (stand.Y == cell.Y || stand.Y == cell.Y + 1L)))
-            errors.Add("storage: el punto donde pararse no puede ser la casilla de la lava ni la de encima");
-
-        // La mesa donde se compacta: `chest` es la mesa y `stand`, donde se para el worker.
-        var crafting = (request.Storage ?? []).Where(s => s?.Category == "crafting").ToList();
-        if (crafting.Count > 1) errors.Add("storage: como mucho una mesa de trabajo");
-        if (crafting.Any(s => s is { Chest: { } table, Stand: { } stand } && stand == table))
-            errors.Add("storage: el punto donde pararse no puede ser la casilla de la mesa de trabajo");
-
-        // El cuarto seguro: cada entrada es un sitio donde esperar, `stand`; `chest` no se usa.
-        if ((request.Storage ?? []).Count(s => s?.Category == "safe") > MaxSafeSpots)
-            errors.Add($"storage: como mucho {MaxSafeSpots} sitios en el cuarto seguro");
-
-        var openings = request.Openings ?? [];
-        if (openings.Count > MaxOpenings) errors.Add($"openings: como mucho {MaxOpenings}");
-        else if (openings.Any(o => o is not { Min: not null, Max: not null }
-                                   || o.Min.X > o.Max.X || o.Min.Y > o.Max.Y || o.Min.Z > o.Max.Z))
-            errors.Add("openings: cada caja necesita min y max, y min no puede superar a max");
+        errors.AddRange(ValidateSites(request.Storage, request.Openings));
+        if (request.Server is { } server && Servers.Normalize(server) is null)
+            errors.Add("server: se espera host o host:puerto");
 
         if (request.Ramp is { } ramp)
         {
@@ -124,6 +99,41 @@ public static class Planner
         }
 
         errors.AddRange(Validate(request.ActiveWorkers, request.MaxBlocksPerSecond, request.StoneQuota, request.CobbleQuota));
+        return errors;
+    }
+
+    /// <summary>Los sitios y los accesos, que se pueden corregir después de crear el proyecto.</summary>
+    public static List<string> ValidateSites(IReadOnlyList<StorageLocation>? sites, IReadOnlyList<Box>? accesses)
+    {
+        var errors = new List<string>();
+        foreach (var storage in sites ?? [])
+            if (storage is null || !Categories.Contains(storage.Category))
+                errors.Add($"storage: categoría desconocida '{storage?.Category}'");
+
+        // La estación de lava destruye piedra: `chest` es la casilla de la lava y `stand`, donde se para el worker.
+        var lava = (sites ?? []).Where(s => s?.Category == "lava").ToList();
+        if (lava.Count > 1) errors.Add("storage: como mucho una estación de lava");
+        if (lava.Count > 0 && !(sites ?? []).Any(s => s?.Category == "stone"))
+            errors.Add("storage: la estación de lava necesita algún cofre de piedra");
+        if (lava.Any(s => s is { Chest: { } cell, Stand: { } stand } && stand.X == cell.X && stand.Z == cell.Z
+                          && (stand.Y == cell.Y || stand.Y == cell.Y + 1L)))
+            errors.Add("storage: el punto donde pararse no puede ser la casilla de la lava ni la de encima");
+
+        // La mesa donde se compacta: `chest` es la mesa y `stand`, donde se para el worker.
+        var crafting = (sites ?? []).Where(s => s?.Category == "crafting").ToList();
+        if (crafting.Count > 1) errors.Add("storage: como mucho una mesa de trabajo");
+        if (crafting.Any(s => s is { Chest: { } table, Stand: { } stand } && stand == table))
+            errors.Add("storage: el punto donde pararse no puede ser la casilla de la mesa de trabajo");
+
+        // El cuarto seguro: cada entrada es un sitio donde esperar, `stand`; `chest` no se usa.
+        if ((sites ?? []).Count(s => s?.Category == "safe") > MaxSafeSpots)
+            errors.Add($"storage: como mucho {MaxSafeSpots} sitios en el cuarto seguro");
+
+        var openings = accesses ?? [];
+        if (openings.Count > MaxOpenings) errors.Add($"openings: como mucho {MaxOpenings}");
+        else if (openings.Any(o => o is not { Min: not null, Max: not null }
+                                   || o.Min.X > o.Max.X || o.Min.Y > o.Max.Y || o.Min.Z > o.Max.Z))
+            errors.Add("openings: cada caja necesita min y max, y min no puede superar a max");
         return errors;
     }
 

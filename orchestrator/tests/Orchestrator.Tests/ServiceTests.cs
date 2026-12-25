@@ -165,7 +165,7 @@ public class ServiceTests(PostgresCluster cluster)
                 tables.Add(reader.GetString(0));
         Assert.Equal(
         [
-            "assignments", "commands", "configuration_revisions", "deposits", "events", "inbox", "layers", "metric_samples",
+            "allowed_servers", "assignments", "commands", "configuration_revisions", "deposits", "events", "inbox", "layers", "metric_samples",
             "project_openings", "projects", "schema_migrations", "sectors", "storage_locations", "worker_sessions", "workers",
         ], tables);
     }

@@ -59,6 +59,16 @@ class AssignedWorkTest {
 	}
 
 	@Test
+	void elServidorDeDestinoSaleDeLaConfiguracion() {
+		assertNull(work.server());
+		work.receive(new Link.Event.Message("ConfigurationChanged",
+			json("{\"projectStatus\":\"paused\",\"server\":\"mina.local\"}"), null, null));
+		assertEquals("mina.local", work.server());
+		work.receive(new Link.Event.Message("ConfigurationChanged", json("{\"projectStatus\":\"paused\"}"), null, null));
+		assertNull(work.server());
+	}
+
+	@Test
 	void unAvisoViajaConElEstadoAunqueNoHayaCambiado() {
 		work.state("MINING");
 		work.state("MINING");

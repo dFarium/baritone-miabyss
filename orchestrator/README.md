@@ -34,13 +34,14 @@ Cada worker excava a la cadencia del proyecto multiplicada por `--velocidad` y d
 
 | Método y ruta | Qué hace |
 |---|---|
-| `POST /projects` | Crea un proyecto: `name`, `box {min, max}` (inclusivos) y, opcionales, `storage[]`, `layerHeight` (5), `sectorSize` (16), `activeWorkers` (8), `maxBlocksPerSecond` (20), `stoneQuota` (34560, cuenta solo `stone`) y `cobbleQuota` (34560, solo `cobblestone`). Categorías de `storage`: `stone`, `valuables`, `potions`, `food`, `tools`, `crafting` (mesa de trabajo donde se compactan los minerales antes de guardar: `chest` es la mesa; una como mucho; ver `docs/14`) y `lava` (estación donde se destruye la piedra sobrante: `chest` es la casilla de la lava; una como mucho y solo con algún `stone`; ver `docs/08`) y `safe` (cuarto seguro, de 1 a 8 entradas, una por sitio: `stand` es donde espera el worker y `chest` se ignora, así que se pone igual a `stand`; ver `docs/16`) |
+| `POST /projects` | Crea un proyecto: `name`, `box {min, max}` (inclusivos) y, opcionales, `storage[]`, `layerHeight` (5), `sectorSize` (16), `activeWorkers` (8), `maxBlocksPerSecond` (20), `stoneQuota` (34560, cuenta solo `stone`), `cobbleQuota` (34560, solo `cobblestone`) y `server` (servidor de destino; debe estar en la lista). Categorías de `storage`: `stone`, `valuables`, `potions`, `food`, `tools`, `crafting` (mesa de trabajo donde se compactan los minerales antes de guardar: `chest` es la mesa; una como mucho; ver `docs/14`) y `lava` (estación donde se destruye la piedra sobrante: `chest` es la casilla de la lava; una como mucho y solo con algún `stone`; ver `docs/08`) y `safe` (cuarto seguro, de 1 a 8 entradas, una por sitio: `stand` es donde espera el worker y `chest` se ignora, así que se pone igual a `stand`; ver `docs/16`) |
 | `GET /projects` | Lista: id, nombre, estado y fecha |
 | `GET /projects/{id}` | Configuración, progreso por piso y sector, y avisos |
 | `POST /projects/{id}/start`, `pause`, `resume`, `stop` | Solo puede haber un proyecto en marcha o en pausa |
-| `PUT /projects/{id}/config` | `activeWorkers`, `maxBlocksPerSecond`, `stoneQuota`, `cobbleQuota`; cada cambio es una revisión. La configuración lleva lo depositado y si está llena cada una (`stoneReached`, `cobbleReached`); `quotaReached` y el aviso `quota_reached` son de las dos llenas |
+| `PUT /projects/{id}/config` | `activeWorkers`, `maxBlocksPerSecond`, `stoneQuota`, `cobbleQuota`; cada cambio es una revisión. La configuración lleva lo depositado y si está llena cada una (`stoneReached`, `cobbleReached`); `quotaReached` y el aviso `quota_reached` son de las dos llenas. También `storage`, `openings` y `server`, solo sin iniciar o en pausa (409 si no): reemplazan la lista entera; un `server` vacío lo quita. El área, los tamaños y la rampa no se cambian |
+| `GET /servers`, `POST /servers` (`{address}`), `DELETE /servers/{address}` | Servidores de destino permitidos, `host` o `host:puerto` (sin IPv6), en minúsculas. `127.0.0.1` está siempre y no se quita; tampoco el que use un proyecto sin terminar |
 | `POST /workers` | `{name}`. Devuelve el token **una sola vez** |
-| `POST /workers/{id}/reactivate` | Devuelve al trabajo a un worker que murió (409 si no lo está). Las alertas de los workers son `worker_dead`, `threat_persists`, `dead_stranded`, `no_potions`, `no_food`, `no_pick` y `storage_full` |
+| `POST /workers/{id}/reactivate` | Devuelve al trabajo a un worker que murió (409 si no lo está). Las alertas de los workers son `worker_dead`, `threat_persists`, `dead_stranded`, `no_potions`, `no_food`, `no_pick`, `storage_full` y `wrong_server` |
 | `GET /workers` | Estado, conexión y asignación de cada worker |
 | `/hub/dashboard` | SignalR: envía `state` (estado completo) al conectar y cuando cambia, como mucho una vez por segundo; `unavailable` si no puede leer la base |
 | `/ws/worker` | WebSocket de los workers, con `Authorization: Bearer <token>` |
@@ -59,7 +60,8 @@ Hay un ejemplo de cada mensaje en `contracts/v1/`.
 6. `TaskAssigned` puede llegar en cualquier momento, incluso antes del `Ack` de la tarea anterior, y puede repetir la de la bienvenida.
 7. Una orden sin `CommandAcknowledged` se repite cada 5 s con el mismo `id`.
 8. En un repaso, `TaskCompleted` lleva `clean`: `false` si encontró algo.
-9. Un aviso va en `alert` de `WorkerStateChanged`, una vez por causa hasta que desaparezca. Si llega junto a `WAITING_FOR_OPERATOR` con `no_food`, `no_pick` o `storage_full`, no se añade además el aviso genérico de espera.
+9. Un aviso va en `alert` de `WorkerStateChanged`, una vez por causa hasta que desaparezca. El aviso genérico de `WAITING_FOR_OPERATOR` no se añade si llega junto a `no_food`, `no_pick`, `storage_full` o `wrong_server`, o si el worker dio uno de esos en los últimos 60 s.
+10. Si `config.server` llega y el juego está en otro (se compara el host, y el puerto solo si se indica), el worker no excava ni se mueve: espera con `wrong_server` y sigue solo al coincidir. Aparte de esto, el mod solo actúa en 127.0.0.1.
 
 ## Reparto
 

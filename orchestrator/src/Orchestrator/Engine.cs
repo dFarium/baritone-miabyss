@@ -14,6 +14,12 @@ public sealed partial class Engine(IDbContextFactory<OrchestratorContext> databa
 {
     private DateTimeOffset Now => time.GetUtcNow();
 
+    // Como arreglos: así EF los traduce a una lista en la consulta.
+    private static readonly string[] AlertKinds = [.. WorkerAlerts.All];
+    private static readonly string[] CauseKinds = [.. WorkerAlerts.ExplainWaiting];
+    /// <summary>Cuánto explica una causa ya avisada que el worker se ponga a esperar.</summary>
+    private static readonly TimeSpan CauseWindow = TimeSpan.FromSeconds(60);
+
     private readonly ConcurrentDictionary<long, (long Session, WorkerStatus Status)> statuses = new();
 
     private static Box BoxOf(Project p) => new(new Position(p.MinX, p.MinY, p.MinZ), new Position(p.MaxX, p.MaxY, p.MaxZ));
@@ -53,7 +59,7 @@ public sealed partial class Engine(IDbContextFactory<OrchestratorContext> databa
             storage.Select(s => new StorageLocation(s.Category,
                 new Position(s.ChestX, s.ChestY, s.ChestZ), new Position(s.StandX, s.StandY, s.StandZ))).ToList(),
             project.RepairWalls, openings.Select(o => new Box(new Position(o.MinX, o.MinY, o.MinZ), new Position(o.MaxX, o.MaxY, o.MaxZ))).ToList(),
-            project.RampSide is { } side ? Ramp.Plan(BoxOf(project), side) : null);
+            project.RampSide is { } side ? Ramp.Plan(BoxOf(project), side) : null, project.Server);
     }
 
     private static async Task<long> Deposited(OrchestratorContext db, long projectId, string item) =>

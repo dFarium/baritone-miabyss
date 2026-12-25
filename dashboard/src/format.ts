@@ -39,6 +39,18 @@ export const siteNames: Record<SiteCategory, string> = {
   safe: 'Cuarto seguro',
 };
 
+/** Lo mismo en singular, para el formulario de un sitio. */
+export const siteKinds: Record<SiteCategory, string> = {
+  stone: 'Cofre de piedra',
+  valuables: 'Cofre de valiosos',
+  tools: 'Cofre de picos de recambio',
+  potions: 'Cofre de pociones',
+  food: 'Cofre de comida',
+  crafting: 'Mesa de trabajo',
+  lava: 'Lava',
+  safe: 'Sitio del cuarto seguro',
+};
+
 export const layerStatus = {
   locked: 'sin abrir',
   mining: 'excavando',
@@ -111,5 +123,7 @@ export function alertText(alert: Alert, workerName: (id: number) => string): str
       return `${who} no tiene ningún pico servible ni recambio`;
     case 'storage_full':
       return `${who}: los cofres que le tocan están llenos`;
+    case 'wrong_server':
+      return `${who} está en otro servidor: no trabaja hasta que entre al del proyecto`;
   }
 }

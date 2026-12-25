@@ -23,6 +23,8 @@ public sealed class Project
     /// hasta el final de la transacción, y esas operaciones pasan de una en una.
     /// </summary>
     public long Version { get; set; }
+    /// <summary>Servidor de destino, o null. Sin clave foránea: 127.0.0.1 no está en la tabla.</summary>
+    public string? Server { get; set; }
     /// <summary>Los workers sacan el mineral de las paredes y tapan lo abierto (docs/11-paredes.md).</summary>
     public bool RepairWalls { get; set; }
     /// <summary>Lado por el que baja la rampa al fondo (docs/08), o nulo si no hay que excavarla.</summary>
@@ -191,4 +193,9 @@ public sealed class InboxEntry
     public string Status { get; set; } = null!;
     public string? Reason { get; set; }
     public DateTimeOffset ReceivedAt { get; set; }
+}
+
+public sealed class AllowedServer
+{
+    public string Address { get; set; } = null!;
 }

@@ -30,7 +30,9 @@ import { parseVariant, variantDir } from "./variants.ts";
 
 /**
  * Workers con el controlador `orquestado` contra el orquestador real (docs/12).
- * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo|cofre-lleno|cofres-llenos|paredes|rampa-fluidos|sin-picos]
+ * Uso: --workers=1 --sectores=2x1 [--alto=5] [--prueba=ninguna|corte|orquestador|relevo|cofre-lleno|cofres-llenos|paredes|rampa-fluidos|sin-picos|correccion]
+ * `correccion` (con --deposito=2, 1 worker): a mitad del segundo sector pausa, quita el primer cofre de piedra y pone
+ * otro servidor de destino: no debe romper nada y avisa una vez; al corregirlo sigue y usa el segundo cofre (docs/13).
  * [--deposito=N] [--paredes] [--compactar] [--mochilas=N]
  * [--rep=1] [--segundos=tope] [--rampa=existe|excavar] [--lado=north|south|east|west]. `--rampa`: rampa por el lado norte y, con `--deposito`, los cofres
  * a su final, en el fondo (admite varios pisos). `existe` la talla antes de empezar; `excavar` la hace un worker.
@@ -121,6 +123,7 @@ const kept = picks === 2 ? (stoneQuota ?? Infinity) + (cobbleQuota ?? Infinity) 
 const stoneChests = Math.ceil(Math.min(kept, columns * rows * SECTOR * SECTOR * height * 0.9) / (54 * 64));
 if (chestsPerCategory && chestsPerCategory < stoneChests) throw new Error(`--deposito=${chestsPerCategory} no basta para la piedra de esta área: hacen falta ${stoneChests}`);
 if (test === "cofre-lleno" && chestsPerCategory < 2) throw new Error("--prueba=cofre-lleno necesita --deposito=2 o más");
+if (test === "correccion" && (chestsPerCategory < 2 || count !== 1 || columns * rows < 2)) throw new Error("--prueba=correccion necesita --deposito=2 o más, --workers=1 y dos sectores o más");
 if (test === "cofres-llenos" && !chestsPerCategory) throw new Error("--prueba=cofres-llenos necesita --deposito=N");
 const sheltering = process.argv.includes("--seguro");
 if (sheltering && !chestsPerCategory) throw new Error("--seguro necesita --deposito=N");
@@ -472,6 +475,29 @@ async function runOnce(name: string): Promise<boolean> {
     const reply = await rcon(`kill ${w.name}`);
     if (!reply.startsWith("Killed")) throw new Error(`kill ${w.name}: ${reply}`);
   };
+  /** Lo que se hace en la página con el proyecto en pausa: primero mal el servidor y después bien. */
+  const correct = async (w: Worker) => {
+    const path = `/projects/${project}`;
+    const elsewhere = "127.0.0.1:1";
+    const broken = async () => (JSON.parse(await rcon("bench status")) as { players: Record<string, { breaks: number }> }).players[w.name]!.breaks;
+    const { config } = await orchestrator.api<{ config: { storage: { category: string }[] } }>("GET", path);
+    const gone = config.storage.findIndex((s) => s.category === "stone");
+    await orchestrator.api("POST", `${path}/pause`);
+    await sleep(5_000);
+    await orchestrator.api("POST", "/servers", { address: elsewhere });
+    await orchestrator.api("PUT", `${path}/config`, { storage: config.storage.filter((_, i) => i !== gone), server: elsewhere });
+    await orchestrator.api("POST", `${path}/resume`);
+    await sleep(3_000);
+    const before = await broken();
+    await sleep(15_000);
+    const during = await broken() - before;
+    if (during > 0) throw new Error(`${during} roturas con otro servidor de destino`);
+    const notices = Number(await orchestrator.query(`SELECT count(*) FROM events WHERE kind = 'wrong_server' AND project_id = ${Number(project)}`));
+    if (notices !== 1) throw new Error(`${notices} avisos wrong_server en vez de 1`);
+    await orchestrator.api("POST", `${path}/pause`);
+    await orchestrator.api("PUT", `${path}/config`, { server: "127.0.0.1" });
+    await orchestrator.api("POST", `${path}/resume`);
+  };
   /** Con el piso ya cerrado: el muerto tiene que estar en el cuarto y volver a estar disponible al reactivarlo. */
   const revive = async (w: Worker) => {
     const poll = async (ready: () => Promise<boolean>, limit: number) => {
@@ -677,7 +703,7 @@ async function runOnce(name: string): Promise<boolean> {
           console.log(`  ${test} a los ${elapsed} s`);
           interruption = (test === "corte" ? cut(workers[0]!, 0) : test === "relevo" ? takeOver()
             : test === "amenaza" || test === "inofensivo" ? expose(workers[0]!, THREAT_MODELS[test])
-            : test === "muerte" ? slay(workers[0]!) : orchestrator.restart())
+            : test === "muerte" ? slay(workers[0]!) : test === "correccion" ? correct(workers[0]!) : orchestrator.restart())
             .then(() => { interruptedDone = true; }, (error: unknown) => { interruptionError = error; });
         }
         if (elapsed % 20 === 0) console.log(`  ${elapsed} s | ${sectors.filter((s) => s.status === "verified").length}/${sectors.length} verificados, ${sectors.filter((s) => s.status === "mining" || s.status === "verifying").length} en curso | roturas ${Object.values(status?.players ?? {}).reduce((sum, p) => sum + p.breaks, 0)}`);

@@ -61,6 +61,8 @@ export interface Config {
   box: { min: Position; max: Position };
   sectorSize: number;
   storage: { category: SiteCategory; chest: Position; stand: Position }[];
+  openings: { min: Position; max: Position }[];
+  server?: string | null;
 }
 
 export interface Project {
@@ -97,7 +99,7 @@ export interface Worker {
 
 export interface Alert {
   kind: 'quota_reached' | 'rework' | 'repeated_rework' | 'lease_expired' | 'worker_disconnected' | 'WAITING_FOR_OPERATOR'
-    | 'worker_dead' | 'threat_persists' | 'dead_stranded' | 'no_potions' | 'no_food' | 'no_pick' | 'storage_full';
+    | 'worker_dead' | 'threat_persists' | 'dead_stranded' | 'no_potions' | 'no_food' | 'no_pick' | 'storage_full' | 'wrong_server';
   workerId?: number | null;
   layer?: number | null;
   sector?: SectorRef | null;

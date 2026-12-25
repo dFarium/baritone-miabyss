@@ -21,7 +21,7 @@ Fecha: 2026-12-24. Primera versión, con workers simulados. Cubre la especificac
 
 ## Ampliación (2026-12-25)
 
-Va en dos pasos. El primero está hecho y sus datos se vieron llegar desde el juego (`bench/runs/2026-12-25-…-sin-picos-…-mochilas2`); de los avisos nuevos, solo `no_pick` se provocó allí. El segundo está sin programar.
+Los dos pasos están hechos y probados en el juego: [resultados](resultados/2026-12-25-dashboard-configuracion.md).
 
 ### Paso 1: ver cómo está cada worker
 

@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { reactive } from 'vue';
+import { reactive, ref } from 'vue';
 import { useAction } from '../action';
 import { api } from '../api';
+import { toRequest, type SitesDraft } from '../sites';
+import SitesEditor from './SitesEditor.vue';
 
 defineProps<{ cancellable: boolean; blocked: boolean }>();
 const emit = defineEmits<{ done: [] }>();
@@ -26,11 +28,25 @@ const numbers = [
   { key: 'cobbleQuota', label: 'Cuota de cobblestone' },
 ] as const;
 const axes = ['x', 'y', 'z'] as const;
+const sites = reactive<SitesDraft>({ storage: [], openings: [], server: '' });
+const repairWalls = ref(true);
+const rampSide = ref('');
 const { busy, error, run } = useAction();
 
 async function create() {
   const { min, max, ...rest } = form;
-  if (await run(() => api('POST', '/projects', { ...rest, box: { min, max } }))) emit('done');
+  const send = async () => {
+    const { server, ...declared } = toRequest(sites);
+    await api('POST', '/projects', {
+      ...rest,
+      box: { min, max },
+      ...declared,
+      server: server || undefined,
+      repairWalls: repairWalls.value,
+      ramp: rampSide.value ? { side: rampSide.value } : undefined,
+    });
+  };
+  if (await run(send)) emit('done');
 }
 </script>
 
@@ -59,6 +75,18 @@ async function create() {
           />
         </label>
       </div>
+      <label class="check"><input v-model="repairWalls" name="repairWalls" type="checkbox" /> <span>Parchar paredes</span></label>
+      <label>
+        <span>Rampa al fondo</span>
+        <select v-model="rampSide" name="ramp">
+          <option value="">Sin rampa</option>
+          <option value="north">Por el lado norte</option>
+          <option value="south">Por el lado sur</option>
+          <option value="east">Por el lado este</option>
+          <option value="west">Por el lado oeste</option>
+        </select>
+      </label>
+      <SitesEditor :draft="sites" />
       <div class="actions">
         <button class="primary" :disabled="busy">Crear proyecto</button>
         <button v-if="cancellable" type="button" :disabled="busy" @click="$emit('done')">Cancelar</button>

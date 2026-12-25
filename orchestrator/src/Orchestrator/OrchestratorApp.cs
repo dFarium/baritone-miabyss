@@ -136,6 +136,11 @@ public static class OrchestratorApp
             return config;
         });
 
+        app.MapGet("/servers", (Engine engine) => engine.ListServers());
+        app.MapPost("/servers", async (ServerRequest request, Engine engine) =>
+            Results.Json(await engine.AddServer(request.Address), statusCode: 201));
+        app.MapDelete("/servers/{address}", (string address, Engine engine) => engine.RemoveServer(address));
+
         app.MapPost("/workers", async (CreateWorkerRequest request, Engine engine) =>
             Results.Json(await engine.CreateWorker(request.Name), statusCode: 201));
         app.MapGet("/workers", (Engine engine, WorkerHub hub) => engine.ListWorkers(hub.Connected));

@@ -61,9 +61,7 @@ public sealed partial class Engine
         var events = db.Events.Where(e => e.Kind == "quota_reached" || e.Kind == "rework" || e.Kind == "repeated_rework"
                                           || e.Kind == "lease_expired" || e.Kind == "worker_disconnected"
                                           || e.Kind == "WAITING_FOR_OPERATOR"
-                                          || e.Kind == "worker_dead" || e.Kind == "threat_persists" || e.Kind == "dead_stranded"
-                                          || e.Kind == "no_potions" || e.Kind == "no_food" || e.Kind == "no_pick"
-                                          || e.Kind == "storage_full");
+                                          || e.Kind == "worker_dead" || AlertKinds.Contains(e.Kind));
         if (project is null)
             events = events.Where(e => e.ProjectId == null);
         else

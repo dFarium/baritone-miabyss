@@ -25,11 +25,11 @@ export const BASIN_DEPTH = 20;
 export const TOLERANCE_BEFORE_MS = 100;
 export const TOLERANCE_AFTER_MS = 500;
 
-export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo", "cofre-lleno", "cofres-llenos", "paredes", "rampa-fluidos", "sin-picos", "amenaza", "inofensivo", "muerte"] as const;
+export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo", "cofre-lleno", "cofres-llenos", "paredes", "rampa-fluidos", "sin-picos", "amenaza", "inofensivo", "muerte", "correccion"] as const;
 export type OrchestratedTest = typeof ORCHESTRATED_TESTS[number];
 /** Las que hacen algo a mitad de la corrida; las de cofres solo preparan el depósito. */
 export const interrupts = (test: OrchestratedTest): boolean =>
-  ["corte", "orquestador", "relevo", "amenaza", "inofensivo", "muerte"].includes(test);
+  ["corte", "orquestador", "relevo", "amenaza", "inofensivo", "muerte", "correccion"].includes(test);
 /** Los dos tipos de piedra: cada uno con su cuota; valen para parchar y van a los cofres de piedra o a la lava. */
 export const STONES = ["minecraft:stone", "minecraft:cobblestone"] as const;
 const [STONE, COBBLE] = STONES;
@@ -264,6 +264,7 @@ function storageProblems(test: OrchestratedTest, { chests, registered, waited, s
     }
   }
   // Las dos casillas libres del primero admiten dos montones.
+  if (test === "correccion" && !((stone[0] ?? 0) > 0 && (stone[1] ?? 0) > 0)) motivos.push(`tras quitar el primer cofre no se usó el segundo (${stone.join(", ")})`);
   if (test === "cofre-lleno" && !((stone[1] ?? 0) > 0 && stone[0]! <= 128)) motivos.push(`no se pasó al segundo cofre de piedra (${stone.join(", ")})`);
   if (test === "cofres-llenos" && !overflow && !waited) motivos.push("ningún worker esperó con los cofres llenos");
   return motivos;

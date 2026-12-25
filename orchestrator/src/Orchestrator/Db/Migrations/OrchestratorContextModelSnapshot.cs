@@ -22,6 +22,18 @@ namespace Orchestrator.Db.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Orchestrator.Db.AllowedServer", b =>
+                {
+                    b.Property<string>("Address")
+                        .HasColumnType("text")
+                        .HasColumnName("address");
+
+                    b.HasKey("Address")
+                        .HasName("allowed_servers_pkey");
+
+                    b.ToTable("allowed_servers", (string)null);
+                });
+
             modelBuilder.Entity("Orchestrator.Db.Assignment", b =>
                 {
                     b.Property<long>("Id")
@@ -454,6 +466,10 @@ namespace Orchestrator.Db.Migrations
                     b.Property<int>("SectorSize")
                         .HasColumnType("integer")
                         .HasColumnName("sector_size");
+
+                    b.Property<string>("Server")
+                        .HasColumnType("text")
+                        .HasColumnName("server");
 
                     b.Property<string>("Status")
                         .IsRequired()

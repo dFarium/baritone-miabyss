@@ -339,6 +339,11 @@ public final class AssignedWork {
 		return config;
 	}
 
+	/** El servidor de destino del proyecto, o null si no se pide ninguno. */
+	public String server() {
+		return config == null || !config.has("server") ? null : config.get("server").getAsString();
+	}
+
 	/** La caja del proyecto, o null. */
 	public Box projectBox() {
 		return config == null ? null : Box.of(config.getAsJsonObject("box"));

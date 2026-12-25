@@ -56,7 +56,7 @@ const watchdog = setTimeout(async () => {
   console.error('El recorrido tardó demasiado.');
   await cleanup();
   process.exit(1);
-}, 150_000);
+}, 200_000);
 
 function check(condition, what) {
   if (!condition) throw new Error(`No se cumple: ${what}`);
@@ -261,32 +261,71 @@ try {
   await until('detenido', async () => (await status.textContent()).includes('Detenido'));
   await until('nadie conserva sector', async () => (await busyWorkers()) === 0);
 
-  // Logística: el formulario no declara sitios, así que el proyecto se crea por la API
-  const spot = (category, x) => ({ category, chest: { x, y: 0, z: 40 }, stand: { x, y: 0, z: 41 } });
-  const made = await fetch(`${url}/projects`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: 'Con depósito',
-      box: { min: { x: 0, y: 0, z: 0 }, max: { x: 31, y: 4, z: 31 } },
-      layerHeight: 5,
-      sectorSize: 16,
-      activeWorkers: 8,
-      maxBlocksPerSecond: 20,
-      stoneQuota: 100,
-      cobbleQuota: 100,
-      storage: [spot('stone', 1), spot('stone', 3), spot('potions', 5), spot('safe', 7)],
-    }),
-  });
-  check(made.ok, `proyecto con sitios creado (${made.status})`);
+  // Crear desde la página un proyecto con depósito, servidor de destino y un acceso
+  await button('Nuevo proyecto').click();
+  const create = page.locator('.create');
+  await create.locator('input[name="name"]').fill('Con depósito');
+  for (const [axis, value] of [['x', '31'], ['y', '4'], ['z', '31']]) await create.locator(`input[name="max-${axis}"]`).fill(value);
+  await create.locator('input[name="address"]').fill('Mina.Local:25566');
+  await create.getByRole('button', { name: 'Añadir servidor' }).click();
+  await until('servidor añadido a la lista, en minúsculas', () => create.locator('li[data-server="mina.local:25566"]').isVisible());
+  await create.locator('select[name="server"]').selectOption('mina.local:25566');
+  await create.getByText('Pegar varios de una categoría').click();
+  await create.locator('textarea[name="paste"]').fill('1 0 40  1 0 41\n3 0 40');
+  await create.getByRole('button', { name: 'Añadir líneas' }).click();
+  await until('una línea mala se explica y no se añade nada', () => create.getByText('Línea 2: se esperan 6').isVisible());
+  check((await create.getByTestId('site').count()) === 0, 'sin filas tras el error');
+  await create.locator('textarea[name="paste"]').fill('1 0 40  1 0 41\n3 0 40  3 0 41');
+  await create.getByRole('button', { name: 'Añadir líneas' }).click();
+  check((await create.getByTestId('site').count()) === 2, 'dos líneas pegadas, dos cofres');
+  await create.getByRole('button', { name: 'Añadir sitio' }).click();
+  await create.locator('select[name="site-2-category"]').selectOption('safe');
+  check((await create.locator('input[name^="site-2-chest"]').count()) === 0, 'del cuarto seguro solo se pide dónde pararse');
+  await create.getByRole('button', { name: 'Crear proyecto' }).click();
+  await until('las coordenadas que faltan se explican', () => create.getByText('Faltan coordenadas en el sitio 3').isVisible());
+  check((await create.locator('input[name="name"]').inputValue()) === 'Con depósito', 'tras el fallo se conserva lo escrito');
+  for (const [axis, value] of [['x', '7'], ['y', '0'], ['z', '41']]) await create.locator(`input[name="site-2-stand-${axis}"]`).fill(value);
+  await create.getByRole('button', { name: 'Añadir acceso' }).click();
+  for (const corner of ['min', 'max'])
+    for (const [axis, value] of [['x', '2'], ['y', '0'], ['z', '-1']]) await create.locator(`input[name="access-0-${corner}-${axis}"]`).fill(value);
+  await shot('7-crear-con-deposito');
+  await create.getByRole('button', { name: 'Crear proyecto' }).click();
   const logistics = page.locator('.logistics');
-  await until('los sitios aparecen por categoría', async () => (await logistics.locator('[data-category]').count()) === 3);
+  await until('los sitios aparecen por categoría', async () => (await logistics.locator('[data-category]').count()) === 2);
   const listed = await logistics.textContent();
   check(
-    ['Cofres de piedra', '1, 0, 40', '3, 0, 40', 'Pociones', 'Cuarto seguro', '7, 0, 41'].every((t) => listed.includes(t)),
+    ['Cofres de piedra', '1, 0, 40', '3, 0, 40', 'Cuarto seguro', '7, 0, 41'].every((t) => listed.includes(t)),
     'con nombres y coordenadas; del cuarto, dónde pararse',
   );
-  await shot('7-logistica');
+
+  // Pausar y corregir un cofre
+  await button('Iniciar').click();
+  await until('en marcha', async () => (await status.textContent()).includes('En marcha'));
+  const panel = page.locator('.sites-panel');
+  check((await panel.count()) === 0, 'en marcha no se ofrece corregir');
+  await button('Pausar').click();
+  await until('en pausa se puede corregir', () => panel.isVisible());
+  await panel.locator('input[name="site-0-chest-x"]').fill('9');
+  await page.waitForTimeout(2500);
+  check((await panel.locator('input[name="site-0-chest-x"]').inputValue()) === '9', 'los envíos en vivo no pisan lo que se edita');
+  await panel.locator('input[name="address"]').fill('otro.local');
+  await panel.getByRole('button', { name: 'Añadir servidor' }).click();
+  await until('segundo servidor añadido', () => panel.locator('li[data-server="otro.local"]').isVisible());
+  await panel.getByRole('button', { name: 'Quitar otro.local' }).click();
+  await until('y quitado', async () => (await panel.locator('li[data-server="otro.local"]').count()) === 0);
+  expected = 'servidor en uso:';
+  await panel.getByRole('button', { name: 'Quitar mina.local:25566' }).click();
+  await until('no se quita el que está en uso, y se explica', () => panel.getByText('lo usa un proyecto sin terminar').isVisible());
+  await page.waitForTimeout(200);
+  expected = null;
+  await panel.getByRole('button', { name: 'Guardar cambios' }).click();
+  await until('el cofre corregido llega a la logística', async () => (await logistics.textContent()).includes('9, 0, 40'));
+  await until('sin cambios pendientes', () => panel.getByRole('button', { name: 'Guardar cambios' }).isDisabled());
+  await shot('8-corregir');
+  await page.setViewportSize({ width: 390, height: 844 });
+  check(await fits(), 'en móvil el formulario no desborda');
+  await shot('9-corregir-movil');
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   log(`errores de red esperados e ignorados: ${ignored.length}`);
   ignored.slice(0, 3).forEach((e) => log(`  ${e.slice(0, 160)}`));

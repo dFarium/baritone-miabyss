@@ -7,6 +7,7 @@ import LogisticsPanel from './components/LogisticsPanel.vue';
 import ProgressPanel from './components/ProgressPanel.vue';
 import ProjectHeader from './components/ProjectHeader.vue';
 import SettingsPanel from './components/SettingsPanel.vue';
+import SitesPanel from './components/SitesPanel.vue';
 import WorkerList from './components/WorkerList.vue';
 import { useLive } from './connection';
 import { duration } from './format';
@@ -59,5 +60,10 @@ const showCreate = computed(() => live.state !== null && (!project.value || crea
     </template>
     <WorkerList :workers="workers" :since="since" />
     <LogisticsPanel v-if="project" :config="project.config" />
+    <SitesPanel
+      v-if="project && !showCreate && (project.status === 'created' || project.status === 'paused')"
+      :key="project.id"
+      :config="project.config"
+    />
   </main>
 </template>

@@ -111,10 +111,37 @@ public class SafetyTests(PostgresCluster cluster)
         Assert.Equal(causes, (await rig.Engine.GetProject(rig.Project)).Alerts.Select(a => a.Kind));
         Assert.Equal(causes.Reverse(), (await rig.Engine.Dashboard(new HashSet<long>())).Alerts.Select(a => a.Kind));
 
-        // Las pociones no explican una espera: el aviso genérico sigue.
+        // Las pociones no explican una espera: pasada la causa anterior, el aviso genérico sigue.
+        rig.Clock.Advance(61);
         await Report("MINING");
         await Report("WAITING_FOR_OPERATOR", "no_potions");
         Assert.Equal(1, await Events(rig, "WAITING_FOR_OPERATOR"));
+    }
+
+    [Fact]
+    public async Task Alerts_ACauseGivenShortlyBeforeAlsoExplainsTheWaiting()
+    {
+        await using var rig = await Rig.Create(cluster, 2);
+        var (worker, other) = (rig.Workers[0], rig.Workers[1]);
+        Task<Reply> Report(long who, string state, string? alert = null) =>
+            rig.Send(who, "WorkerStateChanged", new WorkerStateChangedBody(state, alert));
+
+        await Report(worker, "DEPOSITING", "no_pick");
+        rig.Clock.Advance(20);
+        await Report(worker, "WAITING_FOR_OPERATOR");
+        Assert.Equal(0, await Events(rig, "WAITING_FOR_OPERATOR"));
+        // La causa es de cada worker, y caduca.
+        await Report(other, "WAITING_FOR_OPERATOR");
+        Assert.Equal(1, await Events(rig, "WAITING_FOR_OPERATOR"));
+        await Report(worker, "DEPOSITING");
+        rig.Clock.Advance(41);
+        await Report(worker, "WAITING_FOR_OPERATOR");
+        Assert.Equal(2, await Events(rig, "WAITING_FOR_OPERATOR"));
+
+        rig.Clock.Advance(61);
+        await Report(worker, "DEPOSITING");
+        await Report(worker, "WAITING_FOR_OPERATOR", "wrong_server");
+        Assert.Equal((2L, 1L), (await Events(rig, "WAITING_FOR_OPERATOR"), await Events(rig, "wrong_server")));
     }
 
     [Fact]

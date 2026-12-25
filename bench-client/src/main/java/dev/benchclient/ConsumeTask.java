@@ -68,9 +68,9 @@ final class ConsumeTask implements Task {
 		this.alert = alert;
 	}
 
-	/** Hay cofres de este tipo en el depósito. */
-	void stocked(Supplies.Kind kind) {
-		active[kind.ordinal()] = true;
+	/** Si hay cofres de este tipo en el depósito; sin ellos sigue contando lo que se lleve encima. */
+	void stocked(Supplies.Kind kind, boolean chests) {
+		active[kind.ordinal()] = chests;
 	}
 
 	boolean active() {

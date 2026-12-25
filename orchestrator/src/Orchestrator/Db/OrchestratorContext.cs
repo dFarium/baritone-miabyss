@@ -26,6 +26,7 @@ public sealed class OrchestratorContext(DbContextOptions<OrchestratorContext> op
     public DbSet<MetricSample> MetricSamples => Set<MetricSample>();
     public DbSet<ConfigurationRevision> ConfigurationRevisions => Set<ConfigurationRevision>();
     public DbSet<InboxEntry> Inbox => Set<InboxEntry>();
+    public DbSet<AllowedServer> AllowedServers => Set<AllowedServer>();
 
     /// <summary>Sin registro de EF: ni consultas, ni parámetros, ni la cadena de conexión llegan a la salida.</summary>
     public static DbContextOptions<OrchestratorContext> Options(NpgsqlDataSource source, string? historySchema = null) =>
@@ -68,6 +69,14 @@ public sealed class OrchestratorContext(DbContextOptions<OrchestratorContext> op
             e.Property(x => x.QuotaReachedAt).HasColumnName("quota_reached_at");
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
             e.Property(x => x.Version).HasColumnName("version").HasDefaultValue(0L);
+            e.Property(x => x.Server).HasColumnName("server");
+        });
+
+        model.Entity<AllowedServer>(e =>
+        {
+            e.ToTable("allowed_servers");
+            e.HasKey(x => x.Address).HasName("allowed_servers_pkey");
+            e.Property(x => x.Address).HasColumnName("address").ValueGeneratedNever();
         });
 
         model.Entity<Layer>(e =>

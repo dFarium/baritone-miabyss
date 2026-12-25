@@ -146,6 +146,19 @@ thead th { font-size: 0.8rem; color: var(--muted); }
 .logistics dl { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 10px 0 0; font-variant-numeric: tabular-nums; }
 .logistics dt { font-size: 0.85rem; font-weight: 600; color: var(--muted); }
 .logistics dd { margin: 0; }
+.sites { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; min-width: 0; }
+.site { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.site > label { display: flex; flex-direction: column; font-weight: 600; font-size: 0.85rem; }
+.coords { display: flex; gap: 4px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.coords legend { padding: 0; font-weight: 600; font-size: 0.85rem; }
+.coords input { width: 6em; }
+.sites textarea { font: inherit; color: inherit; width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.sites details label { display: flex; flex-direction: column; gap: 3px; margin: 8px 0; max-width: 640px; }
+.sites > label { display: flex; flex-direction: column; gap: 3px; font-weight: 600; max-width: 420px; }
+.servers li { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
+.create label.check { flex-direction: row; align-items: center; gap: 8px; }
+.create form > label { max-width: 420px; }
+.sites-panel form { display: flex; flex-direction: column; gap: 12px; }
 .add { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 12px; }
 .token { margin-top: 10px; padding: 12px; border: 2px solid var(--accent); border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
 .token code { overflow-wrap: anywhere; font-size: 0.95rem; user-select: all; }

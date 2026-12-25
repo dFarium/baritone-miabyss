@@ -236,7 +236,7 @@ Diseño: [docs/13](docs/13-dashboard.md). Lo sirve el orquestador en `http://127
 - [x] Alertas: cuota llena, sectores que se rehacen, plazos vencidos y desconexiones.
 - [x] Alertas: amenazas largas, muertes, falta de pociones o comida, herramientas y saturación.
 - [ ] Alertas: tareas estancadas.
-- [ ] Declarar y corregir depósito, cuarto seguro, accesos y servidor de destino desde la página (docs/13, paso 2).
+- [x] Declarar y corregir depósito, cuarto seguro, accesos y servidor de destino desde la página. [Resultados](docs/resultados/2026-12-25-dashboard-configuracion.md).
 
 ## Parte 9: validación — §22, fase 7
 
@@ -254,7 +254,9 @@ Nada automatizado se conecta al servidor de Mine in Abyss hasta completar los tr
 
 - [x] 👤 Límites del staff: amplios; avisarán si hay que bajar la cadencia (2026-12-24).
 - [x] 👤 Confirmar el permiso del staff (confirmado el 2026-12-25).
-- [ ] Configurar desde el dashboard el servidor de destino, el área y el depósito, con lista de servidores permitidos. Hasta la tarea real, solo 127.0.0.1.
+- [x] Configurar desde el dashboard el servidor de destino, el área y el depósito, con lista de servidores permitidos.
+- [ ] Que el mod acepte el servidor de destino. Hasta la tarea real, solo 127.0.0.1.
+- [ ] Arrancar el worker desde un juego normal: hoy solo lo arranca el banco de pruebas.
 - [ ] 👤 Coordenadas del área en el mapa nuevo.
 - [x] 👤 Cuota de stone: unos 10 cofres dobles, 34.560 bloques. Todo lo demás se conserva.
 - [ ] 👤 Armar el depósito y el cuarto seguro.

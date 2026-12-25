@@ -352,7 +352,9 @@ public sealed partial class Engine
                 .SetProperty(w => w.StateSession, session)
                 .SetProperty(w => w.StateSeq, m.Seq));
         if (changed == 1 && body.State == waiting && !alreadyWaiting
-            && !(body.Alert is { } cause && WorkerAlerts.ExplainWaiting.Contains(cause)))
+            && !(body.Alert is { } cause && WorkerAlerts.ExplainWaiting.Contains(cause))
+            // La causa puede haber llegado antes, con el worker todavía de camino.
+            && !await RecentCause(db, workerId))
             await AddEvent(db, waiting, await Active(db).Select(p => (long?)p.Id).FirstOrDefaultAsync(), workerId);
         if (body.Alert is { } alert)
         {
@@ -363,6 +365,12 @@ public sealed partial class Engine
                 await AddEvent(db, alert, await Active(db).Select(p => (long?)p.Id).FirstOrDefaultAsync(), workerId);
         }
         return Reply.Ok;
+    }
+
+    private Task<bool> RecentCause(OrchestratorContext db, long workerId)
+    {
+        var since = Now - CauseWindow;
+        return db.Events.AnyAsync(e => e.WorkerId == workerId && CauseKinds.Contains(e.Kind) && e.CreatedAt >= since);
     }
 
     private async Task<Reply> RecordDeposit(OrchestratorContext db, long workerId, Envelope m, List<Notice> notices)
