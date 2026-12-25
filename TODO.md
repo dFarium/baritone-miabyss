@@ -38,7 +38,7 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 11. ~~Compactar minerales y recambio de picos~~ (hechos) ([docs/14](docs/14-herramientas.md)).
 12. ~~Pociones y comida ([docs/15](docs/15-pociones-y-comida.md))~~ (hechas, con 1 worker).
 13. ~~Seguridad con cuarto seguro ([docs/16](docs/16-seguridad.md))~~ (hecha, con mobs simulados).
-14. Mochilas.
+14. Mochilas ([docs/17](docs/17-mochilas.md)), en curso.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
