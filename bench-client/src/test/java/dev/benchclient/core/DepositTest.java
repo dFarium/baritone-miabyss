@@ -1,5 +1,6 @@
 package dev.benchclient.core;
 
+import static dev.benchclient.core.Deposit.Kind.COBBLE;
 import static dev.benchclient.core.Deposit.Kind.KEEP;
 import static dev.benchclient.core.Deposit.Kind.OTHER;
 import static dev.benchclient.core.Deposit.Kind.STONE;
@@ -17,6 +18,12 @@ class DepositTest {
 	void conservaHerramientasYUnMontonDePiedra() {
 		assertEquals(List.of(2, 3, 4), Deposit.toDeliver(List.of(
 			stack(0, KEEP, 1), stack(1, STONE, 64), stack(2, STONE, 64), stack(3, STONE, 30), stack(4, OTHER, 5))));
+	}
+
+	@Test
+	void laReservaSumaLosDosTiposDePiedra() {
+		assertEquals(List.of(), Deposit.toDeliver(List.of(stack(0, STONE, 40), stack(1, COBBLE, 24))));
+		assertEquals(List.of(2), Deposit.toDeliver(List.of(stack(0, STONE, 40), stack(1, COBBLE, 30), stack(2, STONE, 10))));
 	}
 
 	@Test

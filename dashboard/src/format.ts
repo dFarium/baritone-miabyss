@@ -74,7 +74,7 @@ export function alertText(alert: Alert, workerName: (id: number) => string): str
       : `sector ${sectorName(alert.sector)} del piso ${(alert.layer ?? 0) + 1}`;
   switch (alert.kind) {
     case 'quota_reached':
-      return 'Cuota de piedra llena';
+      return 'Cuotas de stone y cobblestone llenas';
     case 'rework':
       return `El ${where} se rehace: el repaso encontró bloques`;
     case 'repeated_rework':

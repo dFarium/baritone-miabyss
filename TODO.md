@@ -34,6 +34,8 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 7. ~~Rampa al depósito del fondo, existente o excavada ([docs/08](docs/08-deposito.md))~~ (hecha, con hasta 4 workers).
 8. ~~Cuota de piedra con estación de lava fija junto al depósito ([docs/08](docs/08-deposito.md))~~ (hecha, con hasta 4 workers).
 9. ~~Rampa con fluidos en el trazado, y retomarla tras un cierre~~ (hecha).
+10. ~~Dos picos y una cuota por tipo de piedra ([docs/14](docs/14-herramientas.md))~~ (hecho, con 1 worker).
+11. Compactar minerales, y después recambio de picos.
 
 Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md). Si el agente `implementador` no aparece, usar el general con `model: sonnet` y pedirle que lea `.claude/agents/implementador.md`. Máximo 6 instancias a la vez.
 
@@ -172,7 +174,8 @@ Forma de trabajo: la sesión principal supervisa y Sonnet ejecuta (ver CLAUDE.md
 ### Herramientas (§13)
 - [ ] Vigilar la durabilidad, cambiar a tiempo y no agotar nunca un pico.
 - [ ] Verificar `autoTool`, `itemSaver`, `allowInventory` y `considerPotionEffects` en Baritone 1.20.0.
-- [ ] Estrategia de Toque de seda y Fortuna.
+- [x] Estrategia de Toque de seda y Fortuna, con cuota aparte para `stone` y `cobblestone` ([docs/14](docs/14-herramientas.md)).
+- [ ] Compactar los minerales en bloques junto al depósito.
 - [ ] Reparación o suministro: el área gasta unos 296 picos de netherite.
 
 ### Seguridad (§16)
@@ -241,7 +244,8 @@ Diseño: [docs/13](docs/13-dashboard.md). Lo sirve el orquestador en `http://127
 Nada automatizado se conecta al servidor de Mine in Abyss hasta completar los tres primeros puntos. `bench-client` sigue limitado a 127.0.0.1.
 
 - [x] 👤 Límites del staff: amplios; avisarán si hay que bajar la cadencia (2026-12-24).
-- [ ] 👤 Confirmar que el permiso sigue vigente tras el reinicio de enero de 2027.
+- [x] 👤 Confirmar el permiso del staff (confirmado el 2026-12-25).
+- [ ] Configurar desde el dashboard el servidor de destino, el área y el depósito, con lista de servidores permitidos. Hasta la tarea real, solo 127.0.0.1.
 - [ ] 👤 Coordenadas del área en el mapa nuevo.
 - [x] 👤 Cuota de stone: unos 10 cofres dobles, 34.560 bloques. Todo lo demás se conserva.
 - [ ] 👤 Armar el depósito.

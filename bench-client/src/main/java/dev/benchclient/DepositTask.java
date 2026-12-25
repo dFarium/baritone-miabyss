@@ -16,7 +16,6 @@ import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.Set;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
@@ -96,10 +95,10 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private JsonObject note;
 
 	DepositTask(Minecraft mc, LaneController lanes, List<Depot> depots) {
-		this(mc, lanes, depots, () -> false);
+		this(mc, lanes, depots, kind -> false);
 	}
 
-	DepositTask(Minecraft mc, LaneController lanes, List<Depot> depots, BooleanSupplier quotaReached) {
+	DepositTask(Minecraft mc, LaneController lanes, List<Depot> depots, Predicate<Deposit.Kind> quotaReached) {
 		this.mc = mc;
 		this.lanes = lanes;
 		this.depots = List.copyOf(depots);
@@ -421,17 +420,17 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	public List<Integer> surplus() {
 		List<Deposit.Stack> carried = carried();
 		List<Integer> slots = Deposit.toDeliver(carried);
-		return carried.stream().filter(s -> s.kind() == Deposit.Kind.STONE && slots.contains(s.slot())).map(Deposit.Stack::slot).toList();
+		return carried.stream().filter(s -> slots.contains(s.slot()) && choice.burns(s.kind())).map(Deposit.Stack::slot).toList();
 	}
 
 	@Override
 	public boolean stone(int slot) {
-		return isStone(mc.player.inventoryMenu.getSlot(menuSlot(slot)).getItem());
+		return choice.burns(kindOf(mc.player.inventoryMenu.getSlot(menuSlot(slot)).getItem()));
 	}
 
 	@Override
 	public int stoneCount() {
-		return mc.player.getInventory().getNonEquipmentItems().stream().filter(DepositTask::isStone).mapToInt(ItemStack::getCount).sum();
+		return mc.player.getInventory().getNonEquipmentItems().stream().filter(item -> kindOf(item).rock()).mapToInt(ItemStack::getCount).sum();
 	}
 
 	@Override
@@ -445,8 +444,14 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		return slot < 9 ? 36 + slot : slot;
 	}
 
-	private static boolean isStone(ItemStack item) {
-		return !item.isEmpty() && item.typeHolder().getRegisteredName().equals("minecraft:cobblestone");
+	/** El tipo de un montón por su nombre; herramientas y consumibles los aparta `add`. */
+	private static Deposit.Kind kindOf(ItemStack item) {
+		if (item.isEmpty()) return Deposit.Kind.OTHER;
+		return switch (item.typeHolder().getRegisteredName()) {
+			case "minecraft:stone" -> Deposit.Kind.STONE;
+			case "minecraft:cobblestone" -> Deposit.Kind.COBBLE;
+			default -> Deposit.Kind.OTHER;
+		};
 	}
 
 	/** El inventario sin ventana abierta. */
@@ -478,7 +483,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		if (item.isEmpty()) return;
 		Deposit.Kind kind = item.has(DataComponents.TOOL) || item.has(DataComponents.FOOD) || item.has(DataComponents.POTION_CONTENTS)
 			? Deposit.Kind.KEEP
-			: isStone(item) ? Deposit.Kind.STONE : Deposit.Kind.OTHER;
+			: kindOf(item);
 		stacks.add(new Deposit.Stack(slot, kind, item.getCount()));
 	}
 }

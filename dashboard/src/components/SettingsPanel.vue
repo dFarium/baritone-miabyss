@@ -11,7 +11,8 @@ const projectId = computed(() => props.config.projectId);
 const settings = [
   { key: 'activeWorkers', label: 'Workers activos', hint: 'Si sobran, terminan su sector y esperan.', min: 1, max: undefined, step: 1 },
   { key: 'maxBlocksPerSecond', label: 'Cadencia máxima', hint: 'Bloques por segundo y worker, hasta 20.', min: 0.1, max: 20, step: 'any' },
-  { key: 'stoneQuota', label: 'Cuota de piedra', hint: 'Bloques a guardar antes de avisar.', min: 1, max: undefined, step: 1 },
+  { key: 'stoneQuota', label: 'Cuota de stone', hint: 'Con Toque de seda; se llena primero.', min: 1, max: undefined, step: 1 },
+  { key: 'cobbleQuota', label: 'Cuota de cobblestone', hint: 'Con las dos llenas se avisa.', min: 1, max: undefined, step: 1 },
 ] as const;
 type Key = (typeof settings)[number]['key'];
 

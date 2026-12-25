@@ -66,7 +66,7 @@ class ChestChoiceTest {
 
 	/** La estación en medio: el orden no depende de dónde esté en la configuración. */
 	private boolean quota;
-	private final ChestChoice burning = new ChestChoice(List.of(STONE, LAVA, VALUABLES, STONE), () -> quota);
+	private final ChestChoice burning = new ChestChoice(List.of(STONE, LAVA, VALUABLES, STONE), kind -> quota);
 
 	@Test
 	void sinLlenarLaCuotaLaLavaVaDespuesDeLosCofresDePiedra() {
@@ -110,7 +110,7 @@ class ChestChoiceTest {
 
 	@Test
 	void laLavaNoAceptaNuncaLoValioso() {
-		ChestChoice noValuables = new ChestChoice(List.of(LAVA, STONE), () -> true);
+		ChestChoice noValuables = new ChestChoice(List.of(LAVA, STONE), kind -> true);
 		assertEquals(false, noValuables.accepts(0, OTHER));
 		assertEquals(false, noValuables.accepts(0, Deposit.Kind.KEEP));
 		assertEquals(OptionalInt.of(1), noValuables.next(Set.of(OTHER)));
@@ -119,5 +119,45 @@ class ChestChoiceTest {
 		// Con su cofre probado, lo valioso espera: la lava no es salida.
 		burning.visited(2, true);
 		assertEquals(OptionalInt.empty(), burning.next(Set.of(OTHER)));
+	}
+
+	private boolean stoneFull;
+	private boolean cobbleFull;
+	private final ChestChoice twoQuotas = new ChestChoice(List.of(STONE, LAVA, STONE),
+		kind -> kind == Deposit.Kind.STONE ? stoneFull : cobbleFull);
+	private static final Set<Deposit.Kind> TWO = Set.of(Deposit.Kind.STONE, Deposit.Kind.COBBLE);
+
+	@Test
+	void cadaTipoVaALaLavaSoloConSuCuotaLlena() {
+		stoneFull = true;
+		assertEquals(OptionalInt.of(1), twoQuotas.next(TWO));
+		assertEquals(true, twoQuotas.burns(Deposit.Kind.STONE));
+		assertEquals(false, twoQuotas.burns(Deposit.Kind.COBBLE));
+		twoQuotas.visited(1, false);
+		// El cobblestone que queda va a su cofre.
+		assertEquals(OptionalInt.of(0), twoQuotas.next(Set.of(Deposit.Kind.COBBLE)));
+	}
+
+	@Test
+	void sinSitioParaElOtroSeVuelveALaLava() {
+		stoneFull = true;
+		twoQuotas.visited(1, false);
+		twoQuotas.visited(0, true);
+		assertEquals(OptionalInt.of(2), twoQuotas.next(Set.of(Deposit.Kind.COBBLE)));
+		twoQuotas.visited(2, true);
+		assertEquals(OptionalInt.of(1), twoQuotas.next(Set.of(Deposit.Kind.COBBLE)));
+		assertEquals(true, twoQuotas.burns(Deposit.Kind.COBBLE));
+		twoQuotas.visited(1, false);
+		assertEquals(OptionalInt.empty(), twoQuotas.next(Set.of(Deposit.Kind.COBBLE)));
+	}
+
+	@Test
+	void unaEstacionInservibleNoSeRepiteEnElViaje() {
+		cobbleFull = true;
+		twoQuotas.visited(1, true);
+		assertEquals(OptionalInt.of(0), twoQuotas.next(TWO));
+		twoQuotas.visited(0, true);
+		twoQuotas.visited(2, true);
+		assertEquals(OptionalInt.empty(), twoQuotas.next(TWO));
 	}
 }

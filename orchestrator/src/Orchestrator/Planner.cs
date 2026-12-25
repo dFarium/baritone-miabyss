@@ -112,15 +112,16 @@ public static class Planner
                 errors.Add($"ramp: el lado debe medir al menos {Ramp.MinSide}");
         }
 
-        errors.AddRange(Validate(request.ActiveWorkers, request.MaxBlocksPerSecond, request.StoneQuota));
+        errors.AddRange(Validate(request.ActiveWorkers, request.MaxBlocksPerSecond, request.StoneQuota, request.CobbleQuota));
         return errors;
     }
 
-    public static IEnumerable<string> Validate(int activeWorkers, double maxBlocksPerSecond, int stoneQuota)
+    public static IEnumerable<string> Validate(int activeWorkers, double maxBlocksPerSecond, int stoneQuota, int cobbleQuota)
     {
         if (activeWorkers <= 0) yield return "activeWorkers: debe ser positivo";
         // Como máximo una rotura por tick.
         if (maxBlocksPerSecond is not (> 0 and <= 20)) yield return "maxBlocksPerSecond: entre 0 (sin incluir) y 20";
         if (stoneQuota <= 0) yield return "stoneQuota: debe ser positivo";
+        if (cobbleQuota <= 0) yield return "cobbleQuota: debe ser positivo";
     }
 }

@@ -297,6 +297,7 @@ public sealed class OrchestratorContext(DbContextOptions<OrchestratorContext> op
                 t.HasCheckConstraint("configuration_revisions_active_workers_check", "active_workers > 0");
                 t.HasCheckConstraint("configuration_revisions_max_blocks_per_second_check", "max_blocks_per_second > 0 AND max_blocks_per_second <= 20");
                 t.HasCheckConstraint("configuration_revisions_stone_quota_check", "stone_quota > 0");
+                t.HasCheckConstraint("configuration_revisions_cobble_quota_check", "cobble_quota > 0");
             });
             e.HasKey(x => new { x.ProjectId, x.Revision }).HasName("configuration_revisions_pkey");
             e.Property(x => x.ProjectId).HasColumnName("project_id").ValueGeneratedNever();
@@ -304,6 +305,8 @@ public sealed class OrchestratorContext(DbContextOptions<OrchestratorContext> op
             e.Property(x => x.ActiveWorkers).HasColumnName("active_workers");
             e.Property(x => x.MaxBlocksPerSecond).HasColumnName("max_blocks_per_second");
             e.Property(x => x.StoneQuota).HasColumnName("stone_quota");
+            // El valor por defecto es para las revisiones anteriores a esta cuota.
+            e.Property(x => x.CobbleQuota).HasColumnName("cobble_quota").HasDefaultValue(34560);
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
             e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId)
                 .HasConstraintName("configuration_revisions_project_id_fkey").OnDelete(DeleteBehavior.NoAction);

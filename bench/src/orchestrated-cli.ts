@@ -7,13 +7,13 @@ import { ensureArtifact } from "./artifacts.ts";
 import { ClientChannel } from "./channel.ts";
 import { BARITONE, BENCH_DIR, flag, PORTS } from "./config.ts";
 import { buildAll, CLIENT_DIR, clientCommand, configureClient, gradle, installPlugin } from "./gradle.ts";
-import { countItems, DRAINED, PICKAXE } from "./kit.ts";
+import { countItems, DRAINED, FORTUNE_PICKAXE, PICKAXE, SILK_PICKAXE } from "./kit.ts";
 import { watchMemory } from "./memory.ts";
 import { countCommands, emptyCommands, FILLER, fillerCommands, nicheSite, type NicheChest } from "./niche.ts";
 import { parseClear, type ClientTick, type ItemCounts, type PluginSummary, type ServerEvent } from "./metrics.ts";
 import { PROFILES, startNetwork } from "./network.ts";
 import { BASIN_DEPTH, evaluateOrchestrated, interrupts, LAYER, ORCHESTRATED_TESTS, orchestratedTerrain, parseSectors, SECTOR, TOLERANCE_AFTER_MS, TOLERANCE_BEFORE_MS,
-  type AssignmentRow, type OrchestratedTest, type RampData, type SectorRow, type StorageData, type WallsData } from "./orchestrated.ts";
+  STONES, type AssignmentRow, type OrchestratedTest, type RampData, type SectorRow, type StorageData, type WallsData } from "./orchestrated.ts";
 import { buildOrchestrator, launchSim, startStack, type Stack } from "./orchestrator-stack.ts";
 import { launch, waitForExit, type ManagedProcess } from "./process.ts";
 import { findJava, startServer, type BenchServer } from "./server.ts";
@@ -32,8 +32,10 @@ import { parseVariant, variantDir } from "./variants.ts";
  * `--paredes`: se saca el mineral de las paredes y se parchan; `--prueba=paredes` lo implica
  * y pone antes los casos (1 worker, 1x1, alto 5).
  * `--deposito=N`: N cofres dobles por categoría en un nicho de la pared; sin vaciado por RCON. Solo en el juego y con un piso.
+ * `--picos=2`: cada worker lleva un pico de Toque de seda y otro de Fortuna III; sin la opción, uno sin Toque de seda.
  * `--cuota=N` (con `--deposito`): cuota de N piedras y estación de lava junto a los cofres, donde se destruye la que
  * sobra. Solo sin `--prueba` o con `cofres-llenos` (ahí, sin llegar a la cuota, la piedra va a la lava y nadie espera).
+ * La cuota es de lo que da el pico: `cobblestone` con uno y `stone` con `--picos=2`, donde `--cuota-cobble=N` fija la otra.
  * `rampa-fluidos` (con --rampa=excavar, 1 worker y --alto=16 o más): pone en roca pegada a la rampa agua y lava, al
  * lado y encima, y quita un apoyo. `corte` con --rampa=excavar mata el juego a la mitad de las roturas de la rampa.
  * `relevo` (con --workers=2): W2 no recibe trabajo hasta que, cortado W1, su sector a medias queda libre.
@@ -60,18 +62,30 @@ if (chestsPerCategory && !rampMode && layers > 1) throw new Error("--deposito co
 const RAMP = { side: flag("lado") ?? "north" };
 if (!["north", "south", "east", "west"].includes(RAMP.side)) throw new Error("--lado debe ser north, south, east o west");
 if (chestsPerCategory && RAMP.side !== "north") throw new Error("--deposito solo está resuelto con la rampa por el norte");
-const quota = flag("cuota") === undefined ? null : Number(flag("cuota"));
-if (process.argv.includes("--cuota")) throw new Error("--cuota=N: falta la cantidad de piedra");
-if (quota !== null && (!Number.isInteger(quota) || quota < 1)) throw new Error("--cuota debe ser un entero positivo");
+const picks = Number(flag("picos") ?? 1);
+if (process.argv.includes("--picos") || picks !== 1 && picks !== 2) throw new Error("--picos debe ser 1 o 2");
+const quotaFlag = (name: string): number | null => {
+  const value = flag(name) === undefined ? null : Number(flag(name));
+  if (process.argv.includes(`--${name}`)) throw new Error(`--${name}=N: falta la cantidad de piedra`);
+  if (value !== null && (!Number.isInteger(value) || value < 1)) throw new Error(`--${name} debe ser un entero positivo`);
+  return value;
+};
+const quota = quotaFlag("cuota");
+const secondQuota = quotaFlag("cuota-cobble");
+if (secondQuota !== null && picks !== 2) throw new Error("--cuota-cobble necesita --picos=2; con un pico, --cuota ya es la de cobblestone");
+const stoneQuota = picks === 2 ? quota : null;
+const cobbleQuota = picks === 2 ? secondQuota : quota;
+const station = stoneQuota !== null || cobbleQuota !== null;
 if (test === "rampa-fluidos") {
   if (rampMode !== "excavar" || count !== 1 || rehearsal) throw new Error("--prueba=rampa-fluidos es en el juego, con --rampa=excavar y --workers=1");
   if (height < RAMP_FLUIDS_MIN_HEIGHT) throw new Error(`--prueba=rampa-fluidos necesita --alto=${RAMP_FLUIDS_MIN_HEIGHT} o más`);
 }
-if (quota !== null && !chestsPerCategory) throw new Error("--cuota necesita --deposito=N");
-if (quota !== null && test !== "ninguna" && test !== "cofres-llenos") throw new Error("--cuota solo es compatible con --prueba=ninguna y cofres-llenos");
+if (station && !chestsPerCategory) throw new Error("--cuota necesita --deposito=N");
+if (station && test !== "ninguna" && test !== "cofres-llenos") throw new Error("--cuota solo es compatible con --prueba=ninguna y cofres-llenos");
 // Unas nueve décimas del volumen acaban en piedra: si no cabe, los workers esperan al operador y la corrida se atasca.
-// Con cuota solo tiene que caber ella.
-const stoneChests = Math.ceil((quota ?? columns * rows * SECTOR * SECTOR * height * 0.9) / (54 * 64));
+// Con cuota solo tiene que caber ella; con dos picos, las dos.
+const kept = picks === 2 ? (stoneQuota ?? Infinity) + (cobbleQuota ?? Infinity) : cobbleQuota ?? Infinity;
+const stoneChests = Math.ceil(Math.min(kept, columns * rows * SECTOR * SECTOR * height * 0.9) / (54 * 64));
 if (chestsPerCategory && chestsPerCategory < stoneChests) throw new Error(`--deposito=${chestsPerCategory} no basta para la piedra de esta área: hacen falta ${stoneChests}`);
 if (test === "cofre-lleno" && chestsPerCategory < 2) throw new Error("--prueba=cofre-lleno necesita --deposito=2 o más");
 if (test === "cofres-llenos" && !chestsPerCategory) throw new Error("--prueba=cofres-llenos necesita --deposito=N");
@@ -98,7 +112,7 @@ const SIM_SECTOR_SECONDS = 6;
 const SIM_REOPEN_SECONDS = 16;
 
 const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
-const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}${RAMP.side === "north" ? "" : `-${RAMP.side}`}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}${quota !== null ? `-q${quota}` : ""}`);
+const session = join(BENCH_DIR, "runs", `${stamp}-orq${rehearsal ? "-ensayo" : ""}-x${count}-${columns}x${rows}${height !== LAYER ? `-h${height}` : ""}${chestsPerCategory ? `-d${chestsPerCategory}` : ""}${rampMode ? `-rampa-${rampMode}${RAMP.side === "north" ? "" : `-${RAMP.side}`}` : ""}${test !== "ninguna" ? `-${test}` : ""}${walls && test !== "paredes" ? "-paredes" : ""}${picks === 2 ? "-2p" : ""}${quota !== null ? `-q${quota}` : ""}${secondQuota !== null ? `-c${secondQuota}` : ""}`);
 const tokens = join(session, "tokens");
 await mkdir(tokens, { recursive: true });
 const removeTokens = () => rmSync(tokens, { recursive: true, force: true });
@@ -206,7 +220,7 @@ async function runOnce(name: string): Promise<boolean> {
     steps = (await orchestrator.api<{ config: { ramp: Vec3[] } }>("GET", `/projects/${probe.id}`)).config.ramp;
   }
   const niche = !chestsPerCategory ? null
-    : rampMode ? rampNiche(box, steps, chestsPerCategory, quota !== null) : nicheSite(box, chestsPerCategory, quota !== null);
+    : rampMode ? rampNiche(box, steps, chestsPerCategory, station) : nicheSite(box, chestsPerCategory, station);
   /** Lo que no es pared: la puerta o el nicho del depósito y la rampa. */
   const openings = [...niche?.carve ?? [], ...rampBoxes(steps)];
   const fluids = test === "rampa-fluidos" ? rampFluids(box, steps, niche?.carve) : null;
@@ -241,7 +255,8 @@ async function runOnce(name: string): Promise<boolean> {
       const x = i % 2 === 0 ? box.min.x + 2.5 : box.max.x - 1.5;
       const z = i % 4 < 2 ? box.min.z + 1.5 : box.max.z - 0.5;
       for (const command of [
-        `gamemode survival ${w.name}`, `tp ${w.name} ${x} ${top} ${z} 0 0`, `item replace entity ${w.name} hotbar.0 with ${PICKAXE}`,
+        `gamemode survival ${w.name}`, `tp ${w.name} ${x} ${top} ${z} 0 0`,
+        ...(picks === 2 ? [SILK_PICKAXE, FORTUNE_PICKAXE] : [PICKAXE]).map((pick, slot) => `item replace entity ${w.name} hotbar.${slot} with ${pick}`),
         `effect give ${w.name} minecraft:saturation infinite 0 true`, `effect give ${w.name} minecraft:haste ${seconds + 600} 1`,
       ]) await rcon(command);
     }
@@ -262,7 +277,8 @@ async function runOnce(name: string): Promise<boolean> {
       ...niche.chests.map((c) => ({ category: c.category, chest: c.halves[0], stand: c.stand })),
       ...niche.lava ? [{ category: "lava", chest: niche.lava.chest, stand: niche.lava.stand }] : [],
     ] || undefined,
-    stoneQuota: quota ?? undefined,
+    stoneQuota: stoneQuota ?? undefined,
+    cobbleQuota: cobbleQuota ?? undefined,
     // La API parcha por defecto: sin `--paredes` hay que decir que no.
     repairWalls: walls,
     // La puerta, el nicho y la rampa no son pared: si no, el worker los tapiaría.
@@ -333,20 +349,24 @@ async function runOnce(name: string): Promise<boolean> {
   };
   /** Con el juego cerrado a propósito no hay a quién vaciar; el servidor guarda su inventario para después. */
   const away = (w: Worker) => cutWorker === w.name && !interruptedDone;
+  const drained = picks === 2 ? [...DRAINED, "minecraft:stone"] : DRAINED;
   const drain = async () => {
     // Con depósito, quien vacía los inventarios es el propio worker.
     if (niche) return;
     for (const [i, w] of workers.entries()) {
-      for (const type of DRAINED) {
+      // La reserva para parchar es una sola, entre los dos tipos de piedra.
+      let reserve = 64;
+      for (const type of drained) {
         // Con paredes o rampa por excavar se le deja un montón de piedra para parchar o apoyar.
         let max = "";
-        if ((walls || rampMode === "excavar") && type === "minecraft:cobblestone") {
+        if ((walls || rampMode === "excavar") && (STONES as readonly string[]).includes(type)) {
           const held = await countItems(server!.rcon, type, w.name).catch((error: Error) => {
             if (away(w)) return null;
             throw error;
           });
           if (held === null) break;
-          const spare = held - 64;
+          const spare = held - reserve;
+          reserve = Math.max(0, reserve - held);
           if (spare <= 0) continue;
           max = ` ${spare}`;
         }
@@ -553,9 +573,13 @@ async function runOnce(name: string): Promise<boolean> {
         }
         const unplugged: string[] = [];
         for (const cell of site?.plugged ?? []) {
-          if (!await isBlock(cell, "minecraft:cobblestone")) unplugged.push(`${cell.x} ${cell.y} ${cell.z}`);
+          if (!await isBlock(cell, "minecraft:cobblestone") && !await isBlock(cell, "minecraft:stone")) {
+            unplugged.push(`${cell.x} ${cell.y} ${cell.z}`);
+          }
         }
-        repaired = { open, sealed, oreAbove, unplugged, mustBreak: site?.mustBreak ?? [], byLava: site?.byLava };
+        // Con Fortuna III un mineral suelta hasta 4: es lo que puede llevarse la lava.
+        const byLava = picks === 2 ? site?.byLava.flatMap((item) => [item, item, item, item]) : site?.byLava;
+        repaired = { open, sealed, oreAbove, unplugged, mustBreak: site?.mustBreak ?? [], byLava };
       }
       if (rampMode === "excavar") {
         const blocked: string[] = [];
@@ -585,7 +609,7 @@ async function runOnce(name: string): Promise<boolean> {
           ramp = { ...ramp, flooded, exposed, lava: fluids.lava };
         }
       }
-      const types = new Set([...DRAINED, ...Object.keys(plugin.drops)]);
+      const types = new Set([...drained, ...Object.keys(plugin.drops)]);
       const chests: { category: NicheChest["category"]; items: ItemCounts }[] = [];
       if (niche) {
         const registered = JSON.parse(await orchestrator.query(`SELECT coalesce(json_object_agg(item, total), '{}') FROM
@@ -593,7 +617,8 @@ async function runOnce(name: string): Promise<boolean> {
         for (const type of Object.keys(registered)) types.add(type);
         types.delete(FILLER);
         for (const chest of niche.chests) chests.push({ category: chest.category, items: await chestItems(chest, types) });
-        storage = { chests, registered, waited, ...quota !== null && { quota, burned: plugin.burned ?? {} } };
+        storage = { chests, registered, waited, ...station && { burned: plugin.burned ?? {} },
+          ...stoneQuota !== null && { stoneQuota }, ...cobbleQuota !== null && { cobbleQuota } };
       }
       for (const type of types) {
         let total = 0;
@@ -625,7 +650,7 @@ async function runOnce(name: string): Promise<boolean> {
   if (failure) await writeFile(join(dir, "fallo.txt"), `${failure.stack ?? failure.message}\n`);
   await writeFile(join(dir, "summary.json"), JSON.stringify(result, null, 2));
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
-    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, cuota: quota, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
+    ensayo: rehearsal, prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, picos: picks, cuota: quota, cuotaCobble: secondQuota, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
     topeSegundos: seconds, toleranciaMs: { antes: TOLERANCE_BEFORE_MS, despues: TOLERANCE_AFTER_MS }, artefactos: hashes,
   }, null, 2));
   const line = `${name}: ${result.valida ? "válida" : `DESCARTADA: ${motivos.join("; ")}`}`;

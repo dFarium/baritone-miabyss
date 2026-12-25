@@ -14,6 +14,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
@@ -178,8 +179,10 @@ final class WallRepair {
 		}
 		Inventory inventory = player.getInventory();
 		if (!Inventory.isHotbarSlot(slot)) {
-			// Un clic: se intercambia con una casilla de la barra que no sea la del pico.
-			mc.gameMode.handleContainerInput(player.inventoryMenu.containerId, slot, spare(inventory), ContainerInput.SWAP, player);
+			// Un clic: se intercambia con una casilla de la barra que no tenga herramienta.
+			int free = spare(inventory);
+			if (free < 0) step = null;
+			else mc.gameMode.handleContainerInput(player.inventoryMenu.containerId, slot, free, ContainerInput.SWAP, player);
 			return;
 		}
 		if (inventory.getSelectedSlot() != slot) {
@@ -367,17 +370,20 @@ final class WallRepair {
 	static int stoneSlot(LocalPlayer player) {
 		var items = player.getInventory().getNonEquipmentItems();
 		for (int slot = 0; slot < items.size(); slot++) {
-			if (items.get(slot).is(Items.COBBLESTONE)) return slot;
+			if (items.get(slot).is(Items.COBBLESTONE) || items.get(slot).is(Items.STONE)) return slot;
 		}
 		return -1;
 	}
 
-	/** Casilla de la barra a la que traer la piedra: una vacía o la última, nunca la del pico. */
+	/** Casilla de la barra a la que traer la piedra: una vacía o la última sin herramienta, nunca la de la mano; −1 sin ninguna. */
 	static int spare(Inventory inventory) {
 		for (int slot = 0; slot < 9; slot++) {
 			if (slot != inventory.getSelectedSlot() && inventory.getItem(slot).isEmpty()) return slot;
 		}
-		return inventory.getSelectedSlot() == 8 ? 7 : 8;
+		for (int slot = 8; slot >= 0; slot--) {
+			if (slot != inventory.getSelectedSlot() && !inventory.getItem(slot).has(DataComponents.TOOL)) return slot;
+		}
+		return -1;
 	}
 
 	static Walls.Cell cell(Minecraft mc, Pos p) {

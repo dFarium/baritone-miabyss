@@ -157,6 +157,12 @@ namespace Orchestrator.Db.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("active_workers");
 
+                    b.Property<int>("CobbleQuota")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(34560)
+                        .HasColumnName("cobble_quota");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -175,6 +181,8 @@ namespace Orchestrator.Db.Migrations
                     b.ToTable("configuration_revisions", null, t =>
                         {
                             t.HasCheckConstraint("configuration_revisions_active_workers_check", "active_workers > 0");
+
+                            t.HasCheckConstraint("configuration_revisions_cobble_quota_check", "cobble_quota > 0");
 
                             t.HasCheckConstraint("configuration_revisions_max_blocks_per_second_check", "max_blocks_per_second > 0 AND max_blocks_per_second <= 20");
 

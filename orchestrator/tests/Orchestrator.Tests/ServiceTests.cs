@@ -31,6 +31,7 @@ public class ServiceTests(PostgresCluster cluster)
             Area() with { MaxBlocksPerSecond = 21 },
             Area() with { MaxBlocksPerSecond = double.NaN },
             Area() with { StoneQuota = 0 },
+            Area() with { CobbleQuota = 0 },
             Area() with { Storage = [new StorageLocation("oro", new Position(0, 0, 0), new Position(0, 0, 0))] },
             Area(maxX: 16 * 100_000 - 1, maxY: 4, maxZ: 31),
             Area() with { Openings = [new Box(new Position(1, 0, 0), new Position(0, 0, 0))] },
@@ -89,6 +90,7 @@ public class ServiceTests(PostgresCluster cluster)
             Storage = [new StorageLocation("stone", new Position(1, 2, 3), new Position(1, 2, 4))],
         });
         Assert.Equal(("created", 3, 34560, 8), (project.Status, project.Layers.Count, project.Config.StoneQuota, project.Config.ActiveWorkers));
+        Assert.Equal(34560, project.Config.CobbleQuota);
         Assert.Equal(new Position(1, 2, 4), Assert.Single(project.Config.Storage).Stand);
         var burning = await service.Post<ProjectView>("/projects", Area() with
         {

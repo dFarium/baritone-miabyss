@@ -346,13 +346,22 @@ public sealed partial class Engine
         }));
         await db.SaveChangesAsync();
 
-        if (project.QuotaReachedAt is null && (await Config(db, project)).QuotaReached)
+        var config = await Config(db, project);
+        // Con una sola cuota recién llena ya cambia lo que minan los workers: se difunde sin esperar a la otra.
+        bool Filled(string item, long deposited, int quota) =>
+            deposited >= quota && deposited - body.Items.Where(i => i.Item == item).Sum(i => (long)i.Count) < quota;
+        var stone = Filled("minecraft:stone", config.StoneDeposited, config.StoneQuota);
+        var cobble = Filled("minecraft:cobblestone", config.CobbleDeposited, config.CobbleQuota);
+        var both = project.QuotaReachedAt is null && config.QuotaReached;
+        if (both)
         {
             DateTimeOffset? now = Now;
             await db.Projects.Where(p => p.Id == project.Id).ExecuteUpdateAsync(s => s.SetProperty(p => p.QuotaReachedAt, now));
             await AddEvent(db, "quota_reached", project.Id, workerId);
-            notices.AddRange(await ConfigNotices(db, project, "quota"));
         }
+        // El id lleva qué está lleno: con una misma revisión puede haber un aviso por cada cuota.
+        if (stone || cobble || both)
+            notices.AddRange(await ConfigNotices(db, project, $"quota-{(config.StoneReached ? 1 : 0)}{(config.CobbleReached ? 1 : 0)}"));
         return Reply.Ok;
     }
 

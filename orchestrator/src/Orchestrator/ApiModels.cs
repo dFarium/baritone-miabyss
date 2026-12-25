@@ -3,13 +3,14 @@ namespace Orchestrator;
 public record CreateProjectRequest(
     string Name, Box Box, IReadOnlyList<StorageLocation>? Storage = null,
     int LayerHeight = 5, int SectorSize = 16,
-    int ActiveWorkers = 8, double MaxBlocksPerSecond = 20, int StoneQuota = 34560,
+    int ActiveWorkers = 8, double MaxBlocksPerSecond = 20, int StoneQuota = 34560, int CobbleQuota = 34560,
     bool RepairWalls = true, IReadOnlyList<Box>? Openings = null, RampRequest? Ramp = null);
 
 /// <summary>Lado del área por fuera del cual baja la rampa: north, south, east o west.</summary>
 public record RampRequest(string Side);
 
-public record UpdateConfigRequest(int? ActiveWorkers = null, double? MaxBlocksPerSecond = null, int? StoneQuota = null);
+public record UpdateConfigRequest(int? ActiveWorkers = null, double? MaxBlocksPerSecond = null, int? StoneQuota = null,
+    int? CobbleQuota = null);
 
 public record SectorView(int Ix, int Iz, string Status, int Generation, int ReworkCount, int BlocksCleared, long? WorkerId);
 public record LayerView(int Number, int MinY, int MaxY, string Status, int TotalSectors, int VerifiedSectors, IReadOnlyList<SectorView> Sectors);

@@ -404,7 +404,7 @@ public class RuleTests(PostgresCluster cluster)
     }
 
     [Fact]
-    public async Task Quota_WarnsEveryoneOnceAndCountsOnlyStone()
+    public async Task Quota_CountsEachStoneAndWarnsWhenBothAreFull()
     {
         await using var rig = await Rig.Create(cluster, 3, Rig.SmallArea(quota: 100));
         var worker = rig.Workers[0];
@@ -414,22 +414,33 @@ public class RuleTests(PostgresCluster cluster)
         var first = await Deposit(new("minecraft:stone", 60), new("minecraft:raw_iron", 500), new("minecraft:gravel", 500),
             new("minecraft:coal_ore", 500), new("minecraft:sandstone", 500));
         Assert.Empty(first.Notices);
-        Assert.Equal((60L, false), Quota(await rig.View()));
+        Assert.Equal((60L, false, 0L, false, false), Quota(await rig.View()));
 
-        var full = await Deposit(new ItemCount("minecraft:cobblestone", 70));
+        // Se llena solo la de stone: los workers se enteran, pero aún no hay aviso de cuota.
+        var stone = await Deposit(new ItemCount("minecraft:stone", 40));
+        Assert.Equal(rig.Workers, stone.Notices.Select(n => n.WorkerId));
+        Assert.All(stone.Notices, n => Assert.True(((ProjectConfig)n.Body).StoneReached));
+        Assert.Equal((100L, true, 0L, false, false), Quota(await rig.View()));
+        Assert.Equal(0, await rig.Count("SELECT count(*) FROM events WHERE kind = 'quota_reached'"));
+
+        var full = await Deposit(new ItemCount("minecraft:cobblestone", 130));
         Assert.Equal(rig.Workers, full.Notices.Select(n => n.WorkerId));
         Assert.All(full.Notices, n => Assert.True(((ProjectConfig)n.Body).QuotaReached));
-        Assert.Equal((130L, true), Quota(await rig.View()));
+        Assert.NotEqual(stone.Notices[0].Id, full.Notices[0].Id);
+        Assert.Equal((100L, true, 130L, true, true), Quota(await rig.View()));
         Assert.Empty((await Deposit(new ItemCount("minecraft:stone", 1))).Notices);
+        Assert.Equal(1, await rig.Count("SELECT count(*) FROM events WHERE kind = 'quota_reached'"));
 
-        var (config, notices) = await rig.Engine.UpdateConfig(rig.Project, new UpdateConfigRequest(StoneQuota: 200));
+        var (config, notices) = await rig.Engine.UpdateConfig(rig.Project, new UpdateConfigRequest(CobbleQuota: 200));
         Assert.False(config.QuotaReached);
-        Assert.Equal(2, config.Revision);
+        Assert.True(config.StoneReached);
+        Assert.Equal((100, 200, 2), (config.StoneQuota, config.CobbleQuota, config.Revision));
         Assert.Equal(3, notices.Count);
-        Assert.Equal(3, (await Deposit(new ItemCount("minecraft:stone", 100))).Notices.Count);
+        Assert.Equal(3, (await Deposit(new ItemCount("minecraft:cobblestone", 100))).Notices.Count);
         Assert.Equal(2, await rig.Count("SELECT count(*) FROM configuration_revisions"));
 
-        static (long, bool) Quota(ProjectView view) => (view.Config.StoneDeposited, view.Config.QuotaReached);
+        static (long, bool, long, bool, bool) Quota(ProjectView view) => (view.Config.StoneDeposited, view.Config.StoneReached,
+            view.Config.CobbleDeposited, view.Config.CobbleReached, view.Config.QuotaReached);
     }
 
     [Fact]

@@ -5,6 +5,9 @@ import { Rcon } from "./rcon.ts";
 import { parseTest, prepareTerrain, TERRAINS } from "./terrain.ts";
 
 export const PICKAXE = "minecraft:netherite_pickaxe[enchantments={efficiency:5},unbreakable={}]";
+/** Los dos picos de `bench:orq --picos=2` (docs/14). */
+export const SILK_PICKAXE = "minecraft:netherite_pickaxe[enchantments={silk_touch:1,efficiency:5},unbreakable={}]";
+export const FORTUNE_PICKAXE = "minecraft:netherite_pickaxe[enchantments={fortune:3,efficiency:5},unbreakable={}]";
 
 /** Lo que un pico sin Toque de seda puede meter en el inventario en estos terrenos. */
 export const DRAINED = ["cobblestone", "coal", "raw_iron", "gravel"].map((name) => `minecraft:${name}`);

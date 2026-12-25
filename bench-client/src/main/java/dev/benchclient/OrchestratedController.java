@@ -4,6 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.benchclient.core.AssignedWork;
 import dev.benchclient.core.ChestChoice;
+import dev.benchclient.core.Deposit;
 import dev.benchclient.core.Flood;
 import dev.benchclient.core.Link;
 import dev.benchclient.core.Outbox;
@@ -141,6 +142,7 @@ final class OrchestratedController implements Controller {
 				Math.clamp(first.getZ(), project.minZ(), project.maxZ()));
 		}
 		ramp = new RampTask(mc, steps, head, given.verify(), () -> pace.allow(work.maxBlocksPerSecond(), System.nanoTime()));
+		ramp.wantsStone(() -> !flag("stoneReached"));
 		working = given;
 		initial = ramp.remaining();
 		worker.add(ramp);
@@ -188,6 +190,7 @@ final class OrchestratedController implements Controller {
 		LanePlan.Slice slice = LanePlan.single(area, LANE_WIDTH, side == null ? 1 : side.forward, side == null || side.leftToRight);
 		lanes = new LaneController(area, List.of(slice), team, 1, 0, index -> {}, index -> {}, index -> {});
 		lanes.assigned(given.verify(), () -> pace.allow(work.maxBlocksPerSecond(), System.nanoTime()));
+		lanes.wantsStone(() -> !flag("stoneReached"));
 		working = given;
 		if (!given.verify() && repairWalls()) lanes.walls(new Walls(cube(b), cube(project), openings()));
 		initial = lanes.remaining(mc);
@@ -214,7 +217,12 @@ final class OrchestratedController implements Controller {
 	}
 
 	private boolean repairWalls() {
-		JsonElement value = work.config().get("repairWalls");
+		return flag("repairWalls");
+	}
+
+	/** Un sí o no de la configuración vigente; sin él, no. */
+	private boolean flag(String name) {
+		JsonElement value = work.config().get(name);
 		return value != null && value.getAsBoolean();
 	}
 
@@ -366,10 +374,7 @@ final class OrchestratedController implements Controller {
 		if (found.isEmpty()) return;
 		depots = found;
 		// La cuota se lee en cada consulta: la configuración cambia en marcha.
-		deposit = new DepositTask(mc, lanes, depots, () -> {
-			JsonElement reached = work.config().get("quotaReached");
-			return reached != null && reached.getAsBoolean();
-		});
+		deposit = new DepositTask(mc, lanes, depots, kind -> flag(kind == Deposit.Kind.STONE ? "stoneReached" : "cobbleReached"));
 		deposit.onDelivered(work::deposited);
 		deposit.onFoot(depot -> onFoot(depot.x(), Mth.floor(depot.y()), depot.z()));
 		if (lanes != null) lanes.afterSector(() -> deposit.request("sector"));

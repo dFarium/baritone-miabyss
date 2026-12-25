@@ -127,7 +127,8 @@ public class RaceTests(PostgresCluster cluster)
         for (var round = 0; round < Rounds; round++)
         {
             var messages = rig.Workers.Select(w => (Worker: w, Message: rig.Message("DepositMade",
-                new DepositMadeBody(rig.Project, [new ItemCount("minecraft:cobblestone", 1)])))).ToList();
+                new DepositMadeBody(rig.Project, [new ItemCount("minecraft:stone", 1), new ItemCount("minecraft:cobblestone", 1)]))))
+                .ToList();
             var deposits = messages.Select(m => new Func<Task<bool>>(async () =>
                 (await rig.Send(m.Worker, m.Message)).Reply == Reply.Ok));
             var dispatches = Enumerable.Range(0, 4).Select(_ => new Func<Task<bool>>(async () =>
@@ -135,7 +136,7 @@ public class RaceTests(PostgresCluster cluster)
             // La primera vuelta es la que puede avisar dos veces; los avisos se escriben en events.
             Assert.All(await Overlapped(rig, "events", [.. deposits, .. dispatches]), Assert.True);
         }
-        Assert.Equal(8 * Rounds, await rig.Count("SELECT sum(count) FROM deposits"));
+        Assert.Equal(16 * Rounds, await rig.Count("SELECT sum(count) FROM deposits"));
         Assert.Equal(1, await rig.Count("SELECT count(*) FROM events WHERE kind = 'quota_reached'"));
         Assert.Equal(8, await rig.Count("SELECT count(*) FROM assignments WHERE ended_at IS NULL"));
     }

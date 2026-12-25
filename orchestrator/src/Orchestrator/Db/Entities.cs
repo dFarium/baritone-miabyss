@@ -178,6 +178,7 @@ public sealed class ConfigurationRevision
     public int ActiveWorkers { get; set; }
     public double MaxBlocksPerSecond { get; set; }
     public int StoneQuota { get; set; }
+    public int CobbleQuota { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 }
 

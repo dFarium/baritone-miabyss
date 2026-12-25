@@ -34,11 +34,11 @@ Cada worker excava a la cadencia del proyecto multiplicada por `--velocidad` y d
 
 | Método y ruta | Qué hace |
 |---|---|
-| `POST /projects` | Crea un proyecto: `name`, `box {min, max}` (inclusivos) y, opcionales, `storage[]`, `layerHeight` (5), `sectorSize` (16), `activeWorkers` (8), `maxBlocksPerSecond` (20), `stoneQuota` (34560). Categorías de `storage`: `stone`, `valuables`, `potions`, `food`, `tools` y `lava` (estación donde se destruye la piedra sobrante: `chest` es la casilla de la lava; una como mucho y solo con algún `stone`; ver `docs/08`) |
+| `POST /projects` | Crea un proyecto: `name`, `box {min, max}` (inclusivos) y, opcionales, `storage[]`, `layerHeight` (5), `sectorSize` (16), `activeWorkers` (8), `maxBlocksPerSecond` (20), `stoneQuota` (34560, cuenta solo `stone`) y `cobbleQuota` (34560, solo `cobblestone`). Categorías de `storage`: `stone`, `valuables`, `potions`, `food`, `tools` y `lava` (estación donde se destruye la piedra sobrante: `chest` es la casilla de la lava; una como mucho y solo con algún `stone`; ver `docs/08`) |
 | `GET /projects` | Lista: id, nombre, estado y fecha |
 | `GET /projects/{id}` | Configuración, progreso por piso y sector, y avisos |
 | `POST /projects/{id}/start`, `pause`, `resume`, `stop` | Solo puede haber un proyecto en marcha o en pausa |
-| `PUT /projects/{id}/config` | `activeWorkers`, `maxBlocksPerSecond`, `stoneQuota`; cada cambio es una revisión |
+| `PUT /projects/{id}/config` | `activeWorkers`, `maxBlocksPerSecond`, `stoneQuota`, `cobbleQuota`; cada cambio es una revisión. La configuración lleva lo depositado y si está llena cada una (`stoneReached`, `cobbleReached`); `quotaReached` y el aviso `quota_reached` son de las dos llenas |
 | `POST /workers` | `{name}`. Devuelve el token **una sola vez** |
 | `GET /workers` | Estado, conexión y asignación de cada worker |
 | `/hub/dashboard` | SignalR: envía `state` (estado completo) al conectar y cuando cambia, como mucho una vez por segundo; `unavailable` si no puede leer la base |

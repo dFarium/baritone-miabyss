@@ -190,9 +190,10 @@ public sealed class SimulatedWorker(int number, string name, string token, Uri a
         var mining = work.Body.Kind == "mine";
         bool? clean = mining ? null : !faults.TakeRework();
         await Send(socket, "TaskCompleted", new TaskCompletedBody(mining ? work.Volume : 0, clean), work, stop);
-        // La piedra recogida cuenta para la cuota.
+        // La piedra recogida cuenta para las cuotas: la mitad de cada tipo.
         if (mining)
-            await Send(socket, "DepositMade", new DepositMadeBody(projectId, [new ItemCount("minecraft:cobblestone", work.Volume)]),
+            await Send(socket, "DepositMade", new DepositMadeBody(projectId,
+                [new ItemCount("minecraft:stone", work.Volume / 2), new ItemCount("minecraft:cobblestone", work.Volume - work.Volume / 2)]),
                 null, stop);
         task = null;
     }

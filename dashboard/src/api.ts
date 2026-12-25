@@ -5,7 +5,8 @@ const fields: Record<string, string> = {
   sectorSize: 'Lado de sector',
   activeWorkers: 'Workers activos',
   maxBlocksPerSecond: 'Cadencia',
-  stoneQuota: 'Cuota de piedra',
+  stoneQuota: 'Cuota de stone',
+  cobbleQuota: 'Cuota de cobblestone',
   storage: 'Depósitos',
 };
 

@@ -124,6 +124,9 @@ try {
   await page.locator('input[name="max-x"]').fill('95');
   await page.locator('input[name="max-y"]').fill('19');
   await page.locator('input[name="max-z"]').fill('95');
+  // El simulador entrega la mitad de cada piedra: con la mitad de cuota el aviso llega a tiempo.
+  await page.locator('input[name="stoneQuota"]').fill('17280');
+  await page.locator('input[name="cobbleQuota"]').fill('17280');
   await shot('0-crear', false);
   await button('Crear proyecto').click();
   await until('proyecto creado, sin iniciar', async () => (await status.textContent().catch(() => ''))?.includes('Sin iniciar'));

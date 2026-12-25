@@ -21,9 +21,11 @@ Respuestas del usuario del 2026-12-23. **Leer antes de hacerle preguntas: nada d
 - Se perdieron muchos materiales. **Esta vez no quiere que pase.**
 
 ## Preferencias para esta vez
+- **Permiso del staff: confirmado por el usuario** (2026-12-25). La excavación será en unos meses; el servidor de destino, las coordenadas y lo demás propio de ese momento se configuran desde el dashboard.
 - **Límites del staff** (respuesta del 2026-12-24): son amplios, sin cifras. Le avisarán si debe bajar la cadencia. Por eso **la cantidad de workers y la cadencia se cambian desde el dashboard**, con la excavación en marcha.
 - **Capas:** el programa no debe depender de la capa. Lo más probable es la capa 1, donde la maldición solo da hambre. Se aplica al subir 10 bloques desde el punto más profundo alcanzado desde la última vez.
-- **Cuota de piedra: unos 10 cofres dobles** (34.560). Todo lo demás se conserva entero: arena, grava, minerales y objetos de la capa. La cuota es el máximo a guardar; **la piedra que sobre se destruye en una estación de lava fija junto al depósito** (2026-12-25), que construye él. El piso se da por terminado sin bloques y sin objetos valiosos, aunque quede piedra tirada.
+- **Cuota de piedra: 10 cofres dobles por tipo**, `stone` y `cobblestone` (34.560 de cada uno). Todo lo demás se conserva entero: arena, grava, minerales y objetos de la capa. La cuota es el máximo a guardar; **la piedra que sobre se destruye en una estación de lava fija junto al depósito** (2026-12-25), que construye él. El piso se da por terminado sin bloques y sin objetos valiosos, aunque quede piedra tirada.
+- **Picos** (2026-12-25): Fortuna para los minerales, que se compactan en bloques; Toque de seda para sacar `stone`; uno normal para `cobblestone`. **La cuota son 10 cofres dobles de `stone` y otros 10 de `cobblestone`**, 20 en total ([docs/14](14-herramientas.md)).
 - Guardar una buena cantidad de piedra, con prioridad para minerales y objetos propios de la capa.
 - **El depósito definitivo estará al fondo, fuera de los límites que se despejan** (2026-12-24). Lo más simple para el usuario es que sea el único; los depósitos temporales para acortar viajes son una opción. Para las pruebas, arriba.
 - **La rampa al depósito ya existirá normalmente** (2026-12-24). Si no está, la excavan los workers en el primer bloque fuera del límite del área, serpenteando por un lado: cada tramo mide como máximo lo que mide ese lado.
@@ -48,4 +50,4 @@ Respuestas del usuario del 2026-12-23. **Leer antes de hacerle preguntas: nada d
 
 ## Todavía por definir (preguntar solo cuando toque)
 - Coordenadas del área, cuando exista el mapa nuevo.
-- Que el permiso siga vigente tras el reinicio de enero de 2027.
+- La versión del servidor: 1.21.11 o 26.3.

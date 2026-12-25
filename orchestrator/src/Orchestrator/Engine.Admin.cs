@@ -25,7 +25,7 @@ public sealed partial class Engine
             db.Projects.Add(project);
             await db.SaveChangesAsync();
 
-            AddRevision(db, project.Id, 1, request.ActiveWorkers, request.MaxBlocksPerSecond, request.StoneQuota);
+            AddRevision(db, project.Id, 1, request.ActiveWorkers, request.MaxBlocksPerSecond, request.StoneQuota, request.CobbleQuota);
 
             db.StorageLocations.AddRange((request.Storage ?? []).Select(s => new StorageEntry
             {
@@ -74,11 +74,12 @@ public sealed partial class Engine
         });
     }
 
-    private void AddRevision(OrchestratorContext db, long projectId, int revision, int activeWorkers, double cadence, int quota) =>
+    private void AddRevision(OrchestratorContext db, long projectId, int revision, int activeWorkers, double cadence, int stoneQuota,
+        int cobbleQuota) =>
         db.ConfigurationRevisions.Add(new ConfigurationRevision
         {
             ProjectId = projectId, Revision = revision, ActiveWorkers = activeWorkers, MaxBlocksPerSecond = cadence,
-            StoneQuota = quota, CreatedAt = Now,
+            StoneQuota = stoneQuota, CobbleQuota = cobbleQuota, CreatedAt = Now,
         });
 
     /// <summary>action: start, pause, resume o stop.</summary>
@@ -176,15 +177,16 @@ public sealed partial class Engine
             var old = await Config(db, project);
             var active = request.ActiveWorkers ?? old.ActiveWorkers;
             var cadence = request.MaxBlocksPerSecond ?? old.MaxBlocksPerSecond;
-            var quota = request.StoneQuota ?? old.StoneQuota;
-            var errors = Planner.Validate(active, cadence, quota).ToArray();
+            var stoneQuota = request.StoneQuota ?? old.StoneQuota;
+            var cobbleQuota = request.CobbleQuota ?? old.CobbleQuota;
+            var errors = Planner.Validate(active, cadence, stoneQuota, cobbleQuota).ToArray();
             if (errors.Length > 0) throw new ApiException(400, errors);
 
             var revision = project.Revision + 1;
-            AddRevision(db, projectId, revision, active, cadence, quota);
+            AddRevision(db, projectId, revision, active, cadence, stoneQuota, cobbleQuota);
             await db.SaveChangesAsync();
-            // Si la cuota sube por encima de lo depositado, se volverá a avisar al llenarse.
-            var reached = old.StoneDeposited >= quota;
+            // Si una cuota sube por encima de lo depositado, se volverá a avisar al llenarse las dos.
+            var reached = old.StoneDeposited >= stoneQuota && old.CobbleDeposited >= cobbleQuota;
             var alreadyNotified = project.QuotaReachedAt is not null;
             DateTimeOffset? now = Now;
             await db.Projects.Where(p => p.Id == projectId).ExecuteUpdateAsync(s =>

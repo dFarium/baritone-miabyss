@@ -38,6 +38,10 @@ export interface Config {
   maxBlocksPerSecond: number;
   stoneQuota: number;
   stoneDeposited: number;
+  stoneReached: boolean;
+  cobbleQuota: number;
+  cobbleDeposited: number;
+  cobbleReached: boolean;
   quotaReached: boolean;
   box: { min: Position; max: Position };
   sectorSize: number;

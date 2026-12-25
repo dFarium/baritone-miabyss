@@ -6,8 +6,15 @@ import java.util.List;
 
 /** Qué montones se entregan en el depósito (docs/08-deposito.md). */
 public final class Deposit {
-	/** `KEEP`: herramientas, pociones y comida. `STONE`: la piedra de parchar, de la que se conserva una reserva. */
-	public enum Kind { KEEP, STONE, OTHER }
+	/** `KEEP`: herramientas, pociones y comida. `STONE` y `COBBLE`: la piedra de parchar, con una reserva entre las dos. */
+	public enum Kind {
+		KEEP, STONE, COBBLE, OTHER;
+
+		/** Piedra de cualquiera de los dos tipos. */
+		public boolean rock() {
+			return this == STONE || this == COBBLE;
+		}
+	}
 
 	public record Stack(int slot, Kind kind, int count) {}
 
@@ -22,7 +29,7 @@ public final class Deposit {
 	 * menos.
 	 */
 	public static List<Integer> toDeliver(List<Stack> stacks) {
-		List<Stack> stone = new ArrayList<>(stacks.stream().filter(s -> s.kind() == Kind.STONE).toList());
+		List<Stack> stone = new ArrayList<>(stacks.stream().filter(s -> s.kind().rock()).toList());
 		stone.sort(Comparator.comparingInt(Stack::count).reversed());
 		List<Stack> kept = new ArrayList<>();
 		for (int sum = 0, i = 0; i < stone.size() && sum < STONE_RESERVE; i++) {

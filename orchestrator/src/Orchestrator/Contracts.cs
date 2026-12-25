@@ -43,7 +43,8 @@ public record CommandAcknowledgedBody(long CommandId);
 public record Timings(double HeartbeatSeconds, double SelfStopSeconds, double LeaseSeconds);
 public record ProjectConfig(
     long ProjectId, string ProjectStatus, int Revision, int ActiveWorkers, double MaxBlocksPerSecond,
-    int StoneQuota, long StoneDeposited, bool QuotaReached,
+    int StoneQuota, long StoneDeposited, bool StoneReached, int CobbleQuota, long CobbleDeposited, bool CobbleReached,
+    bool QuotaReached,
     Box Box, int LayerHeight, int SectorSize, IReadOnlyList<StorageLocation> Storage,
     bool RepairWalls, IReadOnlyList<Box> Openings, IReadOnlyList<Position>? Ramp = null);
 public record SectorRef(int Ix, int Iz);

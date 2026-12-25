@@ -41,18 +41,20 @@ public sealed partial class Engine(IDbContextFactory<OrchestratorContext> databa
     {
         var storage = await db.StorageLocations.Where(s => s.ProjectId == project.Id).OrderBy(s => s.Id).ToListAsync();
         var openings = await db.ProjectOpenings.Where(o => o.ProjectId == project.Id).OrderBy(o => o.Id).ToListAsync();
-        var deposited = await StoneDeposited(db, project.Id);
+        var stone = await Deposited(db, project.Id, "minecraft:stone");
+        var cobble = await Deposited(db, project.Id, "minecraft:cobblestone");
         var revision = await db.ConfigurationRevisions.SingleAsync(c => c.ProjectId == project.Id && c.Revision == project.Revision);
         return new ProjectConfig(project.Id, project.Status, project.Revision, revision.ActiveWorkers, revision.MaxBlocksPerSecond,
-            revision.StoneQuota, deposited, deposited >= revision.StoneQuota, BoxOf(project), project.LayerHeight, project.SectorSize,
+            revision.StoneQuota, stone, stone >= revision.StoneQuota, revision.CobbleQuota, cobble, cobble >= revision.CobbleQuota,
+            stone >= revision.StoneQuota && cobble >= revision.CobbleQuota, BoxOf(project), project.LayerHeight, project.SectorSize,
             storage.Select(s => new StorageLocation(s.Category,
                 new Position(s.ChestX, s.ChestY, s.ChestZ), new Position(s.StandX, s.StandY, s.StandZ))).ToList(),
             project.RepairWalls, openings.Select(o => new Box(new Position(o.MinX, o.MinY, o.MinZ), new Position(o.MaxX, o.MaxY, o.MaxZ))).ToList(),
             project.RampSide is { } side ? Ramp.Plan(BoxOf(project), side) : null);
     }
 
-    private static async Task<long> StoneDeposited(OrchestratorContext db, long projectId) =>
-        await db.Deposits.Where(d => d.ProjectId == projectId && d.IsStone).SumAsync(d => (long?)d.Count) ?? 0;
+    private static async Task<long> Deposited(OrchestratorContext db, long projectId, string item) =>
+        await db.Deposits.Where(d => d.ProjectId == projectId && d.Item == item).SumAsync(d => (long?)d.Count) ?? 0;
 
     private Task AddEvent(OrchestratorContext db, string kind, long? projectId = null, long? workerId = null, long? sectorId = null)
     {

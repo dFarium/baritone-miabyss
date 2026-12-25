@@ -27,7 +27,7 @@ public sealed class Rig : IAsyncDisposable
     /// <summary>64 × 32 × 12: tres pisos (5, 5 y 2) de ocho sectores.</summary>
     public static CreateProjectRequest SmallArea(int width = 64, int activeWorkers = 8, int quota = 34560) => new(
         "prueba", new Box(new Position(0, 0, 0), new Position(width - 1, 11, 31)),
-        ActiveWorkers: activeWorkers, StoneQuota: quota);
+        ActiveWorkers: activeWorkers, StoneQuota: quota, CobbleQuota: quota);
 
     /// <summary>Un solo piso de sectores de 16 × 16, para montar formas concretas.</summary>
     public static CreateProjectRequest Grid(int columns, int rows, int layers = 1, int activeWorkers = 8) => new(

@@ -15,13 +15,15 @@ const form = reactive({
   activeWorkers: 8,
   maxBlocksPerSecond: 20,
   stoneQuota: 34560,
+  cobbleQuota: 34560,
 });
 const numbers = [
   { key: 'layerHeight', label: 'Alto de piso' },
   { key: 'sectorSize', label: 'Lado de sector' },
   { key: 'activeWorkers', label: 'Workers activos' },
   { key: 'maxBlocksPerSecond', label: 'Cadencia (bloques/s)' },
-  { key: 'stoneQuota', label: 'Cuota de piedra' },
+  { key: 'stoneQuota', label: 'Cuota de stone' },
+  { key: 'cobbleQuota', label: 'Cuota de cobblestone' },
 ] as const;
 const axes = ['x', 'y', 'z'] as const;
 const { busy, error, run } = useAction();

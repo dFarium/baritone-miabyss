@@ -178,6 +178,10 @@ final class LaneController implements Controller {
 		mayStrike = pace;
 	}
 
+	void wantsStone(BooleanSupplier wanted) {
+		miner.wantsStone(wanted);
+	}
+
 	/** Al acabar el sector se sacará el mineral de su pared y se tapará lo abierto. */
 	void walls(Walls walls) {
 		repair = new WallRepair(slices.getFirst().sector(), walls, miner, mayStrike);

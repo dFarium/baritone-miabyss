@@ -25,7 +25,12 @@ export const ORCHESTRATED_TESTS = ["ninguna", "corte", "orquestador", "relevo", 
 export type OrchestratedTest = typeof ORCHESTRATED_TESTS[number];
 /** Las que cortan o reinician algo a mitad; las de cofres solo preparan el depósito. */
 export const interrupts = (test: OrchestratedTest): boolean => test === "corte" || test === "orquestador" || test === "relevo";
-const STONE = "minecraft:cobblestone";
+/** Los dos tipos de piedra: cada uno con su cuota; valen para parchar y van a los cofres de piedra o a la lava. */
+export const STONES = ["minecraft:stone", "minecraft:cobblestone"] as const;
+const [STONE, COBBLE] = STONES;
+const ROCK: ReadonlySet<string> = new Set(STONES);
+/** La cuota que pone el orquestador si no se pide otra. */
+const DEFAULT_QUOTA = 34560;
 
 /** El depósito al terminar. */
 export interface StorageData {
@@ -35,8 +40,9 @@ export interface StorageData {
   readonly registered: ItemCounts;
   /** Con `cofres-llenos`, la espera tras la que se vació un cofre; null si no la hubo. */
   readonly waited: { readonly worker: string; readonly seconds: number } | null;
-  /** Con estación de lava: la cuota de piedra y lo que el servidor vio destruido, por tipo. */
-  readonly quota?: number;
+  /** Con estación de lava: las cuotas pedidas y lo que el servidor vio destruido, por tipo. */
+  readonly stoneQuota?: number;
+  readonly cobbleQuota?: number;
   readonly burned?: ItemCounts;
 }
 
@@ -168,6 +174,8 @@ export interface OrchestratedMetrics {
   readonly colocados: number;
   /** Piedra destruida en la estación de lava. */
   readonly destruidas: number;
+  /** Bloques de mineral que salieron sin romper: picados con Toque de seda. */
+  readonly mineralEntero: number;
   readonly workers: readonly { readonly nombre: string; readonly roturas: number; readonly paquetesPorSegundo: number; readonly segundosEsperando: number }[];
 }
 
@@ -180,13 +188,15 @@ const key = (s: { layer: number; ix: number; iz: number }) => `${s.layer}/${s.ix
 const round = (value: number) => Number(value.toFixed(2));
 
 /** `byLava`: lo que puede haber quemado la lava de las paredes, que no es cosa de la estación. */
-function storageProblems(test: OrchestratedTest, { chests, registered, waited, quota, burned }: StorageData, byLava: readonly string[]): string[] {
+function storageProblems(test: OrchestratedTest, { chests, registered, waited, stoneQuota, cobbleQuota, burned }: StorageData,
+  byLava: readonly string[]): string[] {
+  const station = stoneQuota !== undefined || cobbleQuota !== undefined;
   const motivos: string[] = [];
   const stored: Record<string, number> = {};
   for (const { category, items } of chests) {
     for (const [type, count] of Object.entries(items)) {
       stored[type] = (stored[type] ?? 0) + count;
-      if (count > 0 && (type === STONE) !== (category === "stone")) motivos.push(`${type} en un cofre de ${category}`);
+      if (count > 0 && ROCK.has(type) !== (category === "stone")) motivos.push(`${type} en un cofre de ${category}`);
     }
   }
   for (const type of new Set([...Object.keys(stored), ...Object.keys(registered)])) {
@@ -194,17 +204,24 @@ function storageProblems(test: OrchestratedTest, { chests, registered, waited, q
       motivos.push(`${type}: el orquestador anotó ${registered[type] ?? 0} y en los cofres hay ${stored[type] ?? 0}`);
     }
   }
-  const stone = chests.filter((c) => c.category === "stone").map((c) => c.items[STONE] ?? 0);
+  const stoneStores = chests.filter((c) => c.category === "stone");
+  const stone = stoneStores.map((c) => STONES.reduce((sum, type) => sum + (c.items[type] ?? 0), 0));
   // Con estación y los cofres llenos, la piedra va a la lava: ni llega a ellos ni se espera.
-  const overflow = test === "cofres-llenos" && quota !== undefined;
+  const overflow = test === "cofres-llenos" && station;
   if (!overflow && stone.every((count) => count === 0)) motivos.push("no llegó piedra a los cofres");
-  if (quota !== undefined) {
+  if (station) {
     for (const [type, count] of Object.entries(burned ?? {})) {
-      if (type !== STONE && count > byLava.filter((item) => item === type).length) motivos.push(`se quemaron ${count} de ${type}`);
+      if (!ROCK.has(type) && count > byLava.filter((item) => item === type).length) motivos.push(`se quemaron ${count} de ${type}`);
     }
-    if (!burned?.[STONE]) motivos.push("no se quemó nada");
-    const stored = stone.reduce((sum, count) => sum + count, 0);
-    if (!overflow && stored < quota) motivos.push(`la piedra de los cofres (${stored}) no llega a la cuota de ${quota}`);
+    if (!STONES.some((type) => burned?.[type])) motivos.push("no se quemó nada");
+    for (const [type, quota] of [[STONE, stoneQuota], [COBBLE, cobbleQuota]] as const) {
+      // De un tipo sin cuota pedida solo se tira si llegó a la de por defecto.
+      const required = quota ?? (burned?.[type] ? DEFAULT_QUOTA : undefined);
+      const stored = stoneStores.reduce((sum, c) => sum + (c.items[type] ?? 0), 0);
+      if (!overflow && required !== undefined && stored < required) {
+        motivos.push(`${type} en los cofres (${stored}) no llega a la cuota de ${required}`);
+      }
+    }
   }
   // Las dos casillas libres del primero admiten dos montones.
   if (test === "cofre-lleno" && !((stone[1] ?? 0) > 0 && stone[0]! <= 128)) motivos.push(`no se pasó al segundo cofre de piedra (${stone.join(", ")})`);
@@ -286,7 +303,7 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   // En la rampa se pone piedra para apoyar un peldaño o tapar un fluido pegado a ella.
   const nearRamp = ([x, y, z]: readonly [number, number, number]): boolean => [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
     .some(([dx, dy, dz]) => ramp.has(`${x + dx!} ${y + dy!} ${z + dz!}`));
-  const wrong = places.filter((e) => inside(box, e.pos) || e.state !== STONE
+  const wrong = places.filter((e) => inside(box, e.pos) || !ROCK.has(e.state!)
     || !(data.walls && wallOf(e) || nearRamp(e.pos) && digsRamp(e)));
   if (wrong.length > 0) {
     motivos.push(`${wrong.length} bloques puestos donde no tocaba; el primero, ${wrong[0]!.state} en ${wrong[0]!.pos.join(" ")}`);
@@ -361,7 +378,8 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   }
   const onLedge = [...ledge.values()].reduce((sum, n) => sum + n, 0);
   if (onLedge > MAX_ON_LEDGE) motivos.push(`${onLedge} objetos enganchados en el canto de la pared`);
-  const destroyed = data.storage?.burned?.[STONE] ?? 0;
+  const destroyedOf = (type: string): number => ROCK.has(type) ? data.storage?.burned?.[type] ?? 0 : 0;
+  const destroyed = STONES.reduce((sum, type) => sum + destroyedOf(type), 0);
   let burned = 0;
   const byRamp = new Map<string, number>();
   for (const e of data.server) {
@@ -373,11 +391,12 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
   }
   for (const type of new Set([...Object.keys(data.drops), ...Object.keys(data.collected)])) {
     const dropped = data.drops[type] ?? 0;
-    // La piedra puesta en las paredes salió de lo recogido.
+    // La piedra puesta en las paredes salió de lo recogido, cada tipo de lo suyo.
     // Y la tirada a la estación ya no está en ninguna parte.
-    const collected = (data.collected[type] ?? 0) + (type === STONE ? places.length + destroyed : 0) + (ledge.get(type) ?? 0) + (byRamp.get(type) ?? 0);
+    const placed = places.filter((e) => e.state === type).length;
+    const collected = (data.collected[type] ?? 0) + placed + destroyedOf(type) + (ledge.get(type) ?? 0) + (byRamp.get(type) ?? 0);
     // Ni recogido, ni en el suelo, ni caducado: solo la lava lo explica, y solo donde la prueba la puso.
-    const vanished = dropped - (data.collected[type] ?? 0) - (type === STONE ? places.length : 0) - (data.ground[type] ?? 0) - (data.despawned[type] ?? 0)
+    const vanished = dropped - (data.collected[type] ?? 0) - placed - (data.ground[type] ?? 0) - (data.despawned[type] ?? 0)
       - (byRamp.get(type) ?? 0);
     const allowed = data.walls?.byLava?.filter((item) => item === type).length ?? 0;
     if (vanished > 0 && vanished <= allowed && dropped - collected === vanished) {
@@ -386,6 +405,12 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     }
     if (dropped !== collected) motivos.push(`${type}: recogidos ${collected} de ${dropped} (suelo ${data.ground[type] ?? 0}, desaparecidos ${data.despawned[type] ?? 0})`);
   }
+
+  // Una veta puede nacer en una casilla que ya se estaba picando como piedra, y sale entera con Toque de seda: se
+  // toleran unas pocas. Con el pico mal elegido saldrían casi todas.
+  const whole = Object.entries(data.drops).reduce((sum, [type, count]) => sum + (type.endsWith("_ore") ? count : 0), 0);
+  const oresBroken = breaks.filter((e) => e.state?.endsWith("_ore")).length;
+  if (whole > Math.max(2, oresBroken * 0.05)) motivos.push(`${whole} minerales enteros de ${oresBroken} picados: se usó Toque de seda`);
 
   if (data.storage) motivos.push(...storageProblems(data.test, data.storage, data.walls?.byLava ?? []));
 
@@ -413,6 +438,7 @@ export function evaluateOrchestrated(data: OrchestratedData): OrchestratedMetric
     mineralArriba: data.walls?.oreAbove?.length ?? 0,
     colocados: places.length,
     destruidas: destroyed,
+    mineralEntero: whole,
     workers: data.workers.map(({ name, ticks }) => ({
       nombre: name,
       roturas: breaks.filter((e) => e.player === name).length,

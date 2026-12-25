@@ -90,6 +90,10 @@ final class RampTask implements Task {
 		return left;
 	}
 
+	void wantsStone(BooleanSupplier wanted) {
+		miner.wantsStone(wanted);
+	}
+
 	@Override
 	public Priority priority() {
 		return Priority.MINING;
@@ -269,7 +273,9 @@ final class RampTask implements Task {
 		}
 		Inventory inventory = player.getInventory();
 		if (!Inventory.isHotbarSlot(slot)) {
-			mc.gameMode.handleContainerInput(player.inventoryMenu.containerId, slot, WallRepair.spare(inventory), ContainerInput.SWAP, player);
+			int free = WallRepair.spare(inventory);
+			if (free < 0) waiting = true;
+			else mc.gameMode.handleContainerInput(player.inventoryMenu.containerId, slot, free, ContainerInput.SWAP, player);
 			return;
 		}
 		if (inventory.getSelectedSlot() != slot) {

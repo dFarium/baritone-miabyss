@@ -1,12 +1,21 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Ores;
+import dev.benchclient.core.PickChoice;
 import dev.benchclient.mixin.GameModeAccess;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BooleanSupplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.SwingAnimation;
+import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
@@ -22,9 +31,15 @@ final class Miner {
 	private BlockPos current;
 	/** La única casilla de fuera del área que se puede romper ahora, o null. */
 	private BlockPos permitted;
+	/** Falta `stone`: la roca se saca con Toque de seda. */
+	private BooleanSupplier wantStone = () -> false;
 
 	Miner(Area area) {
 		this.area = area;
+	}
+
+	void wantsStone(BooleanSupplier wanted) {
+		wantStone = wanted;
 	}
 
 	boolean busy() {
@@ -70,6 +85,8 @@ final class Miner {
 		if (!area.contains(pos) && !pos.equals(permitted)) throw new IllegalStateException("Fuera del área: " + pos);
 		permitted = null;
 		BlockState state = mc.level.getBlockState(pos);
+		// Con un bloque a medias no se cambia de casilla.
+		if (current == null) hold(mc, state);
 		look(mc.player, hit.getLocation());
 		mc.gameMode.startDestroyBlock(pos, hit.getDirection());
 		if (state.getDestroyProgress(mc.player, mc.level, pos) >= 1) {
@@ -79,6 +96,34 @@ final class Miner {
 		current = pos.immutable();
 		// El juego también suma el primer avance en el mismo tick del clic.
 		return advance(mc, hit);
+	}
+
+	/** Deja en la mano el pico que toca para este bloque; si ya está, no manda nada. */
+	private void hold(Minecraft mc, BlockState state) {
+		Inventory inventory = mc.player.getInventory();
+		int slot = PickChoice.choose(picks(inventory), inventory.getSelectedSlot(), Ores.ore(state.typeHolder().getRegisteredName()),
+			wantStone.getAsBoolean());
+		if (slot < 0) return;
+		inventory.setSelectedSlot(slot);
+		// `startDestroyBlock` no manda la casilla: sin esto el servidor recibiría la rotura con el pico anterior.
+		access(mc).bench$sendCarriedItem();
+	}
+
+	/** Los picos de la barra. */
+	private static List<PickChoice.Pick> picks(Inventory inventory) {
+		List<PickChoice.Pick> picks = new ArrayList<>();
+		for (int slot = 0; slot < 9; slot++) {
+			ItemStack item = inventory.getItem(slot);
+			if (!item.is(ItemTags.PICKAXES)) continue;
+			boolean silk = false;
+			int fortune = 0;
+			for (var enchantment : item.getEnchantments().entrySet()) {
+				if (enchantment.getKey().is(Enchantments.SILK_TOUCH)) silk = true;
+				if (enchantment.getKey().is(Enchantments.FORTUNE)) fortune = enchantment.getIntValue();
+			}
+			picks.add(new PickChoice.Pick(slot, silk, fortune));
+		}
+		return picks;
 	}
 
 	/** Sigue con el bloque a medias. Devuelve true si se rompió. */

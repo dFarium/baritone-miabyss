@@ -185,7 +185,7 @@ test("estación de lava: lo quemado cuenta en el balance, solo piedra, y los cof
   const stone = "minecraft:cobblestone";
   const storage = {
     chests: [{ category: "stone" as const, items: { [stone]: 2 } }], registered: { [stone]: 2 }, waited: null,
-    quota: 2, burned: { [stone]: 5 } as Record<string, number>,
+    cobbleQuota: 2, burned: { [stone]: 5 } as Record<string, number>,
   };
   const run = { ...good, storage, drops: { [stone]: 7 }, collected: { [stone]: 2 } };
   const result = evaluateOrchestrated(run);
@@ -194,7 +194,7 @@ test("estación de lava: lo quemado cuenta en el balance, solo piedra, y los cof
   const motivos = (changed: Partial<typeof storage>, extra: Partial<OrchestratedData> = {}) =>
     evaluateOrchestrated({ ...run, storage: { ...storage, ...changed }, ...extra }).motivos;
   assert.ok(motivos({ burned: {} }).some((m) => m.includes("no se quemó nada")));
-  assert.ok(motivos({ quota: 3 }).some((m) => m.includes("no llega a la cuota")));
+  assert.ok(motivos({ cobbleQuota: 3 }).some((m) => m.includes("no llega a la cuota")));
   const coal = { [stone]: 5, "minecraft:coal": 1 };
   const drops = { [stone]: 7, "minecraft:coal": 1 };
   assert.ok(motivos({ burned: coal }, { drops }).some((m) => m === "se quemaron 1 de minecraft:coal"));
@@ -204,6 +204,30 @@ test("estación de lava: lo quemado cuenta en el balance, solo piedra, y los cof
   // Con los cofres llenos de relleno, todo va a la lava y nadie espera.
   assert.deepEqual(motivos({ chests: [{ category: "stone", items: {} as Record<string, number> } as never], registered: {} as never, burned: { [stone]: 7 } },
     { test: "cofres-llenos", collected: {} }), []);
+});
+
+test("dos picos: cada tipo de piedra se cuenta aparte, con su cuota", () => {
+  const [stone, cobble] = ["minecraft:stone", "minecraft:cobblestone"];
+  const storage = {
+    chests: [{ category: "stone" as const, items: { [stone]: 3, [cobble]: 2 } }], registered: { [stone]: 3, [cobble]: 2 }, waited: null,
+    stoneQuota: 3, cobbleQuota: 2, burned: { [stone]: 4, [cobble]: 1 } as Record<string, number>,
+  };
+  const run = { ...good, storage, drops: { [stone]: 7, [cobble]: 3 }, collected: { [stone]: 3, [cobble]: 2 } };
+  const result = evaluateOrchestrated(run);
+  assert.deepEqual(result.motivos, []);
+  assert.equal(result.destruidas, 5);
+  // El total cuadra pero los tipos no: no vale.
+  const mixed = evaluateOrchestrated({ ...run, drops: { [stone]: 6, [cobble]: 4 } }).motivos;
+  assert.ok(mixed.some((m) => m.startsWith(`${stone}: recogidos 7 de 6`)) && mixed.some((m) => m.startsWith(`${cobble}: recogidos 3 de 4`)), mixed.join("; "));
+  assert.ok(evaluateOrchestrated({ ...run, storage: { ...storage, stoneQuota: 4 } }).motivos.some((m) => m.includes(`${stone} en los cofres (3)`)));
+});
+
+test("se toleran un par de minerales enteros, no más", () => {
+  const whole = (count: number) => evaluateOrchestrated({ ...good, drops: { ...good.drops, "minecraft:coal_ore": count },
+    collected: { ...good.collected, "minecraft:coal_ore": count } });
+  assert.equal(whole(2).valida, true);
+  assert.equal(whole(2).mineralEntero, 2);
+  assert.deepEqual(whole(3).motivos, ["3 minerales enteros de 0 picados: se usó Toque de seda"]);
 });
 
 test("rampa con fluidos: solo se tolera lo que ardió junto a la lava puesta, y el corte debe caer en la rampa", () => {

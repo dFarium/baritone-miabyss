@@ -53,7 +53,7 @@ Conserva el pico, las pociones, la comida y **64 de piedra** para parchar (canti
 
 ## Piedra sobrante: la estación de lava
 
-Decisión del usuario (2026-12-25): la cuota máxima es de **10 cofres dobles (34.560)** y la piedra que sobre se destruye en una **estación de lava fija junto al depósito**. Sustituye a lo aprobado el 2026-12-24 (soltarla en una zona terminada y, después, un cubo de lava por worker): así nadie lleva lava, no se abre ningún hueco en el piso y no queda piedra suelta que se vuelva a recoger.
+Decisión del usuario (2026-12-25): la cuota máxima es de **10 cofres dobles (34.560) por tipo**, `stone` y `cobblestone` ([docs/14](14-herramientas.md)), y la piedra que sobre se destruye en una **estación de lava fija junto al depósito**. Sustituye a lo aprobado el 2026-12-24 (soltarla en una zona terminada y, después, un cubo de lava por worker): así nadie lleva lava, no se abre ningún hueco en el piso y no queda piedra suelta que se vuelva a recoger.
 
 **La construye el usuario una vez** y la declara en `storage` con la categoría `lava`: `chest` es la casilla de la lava y `stand`, donde se para el worker. Una como máximo, y solo si hay algún cofre `stone`. Sin ella todo sigue como antes. **Probada en el juego** con 1 y 4 workers ([resultados](resultados/2026-12-25-estacion-de-lava.md)).
 
@@ -68,7 +68,7 @@ Forma recomendada, de fuera hacia el fondo: casilla para pararse, **un bloque de
 | Cuota llena | La lava; si no se puede usar, los cofres `stone` con sitio |
 | Nada de lo anterior | Espera en `WAITING_FOR_OPERATOR` y lo reintenta cada 15 s |
 
-- Solo se tira `cobblestone`, y solo por encima de las 64 de reserva. Lo valioso nunca tiene la lava como destino, aunque su cofre esté lleno.
+- Solo se tira `stone` y `cobblestone`, cada una según su cuota, y solo por encima de las 64 de reserva. Lo valioso nunca tiene la lava como destino, aunque su cofre esté lleno.
 - Antes de tirar se comprueba que en la casilla hay lava y que un objeto lanzado desde ahí cae dentro. Si no, la estación se da por no disponible y no se tira nada.
 - Un montón cada 3 ticks, como los clics del cofre, con el inventario confirmado después por el servidor.
 - Uno a la vez: si está ocupada, el siguiente espera a unos pasos.
