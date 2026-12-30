@@ -4,6 +4,7 @@ import baritone.api.BaritoneAPI;
 import baritone.api.IBaritone;
 import baritone.api.Settings;
 import baritone.api.pathing.goals.GoalBlock;
+import dev.benchclient.core.Trace;
 import dev.benchclient.core.Unstick;
 import java.util.Locale;
 import net.minecraft.client.Minecraft;
@@ -56,6 +57,7 @@ final class Travel {
 	boolean tick(Minecraft mc, LaneController lanes) {
 		LocalPlayer player = mc.player;
 		Walker.stop(mc);
+		Trace.goal(x, y, z);
 		if (limit == 0) limit = MAX_TICKS + TICKS_PER_LEVEL * (int) Math.abs(y - player.getY());
 		if (++ticks > limit) throw new IllegalStateException("No se llegó en " + limit / 20 + " s a " + describe(player));
 		double distance = Math.hypot(x - player.getX(), z - player.getZ());
@@ -76,6 +78,8 @@ final class Travel {
 		if (distance < ARRIVE) return true;
 		double[] aim = unstick.aim(player.getX(), player.getZ(), x, z);
 		Walker.towards(mc, lanes == null ? aim[0] : lanes.safeX(mc, aim[0], aim[1]), aim[1]);
+		// El destino, no el punto de desatasco que se le pidió a `Walker`.
+		Trace.goal(x, y, z);
 		return false;
 	}
 
@@ -86,6 +90,11 @@ final class Travel {
 		// A mitad de un movimiento puede negarse: se insiste en cada tick.
 		if (!idle) baritone().getPathingBehavior().cancelEverything();
 		return idle;
+	}
+
+	/** Baritone tiene una ruta en marcha; solo lectura, para la traza. */
+	static boolean pathing() {
+		return baritone().getPathingBehavior().isPathing();
 	}
 
 	private String describe(LocalPlayer player) {

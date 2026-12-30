@@ -1,6 +1,7 @@
 package dev.benchclient;
 
 import dev.benchclient.core.Task;
+import dev.benchclient.core.Trace;
 import dev.benchclient.core.Worker;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -146,9 +147,12 @@ final class RampTask implements Task {
 		ticks++;
 		recent.values().removeIf(at -> ticks - at > WATCH_TICKS);
 		lean(false);
+		Trace.state(inspect ? Trace.Do.REPASO_MIRA : Trace.Do.MINA_PAUSA);
 		if (travel != null) {
+			Trace.state(Trace.Do.MUEVE_SECTOR);
 			if (!travel.tick(mc, null)) return;
 			travel = null;
+			Trace.state(inspect ? Trace.Do.REPASO_MIRA : Trace.Do.MINA_PAUSA);
 		}
 		Walker.stop(mc);
 		if (miner.busy()) {
@@ -156,7 +160,10 @@ final class RampTask implements Task {
 			return;
 		}
 		// Sin pico servible no se sigue: ni se pica ni cuenta como atasco.
-		if (!inspect && Miner.exhausted(player)) return;
+		if (!inspect && Miner.exhausted(player)) {
+			Trace.state(Trace.Do.ESPERA_OTRO);
+			return;
+		}
 		if (wait > 0) {
 			wait--;
 			return;
@@ -177,6 +184,7 @@ final class RampTask implements Task {
 			return;
 		}
 		work(player);
+		if (waiting) Trace.state(Trace.Do.ESPERA_OTRO);
 	}
 
 	/** El primer peldaño por hacer, y el camino hasta el anterior. El repaso empieza siempre por arriba. */
@@ -250,6 +258,7 @@ final class RampTask implements Task {
 	private void strike(LocalPlayer player, BlockPos pos) {
 		// Con la piedra en la mano se picaría a mano.
 		if (restore()) return;
+		Trace.block(pos.getX(), pos.getY(), pos.getZ());
 		BlockHitResult hit = Miner.aim(player, pos);
 		if (hit == null) {
 			edge(player);
@@ -273,6 +282,8 @@ final class RampTask implements Task {
 			waiting = true;
 			return;
 		}
+		Trace.state(Trace.Do.PARED_PARCHA);
+		Trace.block(pos.getX(), pos.getY(), pos.getZ());
 		Inventory inventory = player.getInventory();
 		if (!Inventory.isHotbarSlot(slot)) {
 			int free = WallRepair.spare(inventory);
@@ -307,12 +318,14 @@ final class RampTask implements Task {
 		Vec3 point = new Vec3(here.getX() + 0.5 + LEAN * (target.getX() - here.getX()), 0,
 			here.getZ() + 0.5 + LEAN * (target.getZ() - here.getZ()));
 		lean(true);
+		if (!inspect) Trace.state(Trace.Do.MUEVE_BAJA);
 		if (Math.hypot(point.x - player.getX(), point.z - player.getZ()) > 0.1) Walker.towards(mc, point.x, point.z);
 	}
 
 	private void walk(LocalPlayer player, BlockPos target) {
 		if (restore()) return;
 		waiting = false;
+		if (!inspect) Trace.state(Trace.Do.MUEVE_BAJA);
 		double x = target.getX() + 0.5;
 		double z = target.getZ() + 0.5;
 		if (player.onGround() && Math.abs(player.getY() - target.getY()) < 0.1 && Math.hypot(x - player.getX(), z - player.getZ()) < ARRIVED) {

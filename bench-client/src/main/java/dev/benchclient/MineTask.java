@@ -1,6 +1,7 @@
 package dev.benchclient;
 
 import dev.benchclient.core.Task;
+import dev.benchclient.core.Trace;
 import dev.benchclient.core.Worker;
 import net.minecraft.client.Minecraft;
 
@@ -83,6 +84,7 @@ final class MineTask implements Task {
 	@Override
 	public void tick() {
 		if (travel != null) {
+			Trace.state(Trace.Do.MUEVE_SECTOR);
 			if (!travel.tick(mc, lanes)) return;
 			travel = null;
 			maxFall = null;
@@ -91,6 +93,7 @@ final class MineTask implements Task {
 		if (!lanes.striking() && noPick()) {
 			if (!stalled) BenchClient.LOGGER.warn("Sin pico servible: la excavación espera");
 			stalled = true;
+			Trace.state(Trace.Do.ESPERA_OTRO);
 			Walker.stop(mc);
 			return;
 		}

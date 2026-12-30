@@ -12,6 +12,7 @@ import dev.benchclient.core.Restock;
 import dev.benchclient.core.Supplies;
 import dev.benchclient.core.Task;
 import dev.benchclient.core.Toss;
+import dev.benchclient.core.Trace;
 import dev.benchclient.core.Transfer;
 import dev.benchclient.core.Worker;
 import java.util.ArrayDeque;
@@ -311,7 +312,10 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	@Override
 	public void tick() {
+		Trace.state(Trace.Do.MUEVE_DEPOSITO);
 		if (retry > 0) {
+			// Sin sitio donde guardar, o sin pico de recambio.
+			Trace.state(full ? Trace.Do.DEPO_COLA : Trace.Do.ESPERA_OTRO);
 			Walker.stop(mc);
 			if (--retry == 0) {
 				choice.startOver();
@@ -320,6 +324,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			return;
 		}
 		if (strayAt > 0) {
+			Trace.state(Trace.Do.DEPO_MOCHILA);
 			Walker.stop(mc);
 			return;
 		}
@@ -328,6 +333,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 				announce();
 			} else {
 				Walker.stop(mc);
+				Trace.state(Trace.Do.DEPO_MOCHILA);
 				if (mc.player.onGround()) packs = new Packs(packBox(false));
 				return;
 			}
@@ -353,7 +359,10 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			return;
 		}
 		if (transfer == null) {
-			if (travel == null && !head()) return;
+			if (travel == null && !head()) {
+				if (reason != null) Trace.state(packs != null ? Trace.Do.DEPO_MOCHILA : Trace.Do.DEPO_COLA);
+				return;
+			}
 			Depot depot = toTools ? tools.get(tool) : toSupply ? supplies.getFirst().chest : toTable ? table : depots.get(target);
 			if (queueing(depot)) return;
 			try {
@@ -388,6 +397,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			}
 			return;
 		}
+		Trace.state(Trace.Do.DEPO_COFRE);
 		Walker.stop(mc);
 		try {
 			if (!transfer.tick()) return;
@@ -487,6 +497,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	}
 
 	private void packsTick() {
+		Trace.state(Trace.Do.DEPO_MOCHILA);
 		Walker.stop(mc);
 		if (!packs.tick()) return;
 		boolean unload = announced;
@@ -650,6 +661,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	}
 
 	private void restockTick() {
+		Trace.state(supplies.getFirst().kind == Supplies.Kind.FOOD ? Trace.Do.DEPO_COMIDA : Trace.Do.DEPO_POCIONES);
 		Walker.stop(mc);
 		if (!restock.tick()) return;
 		Supply supply = supplies.removeFirst();
@@ -740,6 +752,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	}
 
 	private void swapTick() {
+		Trace.state(Trace.Do.DEPO_PICOS);
 		Walker.stop(mc);
 		if (!swap.tick()) return;
 		note = new JsonObject();
@@ -803,6 +816,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	}
 
 	private void compactTick() {
+		Trace.state(Trace.Do.DEPO_MESA);
 		Walker.stop(mc);
 		if (!compact.tick()) return;
 		note = new JsonObject();
@@ -897,6 +911,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			&& Math.abs(other.getY() - depot.y) < 1 && Math.hypot(other.getX() - depot.x, other.getZ() - depot.z) < OCCUPIED);
 		if (!taken) return false;
 		queued++;
+		Trace.state(Trace.Do.DEPO_COLA);
 		Walker.stop(mc);
 		Travel.halt(mc);
 		travel = new Travel(depot.x, depot.y, depot.z);
@@ -905,6 +920,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	/** Lo tirado no es un depósito: no pasa por `onDelivered`. */
 	private void burnTick() {
+		Trace.state(Trace.Do.DEPO_LAVA);
 		Walker.stop(mc);
 		try {
 			if (!burn.tick()) return;
@@ -1091,6 +1107,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private boolean use(BlockPos pos) {
 		BlockHitResult hit = Miner.aim(mc.player, pos);
 		if (hit == null) return false;
+		Trace.block(pos.getX(), pos.getY(), pos.getZ());
 		Miner.look(mc.player, hit.getLocation());
 		mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
 		mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);

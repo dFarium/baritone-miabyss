@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import dev.benchclient.core.Trace;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.io.Writer;
@@ -13,6 +14,7 @@ import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.level.block.Blocks;
 
@@ -40,6 +42,8 @@ final class Run {
 	private long startNanos;
 	private boolean started;
 	private boolean finished;
+	/** Ticks registrados: `reach` se muestrea uno de cada cinco. */
+	private int recorded;
 
 	Run(JsonObject message, Control control) {
 		this.control = control;
@@ -122,8 +126,10 @@ final class Run {
 			started = true;
 			BenchClient.SENT.set(0);
 			startNanos = System.nanoTime();
+			Trace.enable(true);
 			controller.start(mc);
 		}
+		Trace.begin();
 		controller.tick(mc);
 	}
 
@@ -165,12 +171,14 @@ final class Run {
 		if (ordered != null) tick.addProperty("order", ordered);
 		controller.annotate(tick);
 		ordered = null;
+		trace(mc, tick);
 		record(tick.toString());
 		boolean complete = controller.finished();
 		if (now - startNanos < durationNanos && !complete) return;
 
 		controller.stop(mc);
 		finished = true;
+		Trace.enable(false);
 		close();
 		JsonObject done = Control.message("done");
 		done.addProperty("id", id);
@@ -179,6 +187,34 @@ final class Run {
 		done.addProperty("startNanos", startNanos);
 		done.addProperty("endNanos", now);
 		control.send(done);
+	}
+
+	/** Los campos de docs/19-traza.md, con lo que dejó el tick ya terminado. */
+	private void trace(Minecraft mc, JsonObject tick) {
+		var keys = mc.options;
+		Trace.finish(keys.keyUp.isDown() || keys.keyDown.isDown() || keys.keyLeft.isDown() || keys.keyRight.isDown() || Travel.pathing());
+		Trace.Do state = Trace.current();
+		tick.addProperty("do", state.text());
+		if (Trace.walk()) tick.addProperty("walk", true);
+		int[] block = Trace.block();
+		if (block != null) {
+			JsonArray at = new JsonArray();
+			for (int c : block) at.add(c);
+			tick.add("block", at);
+		}
+		double[] goal = Trace.goal();
+		if (goal != null) {
+			JsonArray at = new JsonArray();
+			for (double c : goal) at.add(Math.round(c * 100) / 100.0);
+			tick.add("goal", at);
+		}
+		if (Trace.item() != null) tick.addProperty("item", Trace.item());
+		if (recorded++ % 5 == 0 && !state.mining()) {
+			Boolean reach = controller.reach(mc);
+			if (reach != null) tick.addProperty("reach", reach);
+		}
+		tick.addProperty("yaw", Math.round(Mth.wrapDegrees(mc.player.getYRot()) * 10) / 10.0);
+		tick.addProperty("pitch", Math.round(mc.player.getXRot() * 10) / 10.0);
 	}
 
 	private void record(String line) {
@@ -209,6 +245,7 @@ final class Run {
 	void abort(Minecraft mc) {
 		if (!started || finished) return;
 		finished = true;
+		Trace.enable(false);
 		controller.stop(mc);
 		try {
 			close();

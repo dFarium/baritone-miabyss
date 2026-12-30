@@ -1,6 +1,7 @@
 package dev.benchclient;
 
 import dev.benchclient.core.Ores;
+import dev.benchclient.core.Trace;
 import dev.benchclient.core.Walls;
 import dev.benchclient.core.Walls.Pos;
 import java.util.ArrayList;
@@ -104,6 +105,8 @@ final class WallRepair {
 	/** Un tick; devuelve true cuando la pared del sector queda hecha. */
 	boolean tick(Minecraft mc) {
 		LocalPlayer player = mc.player;
+		Trace.wall();
+		Trace.state(Trace.Do.PARED_ESPERA);
 		if (striking) {
 			// El bloque a medias lo sigue la excavación; aquí ya terminó.
 			striking = false;
@@ -113,6 +116,7 @@ final class WallRepair {
 			wait--;
 			return false;
 		}
+		Trace.state(Trace.Do.PARED_BUSCA);
 		if (step == null) {
 			step = walls.next(p -> cell(mc, p), stoneSlot(player) >= 0, pos(player.blockPosition()));
 			stands.clear();
@@ -132,6 +136,7 @@ final class WallRepair {
 			// Se vuelve a preguntar: la piedra puede llegar.
 			case Walls.Step.NeedStone need -> {
 				step = null;
+				Trace.state(Trace.Do.ESPERA_OTRO);
 				restore(player);
 			}
 			case Walls.Step.Done done -> {
@@ -161,7 +166,11 @@ final class WallRepair {
 			approach(mc, p, eye -> Miner.aimFrom(player, eye, pos, null) != null);
 			return;
 		}
-		if (!arrived(mc) || !pace.getAsBoolean()) return;
+		Trace.block(pos.getX(), pos.getY(), pos.getZ());
+		if (!arrived(mc) || !pace.getAsBoolean()) {
+			Trace.state(Trace.Do.PARED_ESPERA);
+			return;
+		}
 		miner.permit(pos);
 		walls.broke(p);
 		miner.start(mc, hit);
@@ -177,6 +186,8 @@ final class WallRepair {
 			step = null;
 			return;
 		}
+		Trace.state(Trace.Do.PARED_PARCHA);
+		Trace.block(p.x(), p.y(), p.z());
 		Inventory inventory = player.getInventory();
 		if (!Inventory.isHotbarSlot(slot)) {
 			// Un clic: se intercambia con una casilla de la barra que no tenga herramienta.
@@ -228,6 +239,8 @@ final class WallRepair {
 	/** Camina hacia el siguiente punto desde el que `sees` dice que se llega; sin ninguno, se da por imposible. */
 	private void approach(Minecraft mc, Pos target, Predicate<Vec3> sees) {
 		LocalPlayer player = mc.player;
+		Trace.state(Trace.Do.PARED_CAMINO);
+		Trace.block(target.x(), target.y(), target.z());
 		if (stand != null) {
 			boolean arrived;
 			if (travel != null) {
@@ -255,6 +268,7 @@ final class WallRepair {
 		}
 		if (stands.isEmpty()) {
 			walls.unreachable(target);
+			Trace.state(Trace.Do.PARED_BUSCA);
 			BenchClient.LOGGER.info("Sin alcance desde el sector, se deja: {} en {} {} {}", cell(mc, target), target.x(), target.y(), target.z());
 			walking = 0;
 			step = null;
@@ -323,6 +337,7 @@ final class WallRepair {
 	 */
 	private void collect(Minecraft mc) {
 		LocalPlayer player = mc.player;
+		Trace.state(Trace.Do.PARED_RECOGE);
 		AABB zone = new AABB(sector.minX() - 6, sector.minY() - 3, sector.minZ() - 6, sector.maxX() + 7, sector.maxY() + 1,
 			sector.maxZ() + 7);
 		ItemEntity near = mc.level.getEntitiesOfClass(ItemEntity.class, zone).stream()
@@ -337,6 +352,7 @@ final class WallRepair {
 			step = null;
 			return;
 		}
+		Trace.item(near.getId());
 		double x = Math.clamp(near.getX(), sector.minX() + INSET, sector.maxX() + 1 - INSET);
 		double z = Math.clamp(near.getZ(), sector.minZ() + INSET, sector.maxZ() + 1 - INSET);
 		// Sin pisar un hueco del suelo: desde el borde, o nada.

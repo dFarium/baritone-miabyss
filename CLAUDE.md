@@ -20,6 +20,7 @@
 - `docs/16-seguridad.md`: mobs, retirada, cuarto seguro y muerte (parte 6).
 - `docs/17-mochilas.md`: mochilas ShulkerPacks (parte 6).
 - `docs/18-arranque-y-mapa.md`: arranque del worker desde un juego normal y límites de altura del mapa.
+- `docs/19-traza.md`: estados finos del worker en cada tick y cómo se resumen (`npm run perfil`, desde `bench/`).
 - `docs/resultados/`: mediciones y sesiones analizadas.
 - `bench-client/`: mod que ejecuta los controladores del benchmark, incluido el propio. Solo actúa en 127.0.0.1.
 - `orchestrator/`: orquestador en .NET 10 con PostgreSQL. Pruebas desde esa carpeta: `dotnet test --solution Orchestrator.slnx`.

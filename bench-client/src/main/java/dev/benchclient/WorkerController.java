@@ -1,6 +1,7 @@
 package dev.benchclient;
 
 import com.google.gson.JsonObject;
+import dev.benchclient.core.Trace;
 import dev.benchclient.core.Worker;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -96,6 +97,7 @@ final class WorkerController implements Controller {
 		}
 		worker.observe();
 		worker.tick();
+		if (worker.current() == null) Trace.state(worker.paused() ? Trace.Do.ESPERA_OTRO : Trace.Do.ESPERA_SECTOR);
 		save();
 	}
 

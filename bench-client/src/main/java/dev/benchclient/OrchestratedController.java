@@ -13,6 +13,7 @@ import dev.benchclient.core.PickChoice;
 import dev.benchclient.core.ServerMatch;
 import dev.benchclient.core.Supplies;
 import dev.benchclient.core.Task;
+import dev.benchclient.core.Trace;
 import dev.benchclient.core.Vitals;
 import dev.benchclient.core.Walls;
 import dev.benchclient.core.Worker;
@@ -185,6 +186,7 @@ final class OrchestratedController implements Controller {
 		if ((BenchClient.died != null || player.isDeadOrDying()) && !work.dead()) die(player);
 		BenchClient.died = null;
 		if (player.isDeadOrDying()) {
+			Trace.state(Trace.Do.ESPERA_OTRO);
 			respawn(player);
 			return;
 		}
@@ -213,6 +215,11 @@ final class OrchestratedController implements Controller {
 		if (!elsewhere) {
 			worker.observe();
 			worker.tick();
+		}
+		// Sin ninguna tarea al mando; con una, apunta ella.
+		if (elsewhere || worker.current() == null) {
+			if (elsewhere || work.paused() || work.dead()) Trace.state(Trace.Do.ESPERA_OTRO);
+			else if (working == null) Trace.state(Trace.Do.ESPERA_SECTOR);
 		}
 
 		if (lanes != null && lanes.finished()) {
@@ -681,6 +688,12 @@ final class OrchestratedController implements Controller {
 		tick.addProperty("health", mc.player.getHealth());
 		JsonObject consumed = consume.takeNote();
 		if (consumed != null) tick.add("consume", consumed);
+	}
+
+	/** Solo con un sector asignado para excavar: en un repaso no hay nada que picar. */
+	@Override
+	public Boolean reach(Minecraft mc) {
+		return lanes != null && working != null && !working.verify() ? lanes.reach(mc) : null;
 	}
 
 	@Override

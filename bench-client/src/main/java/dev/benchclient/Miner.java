@@ -2,6 +2,7 @@ package dev.benchclient;
 
 import dev.benchclient.core.Ores;
 import dev.benchclient.core.PickChoice;
+import dev.benchclient.core.Trace;
 import dev.benchclient.mixin.GameModeAccess;
 import java.util.ArrayList;
 import java.util.List;
@@ -58,6 +59,11 @@ final class Miner {
 
 	/** Como el anterior, desde donde estarían los ojos y solo por la cara pedida (null: cualquiera). */
 	static BlockHitResult aimFrom(LocalPlayer player, Vec3 eye, BlockPos pos, Direction only) {
+		return aimFrom(player, eye, pos, only, () -> true);
+	}
+
+	/** Como el anterior, pidiendo permiso para cada rayo: la traza no puede gastar sin tope. */
+	static BlockHitResult aimFrom(LocalPlayer player, Vec3 eye, BlockPos pos, Direction only, BooleanSupplier ray) {
 		double range = player.blockInteractionRange();
 		for (Direction face : Direction.values()) {
 			if (only != null && face != only) continue;
@@ -71,6 +77,7 @@ final class Miner {
 					case Z -> center.add(offset[0], offset[1], 0);
 				};
 				if (eye.distanceToSqr(point) > range * range) continue;
+				if (!ray.getAsBoolean()) return null;
 				Vec3 end = eye.add(point.subtract(eye).normalize().scale(range));
 				BlockHitResult hit = player.level().clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
 				if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(pos) && (only == null || hit.getDirection() == only)) return hit;
@@ -88,6 +95,7 @@ final class Miner {
 		// Con un bloque a medias no se cambia de casilla. Sin pico servible no se rompe: ni a mano ni con el gastado.
 		if (current == null && !hold(mc, state)) return false;
 		look(mc.player, hit.getLocation());
+		trace(pos, state);
 		mc.gameMode.startDestroyBlock(pos, hit.getDirection());
 		if (state.getDestroyProgress(mc.player, mc.level, pos) >= 1) {
 			swing(mc.player);
@@ -147,7 +155,13 @@ final class Miner {
 			return false;
 		}
 		look(mc.player, hit.getLocation());
+		if (Trace.on()) trace(current, mc.level.getBlockState(current));
 		return advance(mc, hit);
+	}
+
+	/** Antes de golpear: roto el bloque ya no se sabe qué era. */
+	private static void trace(BlockPos pos, BlockState state) {
+		if (Trace.on()) Trace.strike(pos.getX(), pos.getY(), pos.getZ(), Ores.ore(state.typeHolder().getRegisteredName()));
 	}
 
 	private boolean advance(Minecraft mc, BlockHitResult hit) {

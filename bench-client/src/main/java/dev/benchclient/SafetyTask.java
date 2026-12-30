@@ -3,6 +3,7 @@ package dev.benchclient;
 import com.google.gson.JsonObject;
 import dev.benchclient.core.Task;
 import dev.benchclient.core.Threats;
+import dev.benchclient.core.Trace;
 import dev.benchclient.core.Worker;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -181,14 +182,19 @@ final class SafetyTask implements Task {
 	public void tick() {
 		Walker.stop(mc);
 		DepositTask.Depot spot = context.spot().get();
-		if (spot == null || !reachable) return;
+		if (spot == null || !reachable) {
+			Trace.state(context.dead().getAsBoolean() || alarm.active() ? Trace.Do.ESPERA_OTRO : Trace.Do.ESPERA_SECTOR);
+			return;
+		}
 		if (travel == null) {
 			if (there(spot)) {
+				Trace.state(Trace.Do.ESPERA_CUARTO);
 				closeDoor(mc.player);
 				return;
 			}
 			travel = new Travel(spot.x(), spot.y(), spot.z());
 		}
+		Trace.state(Trace.Do.MUEVE_CUARTO);
 		try {
 			if (travel.tick(mc, null)) travel = null;
 		} catch (IllegalStateException error) {

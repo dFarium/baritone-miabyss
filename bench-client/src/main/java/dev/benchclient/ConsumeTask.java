@@ -3,6 +3,7 @@ package dev.benchclient;
 import com.google.gson.JsonObject;
 import dev.benchclient.core.Supplies;
 import dev.benchclient.core.Task;
+import dev.benchclient.core.Trace;
 import dev.benchclient.core.Worker;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -151,6 +152,7 @@ final class ConsumeTask implements Task {
 	@Override
 	public void tick() {
 		Walker.stop(mc);
+		Trace.state(kind == null ? Trace.Do.ESPERA_OTRO : kind == Supplies.Kind.FOOD ? Trace.Do.COME : Trace.Do.BEBE);
 		if (kind == null) return;
 		LocalPlayer player = mc.player;
 		Inventory inventory = player.getInventory();

@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Trace;
 import dev.benchclient.core.Walls;
 import java.util.ArrayDeque;
 import java.util.Comparator;
@@ -14,6 +15,7 @@ import java.util.stream.StreamSupport;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.phys.AABB;
@@ -78,6 +80,8 @@ final class LaneController implements Controller {
 	private static final int DROP_ALONG = 4;
 	/** Una espera más larga que esto (10 minutos) es que el permiso del runner no va a llegar. */
 	private static final int MAX_WAIT_TICKS = 12_000;
+	/** Tope de rayos de cada muestra de `reach`. */
+	private static final int REACH_RAYS = 40;
 
 	private record Broken(BlockPos pos, int tick) {}
 
@@ -197,6 +201,43 @@ final class LaneController implements Controller {
 		return solid(mc, slices.getFirst().sector()).size();
 	}
 
+	/** Para la traza: desde aquí se podría picar ya algo del sector; null si se gastan los rayos sin saberlo. Solo lee. */
+	@Override
+	public Boolean reach(Minecraft mc) {
+		LocalPlayer player = mc.player;
+		Area sector = slices.getFirst().sector();
+		Vec3 eye = player.getEyePosition();
+		double range = player.blockInteractionRange();
+		BlockPos from = BlockPos.containing(Math.max(sector.minX(), eye.x - range - 1), Math.max(sector.minY(), eye.y - range - 1),
+			Math.max(sector.minZ(), eye.z - range - 1));
+		BlockPos to = BlockPos.containing(Math.min(sector.maxX(), eye.x + range + 1), Math.min(sector.maxY(), eye.y + range + 1),
+			Math.min(sector.maxZ(), eye.z + range + 1));
+		// Con extremos cruzados `betweenClosed` devolvería bloques de fuera del sector.
+		if (from.getX() > to.getX() || from.getY() > to.getY() || from.getZ() > to.getZ()) return false;
+		List<BlockPos> near = StreamSupport.stream(BlockPos.betweenClosed(from, to).spliterator(), false)
+			.filter(pos -> !mc.level.getBlockState(pos).isAir() && !mc.level.getBlockState(pos).liquid())
+			.filter(pos -> new AABB(pos).distanceToSqr(eye) <= range * range && exposed(mc, eye, pos))
+			.map(BlockPos::immutable)
+			.sorted(Comparator.comparingDouble(pos -> Vec3.atCenterOf(pos).distanceToSqr(eye)))
+			.toList();
+		int[] rays = {REACH_RAYS};
+		for (BlockPos pos : near) {
+			if (Miner.aimFrom(player, eye, pos, null, () -> rays[0]-- > 0) != null) return true;
+			if (rays[0] < 0) return null;
+		}
+		return false;
+	}
+
+	/** Alguna cara que mira a los ojos no está tapada por un bloque entero: a lo enterrado no se le lanzan rayos. */
+	private static boolean exposed(Minecraft mc, Vec3 eye, BlockPos pos) {
+		for (Direction face : Direction.values()) {
+			BlockPos neighbor = pos.relative(face);
+			if (eye.subtract(Vec3.atCenterOf(pos).relative(face, 0.5)).dot(face.getUnitVec3()) > 0
+				&& !mc.level.getBlockState(neighbor).isCollisionShapeFullBlock(mc.level, neighbor)) return true;
+		}
+		return false;
+	}
+
 	/** Accesos junto al sector (la rampa, el depósito), a cualquier altura: al final se va a por lo que haya caído en ellos. */
 	void accesses(List<Walls.Cube> accesses) {
 		this.accesses = accesses;
@@ -308,6 +349,7 @@ final class LaneController implements Controller {
 		lastActivity = activity;
 		activity = "sin objetivo";
 		Walker.stop(mc);
+		Trace.state(baseState(player));
 		if (grounded < GROUNDED_TICKS) return;
 		if (inspect) {
 			inspectSector(mc);
@@ -319,6 +361,7 @@ final class LaneController implements Controller {
 
 		if (miner.busy()) {
 			activity = "pica";
+			if (repairing) Trace.wall();
 			miner.resume(mc);
 			return;
 		}
@@ -332,6 +375,7 @@ final class LaneController implements Controller {
 		if (pause > 0) {
 			pause--;
 			activity = "pausa";
+			Trace.state(Trace.Do.ESPERA_OTRO);
 			return;
 		}
 		if (closing()) {
@@ -339,9 +383,13 @@ final class LaneController implements Controller {
 			return;
 		}
 		if (slice >= slices.size()) {
-			if (byTeam && !assigned) return;
+			if (byTeam && !assigned) {
+				Trace.state(Trace.Do.ESPERA_SECTOR);
+				return;
+			}
 			// Solo termina cuando ya no puede llegar ningún rechazo.
 			activity = "comprueba";
+			Trace.state(Trace.Do.REPASO_MIRA);
 			if (!sweep(mc)) finished = recent.isEmpty();
 			return;
 		}
@@ -353,6 +401,16 @@ final class LaneController implements Controller {
 		if (sectorEnd >= 0) finishSector(mc, slices.get(slice).sector());
 		else if (segment < 0) descend(mc, slices.get(slice));
 		else advance(mc, slices.get(slice).segments().get(segment));
+	}
+
+	/** En qué está el tick si nada más concreto lo apunta después. */
+	private Trace.Do baseState(LocalPlayer player) {
+		if (climbing()) return climbItem != null ? Trace.Do.OBJETO_CAMINO : Trace.Do.MUEVE_SECTOR;
+		if (repairing) return Trace.Do.PARED_ESPERA;
+		if (inspect || sectorEnd >= 0) return Trace.Do.REPASO_MIRA;
+		// Todavía cayendo por el pozo.
+		boolean dropping = grounded < GROUNDED_TICKS && segment < 0 && slice < slices.size() && player.getY() >= slices.get(slice).floorY() + 0.01;
+		return dropping ? Trace.Do.MUEVE_BAJA : Trace.Do.MINA_PAUSA;
 	}
 
 	/** Terminó los sectores de una pasada y su piso aún no está dado por limpio. */
@@ -372,6 +430,7 @@ final class LaneController implements Controller {
 			tour.add(new Vec3(x, 0, sector.maxZ() + 1 - quarter));
 		}
 		activity = "repaso";
+		Trace.state(Trace.Do.REPASO_MIRA);
 		if (!solid(mc, sector).isEmpty() || tick - review > SECTOR_END_TICKS) {
 			finished = true;
 			return;
@@ -393,6 +452,7 @@ final class LaneController implements Controller {
 
 	private void await(String order) {
 		activity = "espera";
+		Trace.state(Trace.Do.ESPERA_SECTOR);
 		if (++waiting > MAX_WAIT_TICKS) {
 			throw new IllegalStateException("El runner no envió \"" + order + "\" tras " + MAX_WAIT_TICKS / 20 + " s de espera");
 		}
@@ -479,6 +539,7 @@ final class LaneController implements Controller {
 			}
 		}
 		activity = "repaso";
+		Trace.state(Trace.Do.REPASO_MIRA);
 		if (tick - review > SECTOR_END_TICKS) {
 			throw new IllegalStateException("El repaso del piso " + (closed + 1) + " agotó su tope: quedan " + solid(mc, floorBox()).size()
 				+ " bloques y " + items.all().stream().filter(item -> reachable(mc, item)).count() + " objetos");
@@ -535,6 +596,7 @@ final class LaneController implements Controller {
 			return;
 		}
 		activity = "baja";
+		Trace.state(Trace.Do.MUEVE_BAJA);
 		if (Math.hypot(player.getX() - target.entryX(), player.getZ() - target.entryZ()) > 0.15) {
 			walk(mc, target.entryX(), target.entryZ());
 			return;
@@ -586,6 +648,7 @@ final class LaneController implements Controller {
 			}
 			if (settling(mc, LANE_END_REACH)) {
 				chasing();
+				Trace.state(Trace.Do.OBJETO_ESPERA);
 				return;
 			}
 			if (atEnd && lateral(lane, player.getX(), player.getZ()) <= halfWidth(lane)) {
@@ -735,6 +798,7 @@ final class LaneController implements Controller {
 			// Lo que haya salido de la pared se repasa con un tope nuevo.
 			sectorEnd = tick;
 		}
+		Trace.state(Trace.Do.REPASO_MIRA);
 		// Fuera del sector no vale el repaso: primero se termina y se vuelve.
 		if (climbing() && climb(mc, sector)) return;
 		boolean expired = tick - sectorEnd > SECTOR_END_TICKS;
@@ -799,6 +863,8 @@ final class LaneController implements Controller {
 		LocalPlayer player = mc.player;
 		if (climb != null) {
 			activity = "rampa";
+			Trace.state(climbItem != null ? Trace.Do.OBJETO_CAMINO : Trace.Do.MUEVE_SECTOR);
+			if (climbItem != null) Trace.item(climbItem);
 			try {
 				if (!climb.tick(mc, null)) return true;
 			} catch (IllegalStateException error) {
@@ -813,6 +879,8 @@ final class LaneController implements Controller {
 		}
 		if (climbItem != null) {
 			activity = "rampa";
+			Trace.state(Trace.Do.OBJETO_ESPERA);
+			Trace.item(climbItem);
 			if (climbWait-- > 0 && mc.level.getEntity(climbItem) != null) return true;
 			climbItem = null;
 		}
@@ -838,10 +906,13 @@ final class LaneController implements Controller {
 			climbItem = next.getId();
 			climbed = true;
 			climb = new Travel(goal.getX() + 0.5, goal.getY(), goal.getZ() + 0.5);
+			Trace.state(Trace.Do.OBJETO_CAMINO);
+			Trace.item(climbItem);
 			return true;
 		}
 		if (!climbed) return false;
 		climbed = false;
+		Trace.state(Trace.Do.MUEVE_SECTOR);
 		climb = new Travel(Math.clamp(player.getX(), sector.minX() + 0.5, sector.maxX() + 0.5), sector.minY(),
 			Math.clamp(player.getZ(), sector.minZ() + 0.5, sector.maxZ() + 0.5));
 		return true;
@@ -897,8 +968,10 @@ final class LaneController implements Controller {
 	private boolean settling(Minecraft mc, double reach) {
 		return items.all().stream().anyMatch(item -> {
 			int age = tick - item.firstSeen;
-			return !item.abandoned && distance(mc.player, item) < reach && (age < SETTLE_TICKS || !item.grounded && age < MAX_FALL_TICKS)
+			boolean waits = !item.abandoned && distance(mc.player, item) < reach && (age < SETTLE_TICKS || !item.grounded && age < MAX_FALL_TICKS)
 				&& reachable(mc, item);
+			if (waits) Trace.item(item.id);
+			return waits;
 		});
 	}
 
@@ -909,13 +982,17 @@ final class LaneController implements Controller {
 	private boolean sweep(Minecraft mc) {
 		ItemMemory.Item left = nearest(mc, item -> outOfPickup(mc.player, item));
 		// Lo que ya está al lado se espera: el servidor tarda un viaje de red en entregarlo.
+		boolean close = left == null;
 		if (left == null) left = nearest(mc, item -> true);
 		if (left == null) {
 			if (!settling(mc, Double.POSITIVE_INFINITY)) return items.retry();
 			chasing();
+			Trace.state(Trace.Do.OBJETO_ESPERA);
 			return true;
 		}
 		fetch(mc, left);
+		// Al lado ya: se está esperando a que lo entreguen.
+		if (close) Trace.state(Trace.Do.OBJETO_ESPERA);
 		return true;
 	}
 
@@ -949,6 +1026,7 @@ final class LaneController implements Controller {
 	private void collect(Minecraft mc, ItemMemory.Item item) {
 		item.collected++;
 		chasing();
+		chase(item);
 		Walker.towards(mc, safeX(mc, targetX(item), targetZ(item)), targetZ(item));
 	}
 
@@ -965,6 +1043,7 @@ final class LaneController implements Controller {
 			BenchClient.LOGGER.info("Objeto metido en la pared según el cliente: {} {} {}", item.x, item.y, item.z);
 		}
 		chasing();
+		chase(item);
 		double x = targetX(item);
 		double z = targetZ(item);
 		if (sector() != null) {
@@ -980,6 +1059,11 @@ final class LaneController implements Controller {
 
 	private void chasing() {
 		if (activity.equals("sin objetivo")) activity = "recoge";
+	}
+
+	private static void chase(ItemMemory.Item item) {
+		Trace.state(Trace.Do.OBJETO_CAMINO);
+		Trace.item(item.id);
 	}
 
 	/** Tras un desvío, vuelve al punto donde termina el carril. */
@@ -1045,6 +1129,7 @@ final class LaneController implements Controller {
 
 	private void strike(Minecraft mc, BlockHitResult hit) {
 		if (activity.equals("sin objetivo")) activity = "pica";
+		Trace.block(hit.getBlockPos().getX(), hit.getBlockPos().getY(), hit.getBlockPos().getZ());
 		if (Miner.exhausted(mc.player) || !mayStrike.getAsBoolean()) return;
 		miner.start(mc, hit);
 		recent.add(new Broken(hit.getBlockPos().immutable(), tick));

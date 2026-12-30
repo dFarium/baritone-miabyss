@@ -28,6 +28,11 @@ interface Controller {
 	/** Añade al tick registrado lo propio del controlador. */
 	default void annotate(JsonObject tick) {}
 
+	/** Para la traza: se podría picar ya algo del sector asignado, o null si no viene al caso o no se sabe. Solo lee. */
+	default Boolean reach(Minecraft mc) {
+		return null;
+	}
+
 	/** Estado del worker, o null si el controlador no lo usa. */
 	default String state() {
 		return null;

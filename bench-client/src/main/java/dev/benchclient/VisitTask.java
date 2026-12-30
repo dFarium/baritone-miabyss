@@ -1,6 +1,7 @@
 package dev.benchclient;
 
 import dev.benchclient.core.Task;
+import dev.benchclient.core.Trace;
 import dev.benchclient.core.Worker;
 import net.minecraft.client.Minecraft;
 
@@ -50,6 +51,8 @@ final class VisitTask implements Task {
 
 	@Override
 	public void tick() {
+		// La visita es el ensayo de un viaje al depósito.
+		Trace.state(arrived ? Trace.Do.ESPERA_OTRO : Trace.Do.MUEVE_DEPOSITO);
 		if (!arrived) {
 			arrived = travel.tick(mc, lanes);
 			return;

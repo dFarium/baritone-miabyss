@@ -26,6 +26,17 @@ export interface ClientTick {
   readonly food?: number;
   readonly health?: number;
   readonly consume?: { readonly drank?: number; readonly ate?: number; readonly missing?: "potion" | "food"; readonly consumeFailed?: string };
+  /** Asignación que lleva el worker en este tick. */
+  readonly assignment?: number;
+  /** Traza de docs/19: faltan en las corridas anteriores a ella. */
+  readonly do?: string;
+  readonly walk?: boolean;
+  readonly block?: readonly [number, number, number];
+  readonly goal?: readonly [number, number, number];
+  readonly item?: string;
+  readonly reach?: boolean;
+  readonly yaw?: number;
+  readonly pitch?: number;
 }
 
 export interface ServerEvent { readonly type: string; readonly pos: readonly [number, number, number]; readonly cancelled?: boolean; readonly state?: string; readonly player?: string;
