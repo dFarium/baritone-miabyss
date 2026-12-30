@@ -60,11 +60,11 @@ final class Travel {
 		Trace.goal(x, y, z);
 		if (limit == 0) limit = MAX_TICKS + TICKS_PER_LEVEL * (int) Math.abs(y - player.getY());
 		if (++ticks > limit) {
-			result("tiempo agotado", Decisions.End.IMPOSIBLE);
+			result(mc, "tiempo agotado", Decisions.End.IMPOSIBLE);
 			throw new IllegalStateException("No se llegó en " + limit / 20 + " s a " + describe(player));
 		}
 		double distance = Math.hypot(x - player.getX(), z - player.getZ());
-		if (ticks == 1 && Decisions.on()) note(player, distance);
+		if (ticks == 1 && Decisions.on()) note(mc, player, distance);
 		if (asked && !adjusting) mc.route().follow();
 		if (asked && Recording.on()) path(mc);
 		if (!adjusting) {
@@ -79,13 +79,14 @@ final class Travel {
 					line.add("desde", Diffs.point(player.getX(), player.getY(), player.getZ()));
 				});
 			} else if (player.onGround() && !mc.route().active()) {
-				result("sin camino", Decisions.End.IMPOSIBLE);
-				throw new IllegalStateException("Baritone no encontró camino a " + describe(player));
+				result(mc, "sin camino", Decisions.End.IMPOSIBLE);
+				String who = mc.route().name().equals("baritone") ? "Baritone" : "El buscador propio";
+				throw new IllegalStateException(who + " no encontró camino a " + describe(player));
 			}
 			if (!adjusting) return false;
 		}
 		if (distance < ARRIVE) {
-			result("llego", Decisions.End.LLEGO);
+			result(mc, "llego", Decisions.End.LLEGO);
 			return true;
 		}
 		double[] aim = unstick.aim(player.getX(), player.getZ(), x, z);
@@ -97,13 +98,13 @@ final class Travel {
 
 	/** Cancela lo que Baritone tenga en marcha. Devuelve true cuando ya no está en ruta y devolvió las teclas. */
 	/** Para la grabación: andar derecho si ya se está al lado, y si no Baritone. */
-	private void note(Game.Body player, double distance) {
+	private void note(Game mc, Game.Body player, double distance) {
 		boolean near = distance < NEAR && player.onGround() && Math.abs(y - player.getY()) < LEVEL;
 		Decisions.Builder decision = Decisions.of("ruta", "recta-al-lado@1").from(player.getX(), player.getY(), player.getZ())
 			.en("destino", new double[] {x, y, z}).en("distancia", distance).en("desnivel", y - player.getY())
 			.en("enSuelo", player.onGround()).en("caidaMaxima", maxFall);
 		Decisions.Candidate line = decision.candidate().id("ruta", "recta").score(0);
-		Decisions.Candidate baritone = decision.candidate().id("ruta", "baritone").score(1);
+		Decisions.Candidate baritone = decision.candidate().id("ruta", mc.route().name()).score(1);
 		if (near) {
 			decision.chose(line);
 			baritone.discard("ya está al lado");
@@ -128,12 +129,13 @@ final class Travel {
 		});
 	}
 
-	private void result(String outcome, Decisions.End end) {
+	private void result(Game mc, String outcome, Decisions.End end) {
 		Decisions.end("ruta", end, end == Decisions.End.LLEGO ? null : outcome);
 		if (asked) Recording.nav("resultado", line -> {
 			line.addProperty("resultado", outcome);
 			line.addProperty("calculos", paths);
 			line.addProperty("ticks", ticks);
+			mc.route().describe(line);
 		});
 	}
 

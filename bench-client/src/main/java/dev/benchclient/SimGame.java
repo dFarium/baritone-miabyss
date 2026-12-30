@@ -814,6 +814,12 @@ final class SimGame implements Game {
 
 		@Override
 		public void useItemOn(Body who, InteractionHand hand, BlockHitResult hit) {
+			// Como en el juego, una puerta se abre o se cierra antes que usar lo que se lleva.
+			BlockPos clicked = hit.getBlockPos().immutable();
+			if (client.getBlockState(clicked).getBlock() instanceof net.minecraft.world.level.block.DoorBlock) {
+				toggleDoor(clicked);
+				return;
+			}
 			ItemStack held = inventory.getItem(inventory.getSelectedSlot());
 			if (!(held.getItem() instanceof BlockItem item)) throw missing("usar " + id(held));
 			BlockPos pos = hit.getBlockPos().relative(hit.getDirection()).immutable();
@@ -907,6 +913,22 @@ final class SimGame implements Game {
 	}
 
 	/** La confirmación: el cliente se queda con lo que el servidor tenga en esa casilla. */
+	/** Las dos mitades de la puerta cambian a la vez: el cliente lo predice y el servidor lo confirma. */
+	private void toggleDoor(BlockPos clicked) {
+		var half = net.minecraft.world.level.block.DoorBlock.HALF;
+		BlockPos lower = client.getBlockState(clicked).getValue(half) == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER
+			? clicked : clicked.below();
+		for (BlockPos pos : List.of(lower, lower.above())) {
+			BlockState toggled = client.getBlockState(pos).cycle(net.minecraft.world.level.block.DoorBlock.OPEN);
+			int number = ++sequence;
+			predict(pos, toggled, number);
+			up.send(tick, () -> {
+				change(pos, toggled);
+				answer(pos, number);
+			});
+		}
+	}
+
 	private void answer(BlockPos pos, int number) {
 		BlockState real = server.getBlockState(pos);
 		down.send(tick, () -> {

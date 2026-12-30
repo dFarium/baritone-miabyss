@@ -23,6 +23,8 @@ public final class PathFinder {
 	/** Junto a lava o agua solo si no hay otra cosa: un error de inercia cuesta la corrida. */
 	private static final int BESIDE_LIQUID = 2000;
 	private static final int OPEN_DOOR = 1500;
+	/** Cuánto tiene que acercar un tramo parcial para que merezca andarlo: cuatro bloques. */
+	private static final int MIN_GAIN = 4 * WALK;
 
 	private static final int[] DX = {1, 0, -1, 0, 1, -1, -1, 1};
 	private static final int[] DZ = {0, 1, 0, -1, 1, 1, -1, -1};
@@ -61,28 +63,38 @@ public final class PathFinder {
 		this.avoid = avoid;
 		this.avoidCost = avoidCost;
 		unloaded = 0;
-		if (!from.equals(to)) {
-			Route.Failure bad = destination(to);
-			if (bad != null) return new Route(List.of(), bad, 0, 0, unloaded);
-		}
+		Route.Failure bad = from.equals(to) ? null : destination(to);
+		// Un destino sin cargar no se descarta: se anda hacia él hasta donde se conoce.
+		if (bad != null && bad != Route.Failure.DESTINO_SIN_CARGAR) return new Route(List.of(), bad, 0, 0, unloaded, -1);
 		count = 0;
 		heapSize = 0;
 		Arrays.fill(table, 0);
 
 		relax(from.x(), from.y(), from.z(), 0, -1);
 		int expanded = 0;
+		int edge = -1, edgeLeft = Integer.MAX_VALUE;
 		while (heapSize > 0) {
 			int node = pop();
 			if (closed[node]) continue;
 			closed[node] = true;
 			long key = keys[node];
 			int x = x(key), y = y(key), z = z(key);
-			if (x == to.x() && y == to.y() && z == to.z()) return new Route(trace(node), null, cost[node], expanded, unloaded);
-			if (++expanded > BUDGET) return new Route(List.of(), Route.Failure.PRESUPUESTO_AGOTADO, 0, expanded, unloaded);
+			if (x == to.x() && y == to.y() && z == to.z()) return new Route(trace(node), null, cost[node], expanded, unloaded, -1);
+			if (++expanded > BUDGET) return new Route(List.of(), Route.Failure.PRESUPUESTO_AGOTADO, 0, expanded, unloaded, -1);
+			int before = unloaded;
 			expand(node, x, y, z);
+			// Al borde de lo cargado: la casilla más cercana al destino desde la que se ve algo sin cargar.
+			if (unloaded > before && estimate(x, y, z) < edgeLeft) {
+				edge = node;
+				edgeLeft = estimate(x, y, z);
+			}
 		}
-		return new Route(List.of(), unloaded > 0 ? Route.Failure.SIN_CAMINO_CON_HUECOS_SIN_CARGAR : Route.Failure.SIN_CAMINO, 0,
-			expanded, unloaded);
+		// Solo si acerca de verdad: así cada tramo parcial avanza y un destino encerrado no hace dar vueltas.
+		if (edge >= 0 && edgeLeft <= estimate(from.x(), from.y(), from.z()) - MIN_GAIN) {
+			return new Route(trace(edge), null, cost[edge], expanded, unloaded, edgeLeft);
+		}
+		Route.Failure why = bad != null ? bad : unloaded > 0 ? Route.Failure.SIN_CAMINO_CON_HUECOS_SIN_CARGAR : Route.Failure.SIN_CAMINO;
+		return new Route(List.of(), why, 0, expanded, unloaded, -1);
 	}
 
 	private Route.Failure destination(Spot to) {

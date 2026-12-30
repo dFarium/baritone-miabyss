@@ -289,10 +289,53 @@ class PathTest {
 		Rig rig = new Rig();
 		rig.fill(8, 20, -1, 9, 46, 21, "?");
 		rig.place(2.5, 38, 5.5);
+		// Se anda hasta el borde de lo cargado, y como no se carga más, se abandona allí.
 		rig.fails(new Spot(16, 38, 5), null, Route.Failure.SIN_CAMINO_CON_HUECOS_SIN_CARGAR);
+		assertEquals(7.5, rig.player.x, 0.4);
 		rig.fails(new Spot(8, 38, 5), null, Route.Failure.DESTINO_SIN_CARGAR);
 		rig.fails(new Spot(5, 42, 5), null, Route.Failure.DESTINO_SIN_SUELO);
-		assertEquals(2.5, rig.player.x, 0.01);
+	}
+
+	@Test
+	void conElDestinoSinCargarAndaHastaElBordeYRecalcula() {
+		Rig rig = new Rig(128);
+		rig.fill(40, 38, 0, 40, 39, 100, "minecraft:stone");
+		// Solo se ven 24 bloques por delante: lo demás se carga al acercarse.
+		int[] loaded = {24};
+		rig.fill(loaded[0], 20, -1, 129, 46, 129, "?");
+		rig.place(2.5, 38, 5.5);
+		rig.run(new Spot(100, 38, 5), null, tick -> {
+			while (loaded[0] < Math.min(129, rig.player.x + 24)) {
+				int x = loaded[0]++;
+				rig.fill(x, 20, -1, x, 46, 129, "minecraft:air");
+				if (x <= 128) rig.fill(x, 20, 0, x, 37, 128, "minecraft:stone");
+				if (x == 40) rig.fill(40, 38, 0, 40, 39, 100, "minecraft:stone");
+			}
+		});
+		rig.arrived(new Spot(100, 38, 5));
+		assertTrue(rig.log.stream().anyMatch(c -> c.reason().equals("frontera")));
+		assertTrue(rig.log.getFirst().route().partial());
+	}
+
+	@Test
+	void parteDeEncimaDeUnCofreYDeUnBordeSobreElVacio() {
+		Rig chest = new Rig();
+		chest.fill(8, 38, 8, 9, 38, 8, "minecraft:chest[facing=north,type=single,waterlogged=false]");
+		for (double x : new double[] {8.5, 8.95, 9.3}) {
+			chest.place(x, 38.875, 8.5);
+			chest.arrives(new Spot(14, 38, 14), null);
+		}
+		Rig edge = new Rig();
+		edge.fill(6, 30, 0, 20, 37, 20, "minecraft:air");
+		edge.fill(6, 37, 10, 20, 37, 10, "minecraft:stone");
+		// El centro del jugador ya está fuera del bloque que lo sostiene.
+		for (double z : new double[] {2.5, 7.2, 10.5}) {
+			edge.place(6.25, 38, z);
+			edge.arrives(new Spot(2, 38, 2), null);
+			edge.place(6.25, 38, z);
+			edge.arrives(new Spot(15, 38, 10), null);
+			assertTrue(edge.lowest > 37.9, "cayó: " + edge.lowest);
+		}
 	}
 
 	@Test

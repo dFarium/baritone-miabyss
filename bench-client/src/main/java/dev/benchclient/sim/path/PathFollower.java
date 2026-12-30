@@ -115,10 +115,15 @@ public final class PathFollower {
 		}
 		advance();
 		if (next >= route.spots().size()) {
-			stop();
-			goal = null;
-			route = null;
-			return;
+			// Al final de un tramo parcial, lo que antes faltaba ya debería estar cargado.
+			if (route.partial()) {
+				if (!compute("frontera")) return;
+			} else {
+				stop();
+				goal = null;
+				route = null;
+				return;
+			}
 		}
 		if (doorWait > 0) doorWait--;
 		if (door()) {
