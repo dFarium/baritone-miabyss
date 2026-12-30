@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import dev.benchclient.core.Task;
 import dev.benchclient.core.Trace;
 import dev.benchclient.core.Worker;
@@ -7,7 +8,7 @@ import dev.benchclient.core.Worker;
 /** La excavación como tarea: al soltarse recuerda dónde iba y al volver camina hasta allí antes de seguir. */
 final class MineTask implements Task {
 	/** El punto de trabajo se actualiza al alejarse esto del anterior: así el estado no se escribe en cada tick. */
-	private static final double MOVED = 0.4;
+	private final double MOVED;
 
 	private final Game mc;
 	private final LaneController lanes;
@@ -25,6 +26,8 @@ final class MineTask implements Task {
 	private boolean arrived;
 
 	MineTask(Game mc, LaneController lanes) {
+		Params params = mc.params();
+		MOVED = params.real("MineTask.MOVED");
 		this.mc = mc;
 		this.lanes = lanes;
 	}

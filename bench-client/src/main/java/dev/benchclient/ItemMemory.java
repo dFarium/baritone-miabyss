@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -10,12 +11,23 @@ import java.util.Map;
  * el cliente empieza de cero. Solo maneja ids y coordenadas.
  */
 final class ItemMemory {
+	ItemMemory() {
+		this(Params.DEFAULT);
+	}
+
+	ItemMemory(Params params) {
+		GIVE_UP_TICKS = params.integer("ItemMemory.GIVE_UP_TICKS");
+		REACH = params.real("ItemMemory.REACH");
+		STUCK_TICKS = params.integer("ItemMemory.STUCK_TICKS");
+		PROGRESS = params.real("ItemMemory.PROGRESS");
+	}
+
 	/** Ticks persiguiéndolo a menos de `REACH` bloques antes de abandonarlo. */
-	private static final int GIVE_UP_TICKS = 100;
-	private static final double REACH = 3;
+	private final int GIVE_UP_TICKS;
+	private final double REACH;
 	/** Ticks de un viaje sin acercarse antes de abandonarlo. */
-	private static final int STUCK_TICKS = 100;
-	private static final double PROGRESS = 0.05;
+	private final int STUCK_TICKS;
+	private final double PROGRESS;
 
 	static final class Item {
 		final int id;

@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.benchclient.core.Ores;
 import dev.benchclient.core.Pace;
+import dev.benchclient.core.Params;
 import dev.benchclient.core.Trace;
 import dev.benchclient.core.Walls;
 import dev.benchclient.core.Worker;
@@ -37,7 +38,6 @@ import net.minecraft.world.level.block.state.BlockState;
  */
 public final class SectorSim {
 	private static final int LIMIT = 20_000;
-	private static final int SEEDS = 20;
 
 	/** Lo que se cuenta de un sector, igual en lo grabado y en lo simulado. */
 	static final class Result {
@@ -50,6 +50,8 @@ public final class SectorSim {
 		final List<double[]> positions = new ArrayList<>();
 		String error;
 		Map<String, Integer> counts;
+		/** Objetos que quedaron en el suelo. */
+		int lost;
 		/** Lo que tardó el bucle de ticks, sin montar el mundo. */
 		long nanos;
 	}
@@ -67,46 +69,61 @@ public final class SectorSim {
 		private final Map<Integer, List<Object[]>> external = new HashMap<>();
 		private final Map<BlockPos, List<SimGame.Change>> veins = new HashMap<>();
 		private final List<SimGame.Change> before = new ArrayList<>();
+		/** Vetas que asomaron antes de empezar: van antes que las roturas. */
+		private final List<SimGame.Change> shown = new ArrayList<>();
 		private final Map<BlockPos, BlockState> ores = new HashMap<>();
 		/** Ticks del viaje hasta el sector, que el simulador aún no hace y quedan fuera de la comparación. */
 		private final int travel;
+		/** Los ticks en los que el worker trabajó en el sector: un depósito a medias los parte. */
+		private final java.util.TreeSet<Integer> ticks = new java.util.TreeSet<>();
 		/** El estado al terminar el tick anterior al primero. */
 		private final JsonObject initial;
 
-		Scenario(Path run, String name) {
+		Scenario(Path run, String name, int sector) {
 			VanillaData.start();
 			this.name = name;
 			worker = Recorded.lines(run.resolve("grabacion-" + name + ".jsonl.gz"));
 			server = Recorded.lines(run.resolve("grabacion-servidor.jsonl.gz"));
-			box = box(worker);
-			config = message(worker, "ConfigurationChanged");
 			roundTrip = roundTrip(worker);
-			int first = -1, last = -1;
-			String task = null;
+			List<int[]> assigned = new ArrayList<>();
+			JsonObject message = null;
+			config = message(worker, "ConfigurationChanged");
+			int found = -1, first = -1, last = -1, skipped = 0, current = -1;
+			int[] mine = null, candidate = null;
+			String task = null, state = null;
+			boolean dug = false;
 			for (JsonObject line : worker) {
+				if (kind(line).equals("msg") && line.get("tipo").getAsString().equals("TaskAssigned")) {
+					if (found == sector) break;
+					candidate = six(line.getAsJsonObject("cuerpo").getAsJsonObject("body").getAsJsonObject("box"));
+					dug = false;
+					first = -1;
+					skipped = 0;
+					ticks.clear();
+				}
 				if (!kind(line).equals("t")) continue;
 				if (line.has("tarea")) task = line.get("tarea").isJsonNull() ? null : line.get("tarea").getAsString();
-				int tick = line.get("t").getAsInt();
-				if (first < 0 && "MineTask".equals(task)) first = tick;
-				if (first >= 0 && !"MineTask".equals(task)) {
-					last = tick - 1;
-					break;
-				}
-			}
-			int ready = first, moving = 0;
-			String state = null;
-			for (JsonObject line : worker) {
-				if (!kind(line).equals("t")) continue;
 				if (line.has("do")) state = line.get("do").getAsString();
+				if (candidate == null || !"MineTask".equals(task)) continue;
+				if (state.equals("mueve-sector") || state.equals("mueve-vuelta")) {
+					if (first < 0) skipped++;
+					continue;
+				}
 				int tick = line.get("t").getAsInt();
-				if (tick < first) continue;
-				if (!"mueve-sector".equals(state)) break;
-				ready = tick + 1;
-				moving++;
+				if (first < 0) first = tick;
+				ticks.add(tick);
+				if (!dug && state.equals("mina-piedra")) {
+					// Solo cuentan los encargos en los que se llegó a picar el sector.
+					dug = true;
+					found++;
+				}
+				if (found == sector && dug) mine = candidate;
 			}
-			start = ready;
-			travel = moving;
-			end = last;
+			if (found != sector) throw new IllegalArgumentException(name + " no tiene el sector " + sector);
+			box = mine;
+			start = ticks.first();
+			end = ticks.last();
+			travel = skipped;
 			initial = stateBefore();
 			events(gameTime(worker, start));
 		}
@@ -122,11 +139,6 @@ public final class SectorSim {
 				}
 			}
 			throw new IllegalStateException("La grabación no tiene " + type);
-		}
-
-		private static int[] box(List<JsonObject> lines) {
-			JsonObject box = message(lines, "TaskAssigned").getAsJsonObject("box");
-			return six(box);
 		}
 
 		private static int[] six(JsonObject box) {
@@ -181,7 +193,8 @@ public final class SectorSim {
 					continue;
 				}
 				boolean own = line.has("jug") && line.get("jug").getAsString().equals(name);
-				if (own) continue;
+				// Lo suyo de antes ya está hecho al empezar; lo de después lo hará la simulación.
+				if (own && time >= startTime) continue;
 				if (time < startTime) before.add(new SimGame.Change(pos, to));
 				else external.computeIfAbsent((int) (time - startTime), key -> new ArrayList<>()).add(new Object[] {pos, to});
 			}
@@ -201,6 +214,7 @@ public final class SectorSim {
 					told.putIfAbsent(new BlockPos(at[0], at[1], at[2]), line.get("t").getAsInt());
 				}
 			}
+			Map<Integer, Long> when = times;
 			for (Appeared ore : found.values()) {
 				List<Broke> around = broken.stream().filter(b -> b.tick <= ore.tick && b.pos.distManhattan(ore.pos) == 1).toList();
 				Integer update = told.get(ore.pos);
@@ -213,8 +227,10 @@ public final class SectorSim {
 					.or(() -> broken.stream().filter(b -> b.tick <= ore.tick && !b.pos.equals(ore.pos))
 						.min(java.util.Comparator.comparingInt((Broke b) -> b.pos.distManhattan(ore.pos))
 							.thenComparingInt(b -> -b.tick)))
-					.ifPresent(trigger -> veins.computeIfAbsent(trigger.pos, key -> new ArrayList<>())
-						.add(new SimGame.Change(ore.pos, ore.state)));
+					.ifPresent(trigger -> {
+						if (when.getOrDefault(trigger.tick, startTime) < startTime) shown.add(new SimGame.Change(ore.pos, ore.state));
+						else veins.computeIfAbsent(trigger.pos, key -> new ArrayList<>()).add(new SimGame.Change(ore.pos, ore.state));
+					});
 			}
 		}
 
@@ -239,6 +255,7 @@ public final class SectorSim {
 						}
 					}
 				}
+				for (SimGame.Change change : shown) world.set(change.pos(), change.state());
 				for (SimGame.Change change : before) world.set(change.pos(), change.state());
 				return world;
 			}
@@ -282,7 +299,7 @@ public final class SectorSim {
 
 		Result real() {
 			Result result = new Result();
-			result.ticks = end - start + 1;
+			result.ticks = ticks.size();
 			long from = gameTime(worker, start), to = gameTime(worker, end);
 			Map<Integer, Long> times = new HashMap<>();
 			for (JsonObject line : server) if (kind(line).equals("tick")) times.put(line.get("t").getAsInt(), line.get("gt").getAsLong());
@@ -306,7 +323,7 @@ public final class SectorSim {
 				if (!kind(line).equals("t")) continue;
 				line.entrySet().forEach(entry -> now.add(entry.getKey(), entry.getValue()));
 				int tick = line.get("t").getAsInt();
-				if (tick < start || tick > end) continue;
+				if (!ticks.contains(tick)) continue;
 				String state = now.get("do").getAsString();
 				result.states.merge(state, 1, Integer::sum);
 				result.positions.add(Recorded.vector(now.get("pos")));
@@ -316,7 +333,7 @@ public final class SectorSim {
 		}
 
 		/** Una simulación completa. `seed`: el azar de los botines. */
-		Result simulate(long seed) {
+		Result simulate(long seed, Params params) {
 			SimWorld server = world();
 			SimWorld client = world();
 			SimGame game = new SimGame(client, server, roundTrip, new SimGame.Veins() {
@@ -330,6 +347,7 @@ public final class SectorSim {
 					return ores.get(pos);
 				}
 			}, seed);
+			game.params(params);
 			equip(game);
 			JsonObject now = initial;
 			double[] pos = Recorded.vector(now.get("pos")), vel = Recorded.vector(now.get("vel"));
@@ -381,6 +399,7 @@ public final class SectorSim {
 			result.blocks = game.counts.getOrDefault("rotos", 0);
 			result.ores = game.counts.getOrDefault("minerales", 0);
 			result.counts = game.counts;
+			result.lost = game.onGround();
 			return result;
 		}
 
@@ -397,10 +416,9 @@ public final class SectorSim {
 				config.get("repairWalls").getAsBoolean(), done);
 		}
 
-		String report() {
-			Result real = real();
-			Result sim = simulate(1);
-			StringBuilder text = new StringBuilder("\n### Sector " + name + " (ticks " + start + "–" + end + ", ida y vuelta " + roundTrip
+		/** El detalle de una semilla contra lo grabado. */
+		String report(Result real, Result sim) {
+			StringBuilder text = new StringBuilder("\n### Sector " + name + " (ticks " + start + "–" + end + ", " + ticks.size() + " de trabajo, ida y vuelta " + roundTrip
 				+ (travel > 0 ? ", sin los " + travel + " ticks de viaje hasta el sector" : "") + ")\n\n| medida | real | simulado | diferencia |\n|---|---|---|---|\n");
 			row(text, "ticks", real.ticks, sim.ticks);
 			row(text, "bloques", real.blocks, sim.blocks);
@@ -472,11 +490,24 @@ public final class SectorSim {
 	/** El sector, armado como lo arma `OrchestratedController.begin` cuando entra por un pozo. */
 	static MineTask sector(SimGame game, SimWorld world, Area area, Area team, List<Walls.Cube> openings, double rate,
 			boolean stoneReached, boolean repair, boolean[] done) {
-		LanePlan.Slice pit = LanePlan.single(area, 3, 1, true);
+		int width = game.params().integer("OrchestratedController.LANE_WIDTH");
+		LanePlan.Slice pit = LanePlan.single(area, width, 1, true);
+		Game.Body player = game.player();
+		// Desde fuera y a su altura (el sector vecino ya está abierto) se entra por un lado; sin la inundación que usa el
+		// juego para descartar los lados a los que no se llega.
+		OrchestratedController.Side side = null;
+		if (player.getY() <= area.maxY() + 0.5 && !(player.getX() >= area.minX() && player.getX() < area.maxX() + 1
+				&& player.getZ() >= area.minZ() && player.getZ() < area.maxZ() + 1)) {
+			side = OrchestratedController.sides(area, width).stream()
+				.filter(each -> world.getBlockState(BlockPos.containing(each.x(), area.minY(), each.z())).isAir())
+				.min(java.util.Comparator.comparingDouble(each -> Math.hypot(each.x() - player.getX(), each.z() - player.getZ())))
+				.orElse(null);
+		}
+		LanePlan.Slice slice = side == null ? pit : LanePlan.single(area, width, side.forward(), side.leftToRight());
 		int rock = area.maxY();
 		while (rock >= area.minY() && world.getBlockState(BlockPos.containing(pit.entryX(), rock, pit.entryZ()))
 			.getCollisionShape(world, BlockPos.containing(pit.entryX(), rock, pit.entryZ())).isEmpty()) rock--;
-		LaneController lanes = new LaneController(area, List.of(pit), team, 1, 0, index -> {}, index -> {}, index -> {});
+		LaneController lanes = new LaneController(game.params(), area, List.of(slice), team, 1, 0, index -> {}, index -> {}, index -> {});
 		Pace pace = new Pace();
 		lanes.assigned(false, () -> pace.allow(rate, game.nanoTime()));
 		lanes.wantsStone(() -> !stoneReached);
@@ -486,7 +517,8 @@ public final class SectorSim {
 		}
 		MineTask mine = new MineTask(game, lanes);
 		Integer fall = rock < area.maxY() ? area.maxY() - area.minY() + 1 : null;
-		mine.startAt(pit.entryX(), rock + 1, pit.entryZ(), fall);
+		if (side != null) mine.startAt(side.x(), area.minY(), side.z(), null);
+		else mine.startAt(pit.entryX(), rock + 1, pit.entryZ(), fall);
 		lanes.openings(List.of());
 		lanes.accesses(openings.stream().filter(a -> a.maxY() >= area.minY() && a.minY() <= area.maxY()
 			&& a.maxX() >= area.minX() - 2 && a.minX() <= area.maxX() + 2 && a.maxZ() >= area.minZ() - 2
@@ -498,26 +530,89 @@ public final class SectorSim {
 	private SectorSim() {
 	}
 
-	public static void main(String[] args) {
-		Path run = Path.of(args[0]);
-		PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
-		for (String worker : args.length > 1 ? new String[] {args[1]} : new String[] {"W1", "W2"}) {
-			Scenario scenario = new Scenario(run, worker);
-			out.print(scenario.report());
-			out.print(TripSim.report(run, worker, scenario.roundTrip));
-			// Con otras semillas cambian los botines y su suelta: cuánto se mueve el total, y la velocidad en un hilo.
-			List<Integer> totals = new ArrayList<>();
-			long ticks = 0, loop = 0, before = System.nanoTime();
-			for (int seed = 1; seed <= SEEDS; seed++) {
-				Result result = scenario.simulate(seed);
-				totals.add(result.ticks);
-				ticks += result.ticks;
-				loop += result.nanos;
-			}
-			double seconds = (System.nanoTime() - before) / 1e9;
-			totals.sort(null);
-			out.printf(Locale.ROOT, "%n%d semillas: ticks mínimo %d, mediana %d, máximo %d; %.0f ticks/s en un hilo (%.0f contando montar cada escenario).%n", SEEDS,
-				totals.get(0), totals.get(SEEDS / 2), totals.get(SEEDS - 1), ticks / (loop / 1e9), ticks / seconds);
+	/** Los valores de una medida en cada semilla, contra el de la grabación. */
+	private static String spread(Result real, List<Result> runs) {
+		StringBuilder text = new StringBuilder("| medida | mín | p10 | mediana | p90 | máx | real | percentil de la real |\n|---|---|---|---|---|---|---|---|\n");
+		java.util.Set<String> states = new java.util.TreeSet<>(real.states.keySet());
+		runs.forEach(run -> states.addAll(run.states.keySet()));
+		line(text, "ticks", real.ticks, runs, run -> run.ticks);
+		line(text, "bloques", real.blocks, runs, run -> run.blocks);
+		line(text, "minerales", real.ores, runs, run -> run.ores);
+		line(text, "objetos en el suelo", -1, runs, run -> run.lost);
+		states.forEach(state -> line(text, "`" + state + "`", real.states.getOrDefault(state, 0), runs,
+			run -> run.states.getOrDefault(state, 0)));
+		return text.toString();
+	}
+
+	private static void line(StringBuilder text, String name, int real, List<Result> runs, java.util.function.ToIntFunction<Result> value) {
+		int[] all = runs.stream().mapToInt(value).sorted().toArray();
+		text.append("| ").append(name);
+		for (double at : new double[] {0, 0.1, 0.5, 0.9, 1}) text.append(" | ").append(all[(int) Math.round(at * (all.length - 1))]);
+		if (real < 0) text.append(" | - | - |\n");
+		else {
+			long below = java.util.Arrays.stream(all).filter(v -> v < real).count();
+			long equal = java.util.Arrays.stream(all).filter(v -> v == real).count();
+			text.append(" | ").append(real).append(" | ").append(Math.round(100.0 * (below + equal / 2.0) / all.length)).append(" |\n");
 		}
+	}
+
+	private static void add(Result into, Result more) {
+		into.ticks += more.ticks;
+		into.blocks += more.blocks;
+		into.ores += more.ores;
+		into.lost += more.lost;
+		more.states.forEach((state, n) -> into.states.merge(state, n, Integer::sum));
+	}
+
+	/** Argumentos `clave=valor`: corrida, worker, sector (0, 1…), semillas, parametros. Varios se separan con comas. */
+	public static void main(String[] args) throws java.io.IOException {
+		Map<String, String> options = new HashMap<>();
+		for (String arg : args) {
+			int equals = arg.indexOf('=');
+			options.put(arg.substring(0, equals), arg.substring(equals + 1));
+		}
+		PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+		Params params = !options.containsKey("parametros") ? Params.DEFAULT : Params.parse(com.google.gson.JsonParser
+			.parseString(java.nio.file.Files.readString(Path.of(options.get("parametros")))).getAsJsonObject(), true);
+		int seeds = Integer.parseInt(options.getOrDefault("semillas", "20"));
+		Result realSum = new Result();
+		List<Result> sums = new ArrayList<>();
+		for (int i = 0; i < seeds; i++) sums.add(new Result());
+		List<String> failed = new ArrayList<>();
+		boolean[] broken = new boolean[seeds];
+		long ticks = 0, nanos = 0;
+		for (String sector : options.getOrDefault("sector", "0").split(",")) {
+			for (String worker : options.getOrDefault("worker", "W1,W2").split(",")) {
+				Scenario scenario = new Scenario(Path.of(options.get("corrida")), worker, Integer.parseInt(sector));
+				Result real = scenario.real();
+				List<Result> runs = new ArrayList<>();
+				for (int seed = 1; seed <= seeds; seed++) runs.add(scenario.simulate(seed, params));
+				out.print(scenario.report(real, runs.get(0)));
+				if (sector.equals("0")) out.print(TripSim.report(Path.of(options.get("corrida")), worker, scenario.roundTrip));
+				long errors = runs.stream().filter(run -> run.error != null).count();
+				if (errors > 0) {
+					failed.add(worker + " sector " + sector + " (" + errors + " de " + seeds + " semillas; la primera: "
+						+ runs.stream().filter(run -> run.error != null).findFirst().get().error + ")");
+				}
+				for (Result run : runs) {
+					ticks += run.ticks;
+					nanos += run.nanos;
+				}
+				out.printf("%n%d semillas, %d fallidas:%n%n%s", seeds, errors, spread(real, runs));
+				add(realSum, real);
+				for (int i = 0; i < seeds; i++) {
+					add(sums.get(i), runs.get(i));
+					broken[i] |= runs.get(i).error != null;
+				}
+			}
+		}
+		// Una semilla que falla en algún sector no entra en la suma: falsearía el total.
+		List<Result> whole = new ArrayList<>();
+		for (int i = 0; i < seeds; i++) if (!broken[i]) whole.add(sums.get(i));
+		out.print("\n### Suma de todos los sectores (" + whole.size() + " semillas enteras)\n\n"
+			+ (whole.isEmpty() ? "ninguna\n" : spread(realSum, whole)));
+		if (!failed.isEmpty()) out.println("\nFallos: " + failed);
+		out.println("\nParámetros cambiados: " + (params == Params.DEFAULT ? "ninguno" : options.get("parametros")));
+		out.printf(Locale.ROOT, "%.0f ticks/s en un hilo.%n", ticks / (nanos / 1e9));
 	}
 }

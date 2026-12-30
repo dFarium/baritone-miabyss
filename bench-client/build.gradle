@@ -71,7 +71,7 @@ tasks.register('simClasspath') {
 tasks.register('simSector', JavaExec) {
 	classpath = sourceSets.main.runtimeClasspath
 	mainClass = 'dev.benchclient.SectorSim'
-	args = [findProperty('corrida') ?: '', findProperty('worker')].findAll { it != null }
+	args = ['corrida', 'worker', 'sector', 'semillas', 'parametros'].findAll { findProperty(it) != null }.collect { it + '=' + findProperty(it) }
 	systemProperty 'traza', findProperty('traza') ?: 'false'
 }
 
@@ -79,6 +79,11 @@ tasks.register('simDeposito', JavaExec) {
 	classpath = sourceSets.main.runtimeClasspath
 	mainClass = 'dev.benchclient.DepositSim'
 	args = [findProperty('corrida') ?: '', findProperty('worker')].findAll { it != null }
+}
+
+tasks.register('simParametros', JavaExec) {
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = 'dev.benchclient.core.Params'
 }
 
 tasks.register('simValida', JavaExec) {

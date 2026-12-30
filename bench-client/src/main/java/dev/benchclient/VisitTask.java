@@ -1,12 +1,13 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import dev.benchclient.core.Task;
 import dev.benchclient.core.Trace;
 import dev.benchclient.core.Worker;
 
 /** Va a un punto ya despejado, se queda 2 s y termina: el ensayo de un viaje al depósito. */
 final class VisitTask implements Task {
-	private static final int STAY_TICKS = 40;
+	private final int STAY_TICKS;
 
 	private final Game mc;
 	private final LaneController lanes;
@@ -20,6 +21,8 @@ final class VisitTask implements Task {
 	private int stayed;
 
 	VisitTask(Game mc, LaneController lanes, double x, double y, double z, Runnable onDone) {
+		Params params = mc.params();
+		STAY_TICKS = params.integer("VisitTask.STAY_TICKS");
 		this.y = y;
 		this.mc = mc;
 		this.lanes = lanes;

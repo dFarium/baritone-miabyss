@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import dev.benchclient.core.Decisions;
 import com.google.gson.JsonObject;
 import dev.benchclient.core.Supplies;
@@ -35,7 +36,7 @@ import net.minecraft.world.item.consume_effects.RemoveStatusEffectsConsumeEffect
 /** Beber la poción de prisa y comer, con el jugador quieto. Las reglas están en `Supplies`. */
 final class ConsumeTask implements Task {
 	/** Tras traer el objeto a la barra, lo que se espera antes de usarlo. */
-	private static final int SWAP_TICKS = 3;
+	private final int SWAP_TICKS;
 	/** Los identificadores de Geary de las pociones que sirven, además de las que muestran el efecto. */
 	private static final Set<String> PREFABS = Arrays.stream(System.getProperty("bench.pociones", Supplies.PREFAB).split(","))
 		.map(String::strip).filter(id -> !id.isEmpty()).collect(Collectors.toUnmodifiableSet());
@@ -63,6 +64,8 @@ final class ConsumeTask implements Task {
 	private JsonObject note;
 
 	ConsumeTask(Game mc, Supplier<Supplies.Status> status, Consumer<String> alert) {
+		Params params = mc.params();
+		SWAP_TICKS = params.integer("ConsumeTask.SWAP_TICKS");
 		this.mc = mc;
 		this.status = status;
 		this.alert = alert;

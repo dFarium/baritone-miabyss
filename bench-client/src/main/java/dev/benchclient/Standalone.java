@@ -166,7 +166,7 @@ public final class Standalone {
 			Trace.enable(true);
 			JsonObject config = new JsonObject();
 			config.addProperty("orchestrator", file.orchestrator());
-			Recording.start(state.resolveSibling("grabaciones").resolve("grabacion-" + System.currentTimeMillis() + ".jsonl"), config);
+			Recording.start(state.resolveSibling("grabaciones").resolve("grabacion-" + System.currentTimeMillis() + ".jsonl"), config, game.params());
 		}
 		controller.start(game);
 	}

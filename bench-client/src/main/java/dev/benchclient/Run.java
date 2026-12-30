@@ -11,6 +11,7 @@ import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import dev.benchclient.core.Params;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -52,6 +53,7 @@ final class Run {
 	private final Game game;
 	Run(JsonObject message, Control control) {
 		game = new LiveGame(Minecraft.getInstance());
+		if (message.has("parametros")) ((LiveGame) game).params(Params.parse(message.getAsJsonObject("parametros"), false));
 		this.control = control;
 		order = message;
 		// El área del modo orquestado la da la asignación.
@@ -74,7 +76,8 @@ final class Run {
 
 	private WorkerController worker(Area area, JsonObject message) {
 		LaneController lanes = message.has("sectors") ? bySectors(area, message)
-			: new LaneController(area, message.get("width").getAsInt(), message.get("height").getAsInt());
+			: new LaneController(game.params(), area, LanePlan.of(area, message.get("width").getAsInt(), message.get("height").getAsInt()),
+				area, 1, 0, index -> {}, index -> {}, index -> {});
 		if (message.has("openings")) {
 			lanes.openings(message.getAsJsonArray("openings").asList().stream().map(JsonElement::getAsJsonArray)
 				.map(o -> new BlockPos(o.get(0).getAsInt(), area.minY(), o.get(1).getAsInt())).toList());
@@ -95,7 +98,7 @@ final class Run {
 	private LaneController bySectors(Area area, JsonObject message) {
 		List<Area> sectors = message.getAsJsonArray("sectors").asList().stream().map(box -> area(box.getAsJsonArray())).toList();
 		int passes = message.get("passes").getAsInt();
-		return new LaneController(area, LanePlan.passes(sectors, message.get("width").getAsInt(), message.get("height").getAsInt(), passes),
+		return new LaneController(game.params(), area, LanePlan.passes(sectors, message.get("width").getAsInt(), message.get("height").getAsInt(), passes),
 			area(message.getAsJsonArray("team")), passes, (int) (message.get("pause").getAsDouble() * 20),
 			index -> notice("sector", index), index -> notice("pasada", index), index -> notice("piso", index));
 	}
@@ -141,7 +144,7 @@ final class Run {
 			startNanos = System.nanoTime();
 			Trace.enable(true);
 			// Sin `grabar`, se graba: el banco solo lo manda en `false` para apagarlo.
-			if (!order.has("grabar") || order.get("grabar").getAsBoolean()) Recording.start(recording(output), order);
+			if (!order.has("grabar") || order.get("grabar").getAsBoolean()) Recording.start(recording(output), order, game.params());
 			// El área de las corridas sin orquestador; con él, la da cada asignación.
 			if (order.has("box")) Recording.zones(true, List.of(order.getAsJsonArray("box").asList().stream()
 				.mapToInt(JsonElement::getAsInt).toArray()));

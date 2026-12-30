@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import dev.benchclient.core.Decisions;
 import dev.benchclient.core.Threats;
 import java.util.ArrayList;
@@ -11,7 +12,7 @@ import net.minecraft.world.phys.Vec3;
 /** Mira las entidades que el cliente ya conoce, sin enviar nada. */
 final class ThreatMonitor {
 	/** Cada cuántos ticks se mira: 4 veces por segundo. */
-	private static final int EVERY = 5;
+	private final int EVERY;
 	/** Un `item_display` no tiene tamaño: se mira también medio bloque por encima de su punto. */
 	private static final double DISPLAY_HEIGHT = 0.5;
 
@@ -22,6 +23,8 @@ final class ThreatMonitor {
 	private List<Threats.Sighting> seenAll;
 
 	ThreatMonitor(Game mc) {
+		Params params = mc.params();
+		EVERY = params.integer("ThreatMonitor.EVERY");
 		this.mc = mc;
 	}
 

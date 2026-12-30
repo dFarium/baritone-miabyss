@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import dev.benchclient.core.Diffs;
 import dev.benchclient.core.Decisions;
 import com.google.gson.JsonArray;
@@ -18,10 +19,10 @@ final class Travel {
 	/** A esta distancia del punto se da por llegado. */
 	static final double ARRIVE = 0.4;
 	/** Desde aquí sigue `Walker`: Baritone llega a una casilla, no a un punto exacto. */
-	private static final double NEAR = 1.2;
-	private static final int MAX_TICKS = 1200;
+	private double NEAR;
+	private int MAX_TICKS;
 	/** Tiempo de más por cada bloque de desnivel: subiendo se va más despacio. */
-	private static final int TICKS_PER_LEVEL = 20;
+	private int TICKS_PER_LEVEL;
 	/** Diferencia de altura que aún cuenta como el mismo sitio. */
 	static final double LEVEL = 0.6;
 
@@ -55,6 +56,10 @@ final class Travel {
 
 	/** Un tick de camino; devuelve true al llegar, ya sin teclas pulsadas. El ajuste final en X pasa por `safeX`, si hay excavación. */
 	boolean tick(Game mc, LaneController lanes) {
+		Params params = mc.params();
+		NEAR = params.real("Travel.NEAR");
+		MAX_TICKS = params.integer("Travel.MAX_TICKS");
+		TICKS_PER_LEVEL = params.integer("Travel.TICKS_PER_LEVEL");
 		Game.Body player = mc.player();
 		Walker.stop(mc);
 		Trace.goal(x, y, z);

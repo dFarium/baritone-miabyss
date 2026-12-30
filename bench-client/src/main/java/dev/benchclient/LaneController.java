@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import dev.benchclient.core.Decisions;
@@ -29,78 +30,80 @@ import net.minecraft.world.phys.Vec3;
 /** Controlador propio: despeja carriles rectos girando y rompiendo en el mismo tick. Ver docs/03-diseno-controlador.md. */
 final class LaneController implements Controller {
 	/** Al aterrizar, cliente y servidor pueden discrepar un tick sobre si el jugador toca el suelo. */
-	private static final int GROUNDED_TICKS = 2;
+	private final int GROUNDED_TICKS;
 	/** Distancia que se mantiene entre el jugador y el primer bloque pendiente. */
-	private static final double STANDOFF = 1.1;
+	private final double STANDOFF;
 	/** Cuánto se mira hacia atrás y hacia delante, en bloques. */
-	private static final int LOOK_BEHIND = 4;
-	private static final int LOOK_AHEAD = 5;
+	private final int LOOK_BEHIND;
+	private final int LOOK_AHEAD;
 	/** Un rechazo del servidor llega un viaje de red después: se vigila lo roto durante este tiempo. */
-	private static final int WATCH_TICKS = 60;
+	private final int WATCH_TICKS;
 
 	/** El juego recoge a unos 1,4 bloques por eje; más cerca que esto, el objeto ya viene de camino. */
-	private static final double PICKUP = 1.2;
+	private final double PICKUP;
 	/** Cuánto se puede retroceder a por un objeto sin perder de alcance el frente. */
-	private static final double MAX_BACKTRACK = 2;
+	private final double MAX_BACKTRACK;
 	/** Cuánto más allá del borde del carril se recoge mientras se rompe, y cuánto por delante del punto de avance. */
-	private static final double SIDE_REACH = 2;
-	private static final double MAX_AHEAD = 2;
+	private final double SIDE_REACH;
+	private final double MAX_AHEAD;
 	/** Ticks de desvío mientras rompe tras los que ya no se insiste con un objeto. */
-	private static final int MAX_COLLECT_TICKS = 100;
+	private final int MAX_COLLECT_TICKS;
 	/**
 	 * Desaparecen a los 6000 ticks: con esta edad ya no se puede esperar al repaso del final de la pasada. El margen
 	 * cubre un carril entero (unos 1300 ticks) más el viaje.
 	 */
-	private static final int OLD_ITEM_TICKS = 3000;
+	private final int OLD_ITEM_TICKS;
 	/** Lo que esté a menos de esto al acabar un carril se recoge antes de girar. */
-	private static final double LANE_END_REACH = 6;
+	private final double LANE_END_REACH;
 	/** Un recordado que no está aquí, a menos de esta distancia, ya no existe: se ve hasta el doble de lejos. */
-	private static final double FORGET_DISTANCE = 16;
+	private final double FORGET_DISTANCE;
 	/**
 	 * Un objeto recién soltado cae y tarda en poder recogerse (10 ticks más la red): antes de girar se le espera.
 	 * El segundo tope evita esperar siempre por uno que no llega a posarse.
 	 */
-	private static final int SETTLE_TICKS = 20;
-	private static final int MAX_FALL_TICKS = 100;
+	private final int SETTLE_TICKS;
+	private final int MAX_FALL_TICKS;
 	/** Cuánto más allá del borde del sector se buscan objetos. */
-	private static final int SECTOR_MARGIN = 3;
+	private final int SECTOR_MARGIN;
 	/**
 	 * Al tapar un hueco, el servidor expulsa hacia el área lo que quedara dentro, pero el cliente no simula esa
 	 * expulsión y lo sigue viendo en la pared. Tras parchar se va a por lo que parezca estar hasta a esta distancia.
 	 */
-	private static final double EMBEDDED = 1;
+	private final double EMBEDDED;
 	/** Hasta qué altura sobre los pies se recoge sin saltar: el cuerpo, 1,8, y el medio bloque de alcance. */
-	private static final double STANDING_REACH = 2.2;
+	private final double STANDING_REACH;
 	/** Y saltando. Con lo que flote más arriba no se insiste: los demás workers estarían esperando para nada. */
-	private static final double JUMPING_REACH = 3.5;
+	private final double JUMPING_REACH;
 	/** Un objeto se sostiene en el borde de un bloque con el centro hasta a esta distancia: la mitad de su ancho, y algo. */
-	private static final double OVERHANG = 0.15;
+	private final double OVERHANG;
 	/** Tope del repaso de un sector: pasado esto se sigue, aunque quede algo. */
-	private static final int SECTOR_END_TICKS = 1200;
+	private final int SECTOR_END_TICKS;
 	/** Distancia mínima al borde de la franja donde el vecino ya bajó. */
-	private static final double EDGE = 0.4;
+	private final double EDGE;
 	/** Cuánto se mira dentro de la franja vecina, y a lo largo del borde, para saber si ya está bajando ahí. */
-	private static final int DROP_DEPTH = 6;
-	private static final int DROP_ALONG = 4;
+	private final int DROP_DEPTH;
+	private final int DROP_ALONG;
 	/** Una espera más larga que esto (10 minutos) es que el permiso del runner no va a llegar. */
-	private static final int MAX_WAIT_TICKS = 12_000;
+	private final int MAX_WAIT_TICKS;
 	/** Lo que puede tardar la respuesta a una rotura, para la traza: ida y vuelta de unos 250 ms, y margen. */
-	private static final int CONFIRM_TICKS = 10;
+	private final int CONFIRM_TICKS;
 	/** Sin tocar la pared este tiempo antes de cerrar el sector: grava, fluidos y rechazos ya se ven (1 s). */
-	private static final int SETTLED_WALL_TICKS = 20;
+	private final int SETTLED_WALL_TICKS;
 	/** Veces que la revisión final puede volver a la pared. */
-	private static final int WALL_RETRIES = 3;
+	private final int WALL_RETRIES;
 	/** Rayos por tick para picar de camino. */
-	private static final int PASSING_RAYS = 10;
+	private final int PASSING_RAYS;
 	/** Tope de rayos de cada muestra de `reach`. */
-	private static final int REACH_RAYS = 40;
+	private final int REACH_RAYS;
 
 	private record Broken(BlockPos pos, int tick) {}
 
 	private final Miner miner;
 	private final List<LanePlan.Slice> slices;
 	private final ArrayDeque<Broken> recent = new ArrayDeque<>();
-	private final ItemMemory items = new ItemMemory();
+	private final ItemMemory items;
+	private final Params params;
+	private final String BLOCKED_ITEM;
 	private final Area area;
 	private int slice;
 	/** −1 mientras baja a la pasada. */
@@ -176,9 +179,47 @@ final class LaneController implements Controller {
 		this(area, LanePlan.of(area, width, height), area, 1, 0, index -> {}, index -> {}, index -> {});
 	}
 
-	/** Por sectores: `area` es la franja propia, fuera de la cual nunca se rompe. */
 	LaneController(Area area, List<LanePlan.Slice> slices, Area team, int passes, int pauseTicks,
 			IntConsumer onSector, IntConsumer onPass, IntConsumer onFloor) {
+		this(Params.DEFAULT, area, slices, team, passes, pauseTicks, onSector, onPass, onFloor);
+	}
+
+	/** Por sectores: `area` es la franja propia, fuera de la cual nunca se rompe. */
+	LaneController(Params params, Area area, List<LanePlan.Slice> slices, Area team, int passes, int pauseTicks,
+			IntConsumer onSector, IntConsumer onPass, IntConsumer onFloor) {
+		this.params = params;
+		items = new ItemMemory(params);
+		BLOCKED_ITEM = params.text("LaneController.BLOCKED_ITEM");
+		GROUNDED_TICKS = params.integer("LaneController.GROUNDED_TICKS");
+		STANDOFF = params.real("LaneController.STANDOFF");
+		LOOK_BEHIND = params.integer("LaneController.LOOK_BEHIND");
+		LOOK_AHEAD = params.integer("LaneController.LOOK_AHEAD");
+		WATCH_TICKS = params.integer("LaneController.WATCH_TICKS");
+		PICKUP = params.real("LaneController.PICKUP");
+		MAX_BACKTRACK = params.real("LaneController.MAX_BACKTRACK");
+		SIDE_REACH = params.real("LaneController.SIDE_REACH");
+		MAX_AHEAD = params.real("LaneController.MAX_AHEAD");
+		MAX_COLLECT_TICKS = params.integer("LaneController.MAX_COLLECT_TICKS");
+		OLD_ITEM_TICKS = params.integer("LaneController.OLD_ITEM_TICKS");
+		LANE_END_REACH = params.real("LaneController.LANE_END_REACH");
+		FORGET_DISTANCE = params.real("LaneController.FORGET_DISTANCE");
+		SETTLE_TICKS = params.integer("LaneController.SETTLE_TICKS");
+		MAX_FALL_TICKS = params.integer("LaneController.MAX_FALL_TICKS");
+		SECTOR_MARGIN = params.integer("LaneController.SECTOR_MARGIN");
+		EMBEDDED = params.real("LaneController.EMBEDDED");
+		STANDING_REACH = params.real("LaneController.STANDING_REACH");
+		JUMPING_REACH = params.real("LaneController.JUMPING_REACH");
+		OVERHANG = params.real("LaneController.OVERHANG");
+		SECTOR_END_TICKS = params.integer("LaneController.SECTOR_END_TICKS");
+		EDGE = params.real("LaneController.EDGE");
+		DROP_DEPTH = params.integer("LaneController.DROP_DEPTH");
+		DROP_ALONG = params.integer("LaneController.DROP_ALONG");
+		MAX_WAIT_TICKS = params.integer("LaneController.MAX_WAIT_TICKS");
+		CONFIRM_TICKS = params.integer("LaneController.CONFIRM_TICKS");
+		SETTLED_WALL_TICKS = params.integer("LaneController.SETTLED_WALL_TICKS");
+		WALL_RETRIES = params.integer("LaneController.WALL_RETRIES");
+		PASSING_RAYS = params.integer("LaneController.PASSING_RAYS");
+		REACH_RAYS = params.integer("LaneController.REACH_RAYS");
 		this.byTeam = team != area;
 		this.passes = passes;
 		this.perPass = slices.size() / passes;
@@ -205,7 +246,7 @@ final class LaneController implements Controller {
 
 	/** Al acabar el sector se sacará el mineral de su pared y se tapará lo abierto. */
 	void walls(Walls walls) {
-		repair = new WallRepair(slices.getFirst().sector(), walls, miner, mayStrike);
+		repair = new WallRepair(params, slices.getFirst().sector(), walls, miner, mayStrike);
 	}
 
 	/** La pared está parada por falta de piedra. */
@@ -727,12 +768,12 @@ final class LaneController implements Controller {
 			}
 			passing(mc);
 			ItemMemory.Item left = nearest(mc, "fin-carril", item -> tick - item.firstSeen >= SETTLE_TICKS
-				&& (distance(player, item) < LANE_END_REACH || tick - item.firstSeen >= OLD_ITEM_TICKS) && !ahead(item));
+				&& (distance(player, item) < LANE_END_REACH || tick - item.firstSeen >= OLD_ITEM_TICKS) && !ahead(item) && !postponed(mc, item));
 			if (left != null) {
 				fetch(mc, left);
 				return;
 			}
-			if (settling(mc, LANE_END_REACH, item -> !ahead(item))) {
+			if (settling(mc, LANE_END_REACH, item -> !ahead(item) && !postponed(mc, item))) {
 				chasing();
 				Trace.state(objectWait());
 				return;
@@ -750,7 +791,7 @@ final class LaneController implements Controller {
 		if (!struck) passing(mc);
 		// Romper deja tiempo de sobra para caminar: se aprovecha para acercarse a los objetos.
 		ItemMemory.Item near = struck ? nearest(mc, "de-camino", item -> item.collected < MAX_COLLECT_TICKS
-			&& outOfPickup(player, item) && besides(lane, item, limit)) : null;
+			&& outOfPickup(player, item) && besides(lane, item, limit) && !postponed(mc, item)) : null;
 		if (near != null) {
 			collect(mc, near);
 			return;
@@ -938,6 +979,25 @@ final class LaneController implements Controller {
 		}
 		if (found == null) decision.none("ninguno que cumpla");
 		decision.commit();
+	}
+
+	/**
+	 * Con `BLOCKED_ITEM = dejar`, lo que tiene un bloque en el camino recto no se persigue durante el carril: queda para
+	 * el repaso del final, cuando lo de en medio ya se picó.
+	 */
+	private boolean postponed(Game mc, ItemMemory.Item item) {
+		if (!BLOCKED_ITEM.equals("dejar")) return false;
+		Game.Body player = mc.player();
+		double dx = targetX(item) - player.getX(), dz = targetZ(item) - player.getZ();
+		double length = Math.hypot(dx, dz);
+		// Basta con llegar hasta donde ya se recoge.
+		for (double walked = 0.2; walked < length - PICKUP + 0.2; walked += 0.2) {
+			double x = player.getX() + dx * walked / length, z = player.getZ() + dz * walked / length;
+			if (!mc.level().noBlockCollision(new AABB(x - 0.3, player.getY() + 0.01, z - 0.3, x + 0.3, player.getY() + 1.8, z + 0.3))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private boolean collectable(Game mc, ItemMemory.Item item, double floor) {
@@ -1236,11 +1296,11 @@ final class LaneController implements Controller {
 		return Math.hypot(item.x - player.getX(), item.z - player.getZ());
 	}
 
-	private static boolean outOfPickup(Game.Body player, ItemMemory.Item item) {
+	private boolean outOfPickup(Game.Body player, ItemMemory.Item item) {
 		return Math.abs(item.x - player.getX()) > PICKUP || Math.abs(item.z - player.getZ()) > PICKUP;
 	}
 
-	private static boolean besides(LanePlan.Segment lane, ItemMemory.Item item, double limit) {
+	private boolean besides(LanePlan.Segment lane, ItemMemory.Item item, double limit) {
 		double along = lane.along(item.x, item.z);
 		if (along < limit - MAX_BACKTRACK) return false;
 		// Dentro del carril no hace falta tope: más adelante del frente todavía no hay huecos.

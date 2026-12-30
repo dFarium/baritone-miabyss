@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
@@ -55,6 +56,9 @@ interface Game {
 	int takeHurtBy();
 
 	/** De qué murió desde la última consulta, o null. */
+	/** Los valores de comportamiento de este worker. */
+	Params params();
+
 	String died();
 
 	void forgetDeath();

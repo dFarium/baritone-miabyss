@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import dev.benchclient.core.Decisions;
 import dev.benchclient.core.Task;
 import dev.benchclient.core.Trace;
@@ -26,17 +27,17 @@ final class RampTask implements Task {
 	/** Casillas despejadas en cada peldaño: pies, cabeza y una más para bajar a él. */
 	private static final int HEIGHT = 3;
 	/** Como en la pared: lo que tarda en caer la grava, asomar un fluido y llegar un rechazo. */
-	private static final int AFTER_BREAK_TICKS = 10;
-	private static final int AFTER_PLACE_TICKS = 20;
+	private final int AFTER_BREAK_TICKS;
+	private final int AFTER_PLACE_TICKS;
 	/** Un rechazo del servidor llega un viaje de red después: se vigila lo roto durante este tiempo. */
-	private static final int WATCH_TICKS = 60;
-	private static final double ARRIVED = 0.2;
+	private final int WATCH_TICKS;
+	private final double ARRIVED;
 	/** Sin poder hacer lo que toca durante este tiempo, se avisa al operador (y se sigue intentando). */
-	private static final int STUCK_TICKS = 200;
+	private final int STUCK_TICKS;
 	/** Veces que se admite volver a encontrar ocupada la misma casilla. */
-	private static final int STRIKES = 20;
+	private final int STRIKES;
 	/** Hasta dónde asomarse, agachado, para ver la cara donde apoyar la piedra: del centro hacia el siguiente. */
-	private static final double LEAN = 0.75;
+	private final double LEAN;
 
 	private final Game mc;
 	/** Dónde van los pies en cada peldaño, de arriba abajo. */
@@ -67,6 +68,14 @@ final class RampTask implements Task {
 	private int tool = -1;
 
 	RampTask(Game mc, List<BlockPos> steps, BlockPos head, boolean inspect, BooleanSupplier pace) {
+		Params params = mc.params();
+		AFTER_BREAK_TICKS = params.integer("RampTask.AFTER_BREAK_TICKS");
+		AFTER_PLACE_TICKS = params.integer("RampTask.AFTER_PLACE_TICKS");
+		WATCH_TICKS = params.integer("RampTask.WATCH_TICKS");
+		ARRIVED = params.real("RampTask.ARRIVED");
+		STUCK_TICKS = params.integer("RampTask.STUCK_TICKS");
+		STRIKES = params.integer("RampTask.STRIKES");
+		LEAN = params.real("RampTask.LEAN");
 		this.mc = mc;
 		this.steps = List.copyOf(steps);
 		this.head = head;
