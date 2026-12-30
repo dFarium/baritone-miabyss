@@ -11,11 +11,14 @@ import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
@@ -188,10 +191,25 @@ class OwnRoute implements Game.Route, Terrain, Body {
 	public void openDoor(Spot door) {
 		BlockPos pos = new BlockPos(door.x(), door.y(), door.z());
 		BlockHitResult hit = Miner.aim(game.player(), pos);
+		if (hit == null) hit = leaf(pos);
 		// Sin verla desde aquí se reintenta tras la espera.
 		if (hit == null) return;
 		Miner.look(game.player(), hit.getLocation());
 		game.gameMode().useItemOn(game.player(), InteractionHand.MAIN_HAND, hit);
+	}
+
+	/**
+	 * Hacia el centro de la hoja. Con los ojos dentro de la casilla (se cerró con el worker en el hueco) no hay cara de
+	 * la casilla a la que apuntar, pero la hoja sí se ve: sin esto se quedaba empujando la puerta para siempre.
+	 */
+	private BlockHitResult leaf(BlockPos pos) {
+		VoxelShape shape = game.level().getBlockState(pos).getShape(game.level().blocks(), pos);
+		if (shape.isEmpty()) return null;
+		Vec3 eye = game.player().getEyePosition();
+		Vec3 towards = shape.bounds().getCenter().add(pos.getX(), pos.getY(), pos.getZ()).subtract(eye);
+		BlockHitResult hit = game.player().clip(eye, eye.add(towards.normalize().scale(game.player().blockInteractionRange())),
+			ClipContext.Block.OUTLINE);
+		return hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(pos) ? hit : null;
 	}
 
 	@Override
