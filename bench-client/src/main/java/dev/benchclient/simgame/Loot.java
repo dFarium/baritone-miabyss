@@ -69,37 +69,47 @@ public final class Loot {
 		}
 		if (!type.equals("minecraft:item")) throw new IllegalStateException("no simulado: entrada de botín " + type);
 		int count = 1;
-		if (entry.has("functions")) {
-			for (JsonElement function : entry.getAsJsonArray("functions")) count = apply(function.getAsJsonObject(), count, fortune, random);
-		}
+		for (JsonObject modifier : list(entry, "modifier")) count = apply(modifier, count, fortune, random);
 		if (count > 0) drops.add(new Drop(entry.get("name").getAsString(), count));
 		return true;
 	}
 
+	/** Desde 26.3 un solo elemento viene suelto y varios en lista. */
+	private static List<JsonObject> list(JsonObject holder, String key) {
+		if (!holder.has(key)) return List.of();
+		JsonElement value = holder.get(key);
+		List<JsonObject> found = new ArrayList<>();
+		if (value.isJsonArray()) value.getAsJsonArray().forEach(each -> found.add(each.getAsJsonObject()));
+		else found.add(value.getAsJsonObject());
+		return found;
+	}
+
 	private static boolean conditions(JsonObject holder, boolean silk, int fortune, SplittableRandom random) {
-		if (!holder.has("conditions")) return true;
-		for (JsonElement condition : holder.getAsJsonArray("conditions")) {
-			JsonObject each = condition.getAsJsonObject();
-			String kind = each.get("condition").getAsString();
-			switch (kind) {
-				case "minecraft:match_tool" -> {
-					if (!each.toString().contains("silk_touch")) throw new IllegalStateException("no simulado: condición de herramienta");
-					if (!silk) return false;
-				}
-				case "minecraft:survives_explosion" -> {
-				}
-				case "minecraft:table_bonus" -> {
-					var chances = each.getAsJsonArray("chances");
-					if (random.nextDouble() >= chances.get(Math.min(fortune, chances.size() - 1)).getAsDouble()) return false;
-				}
-				default -> throw new IllegalStateException("no simulado: condición de botín " + kind);
+		if (!holder.has("condition")) return true;
+		JsonElement value = holder.get("condition");
+		// Un predicado con nombre: de los bloques de una mina solo se usa el de Toque de seda.
+		if (value.isJsonPrimitive()) {
+			if (!value.getAsString().equals("minecraft:tool/can_silk_touch")) {
+				throw new IllegalStateException("no simulado: condición de botín " + value.getAsString());
 			}
+			return silk;
+		}
+		JsonObject each = value.getAsJsonObject();
+		String kind = each.get("type").getAsString();
+		switch (kind) {
+			case "minecraft:survives_explosion" -> {
+			}
+			case "minecraft:table_bonus" -> {
+				var chances = each.getAsJsonArray("chances");
+				if (random.nextDouble() >= chances.get(Math.min(fortune, chances.size() - 1)).getAsDouble()) return false;
+			}
+			default -> throw new IllegalStateException("no simulado: condición de botín " + kind);
 		}
 		return true;
 	}
 
 	private static int apply(JsonObject function, int count, int fortune, SplittableRandom random) {
-		String kind = function.get("function").getAsString();
+		String kind = function.get("type").getAsString();
 		return switch (kind) {
 			case "minecraft:explosion_decay" -> count;
 			case "minecraft:set_count" -> {
