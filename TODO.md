@@ -10,19 +10,21 @@ Mapa de ruta del proyecto. Se actualiza sobre la marcha; «Ahora» es lo que est
 
 Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/resultados/2026-12-29-tiempos-del-worker.md). El orden es una propuesta; lo decide el usuario.
 
-**Siguiente paso:** la recogida final de objetos.
+**En curso:** la grabación completa ([docs/20](docs/20-grabacion.md)). Después, simulador de la recogida final.
 
 | Prioridad | Tarea | Estado | Pasos o dato |
 |---|---|---|---|
 | — | Traza fina, resumen por estado y medición de 2 y 8 workers | [x] | |
 | — | Paredes sin pausas, hueco por hueco | [x] | 44 → 19 s por worker |
-| 1 | Recogida final de objetos | [ ] | Subió de 11 a 22 s por worker. Mejorar el orden, medir con 2 workers y 4 sectores |
+| 0 | Grabación completa ([docs/20](docs/20-grabacion.md)) | [~] | 1. Mod · 2. Servidor · 3. Reparto · 4. Comprobación automática · 5. Corrida de prueba con 2 workers y coste de grabar |
+| 0 | Simulador fuera del juego | [ ] | Empezar por la recogida final. Calibrar: menos de 10 % de diferencia con lo real |
+| 1 | Recogida final de objetos | [ ] | Con el simulador. Subió de 11 a 22 s por worker. Mejorar el orden, medir con 2 workers y 4 sectores |
 | 2 | Picar al cambiar de carril | [~] | Programado, pero `mueve-carril` no bajó (4,6 → 6 s). Averiguar la causa |
 | 3 | Estación de lava con 8 workers | [ ] | `depo-lava`: hasta 103 s en un worker. Averiguar la causa |
 | 4 | Mochilas que no ahorran viajes | [ ] | 4 viajes para 4 sectores; por esto el banco descarta las corridas |
 | 5 | Entregas de repaso de más con 8 workers | [ ] | 7 de más y una excavación repetida |
 | 6 | Picar durante los viajes con Baritone | [ ] | `mueve-sector`: suele haber un bloque al alcance |
-| 7 | Registrar las decisiones de reparto | [ ] | El orquestador guarda la asignación, pero no el motivo, los otros sectores libres ni por qué espera un worker (`Engine.Dispatch.cs`) |
+| 7 | Registrar las decisiones de reparto | [~] | Va dentro de la grabación. El orquestador guarda la asignación, pero no el motivo, los otros sectores libres ni por qué espera un worker (`Engine.Dispatch.cs`) |
 | Aparcado | Reparto por tramos | [~] | Rama local `reparto-por-tramos`, sin compilar ni probar. `espera-cuarto` es el 30 % del tiempo con 8 workers |
 
 ## Dónde estamos
