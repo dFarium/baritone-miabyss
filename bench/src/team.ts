@@ -51,6 +51,17 @@ export function gameCommand(template: readonly string[], controlPort: number, ga
   return [...args, "--username", name];
 }
 
+/** El juego que solo mira: sin runner el mod no hace nada; entra directo al servidor, sin la latencia simulada, y en una ventana mayor. */
+export function watcherCommand(template: readonly string[], serverPort: number, gameDir: string, name: string): string[] {
+  const args = gameCommand(template, 0, gameDir, name);
+  for (const [option, value] of [["--quickPlayMultiplayer", `127.0.0.1:${serverPort}`], ["--width", "1280"], ["--height", "720"]] as const) {
+    const at = args.indexOf(option);
+    if (at < 0) throw new Error(`Falta ${option} en la línea de comandos del juego`);
+    args[at + 1] = value;
+  }
+  return args;
+}
+
 export interface WorkerData {
   readonly name: string;
   readonly strip: Box;

@@ -893,7 +893,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		double own = Math.hypot(mc.player.getX() - depot.x, mc.player.getZ() - depot.z);
 		// Ya dentro de la casilla no se aparta: se resuelve apuntando otra vez.
 		if (own < OCCUPIED || own > QUEUE) return false;
-		boolean taken = mc.level.players().stream().anyMatch(other -> other != mc.player
+		boolean taken = mc.level.players().stream().anyMatch(other -> other != mc.player && !other.isSpectator()
 			&& Math.abs(other.getY() - depot.y) < 1 && Math.hypot(other.getX() - depot.x, other.getZ() - depot.z) < OCCUPIED);
 		if (!taken) return false;
 		queued++;

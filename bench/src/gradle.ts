@@ -82,11 +82,14 @@ export async function installPlugin(serverDir: string, compiled = false): Promis
 /** Sin sonido y con la distancia de dibujado mínima, para gastar poca memoria. */
 const CLIENT_OPTIONS = { "soundCategory_master": "0.0", renderDistance: "2" };
 
+/** Las del juego que solo mira: también en silencio, pero viendo de lejos. */
+export const WATCHER_OPTIONS = { "soundCategory_master": "0.0", renderDistance: "8", maxFps: "60", enableVsync: "false", pauseOnLostFocus: "false", inactivityFpsLimit: '"minimized"' };
+
 /** Fija las opciones del cliente de pruebas y conserva las demás. */
-export async function configureClient(runDir: string): Promise<void> {
+export async function configureClient(runDir: string, fixed: Readonly<Record<string, string>> = CLIENT_OPTIONS): Promise<void> {
   const path = join(runDir, "options.txt");
   const options = await readFile(path, "utf8").catch(() => readFile(join(CLIENT_DIR, "run", "options.txt"), "utf8")).catch(() => "");
-  const others = options.split(/\r?\n/).filter((line) => line && !(line.split(":")[0]! in CLIENT_OPTIONS));
+  const others = options.split(/\r?\n/).filter((line) => line && !(line.split(":")[0]! in fixed));
   await mkdir(runDir, { recursive: true });
-  await writeFile(path, [...others, ...Object.entries(CLIENT_OPTIONS).map(([key, value]) => `${key}:${value}`), ""].join("\n"));
+  await writeFile(path, [...others, ...Object.entries(fixed).map(([key, value]) => `${key}:${value}`), ""].join("\n"));
 }

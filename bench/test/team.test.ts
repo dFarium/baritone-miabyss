@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ClientTick, ServerEvent } from "../src/metrics.ts";
-import { completeness, evaluateInterruption, evaluateTeam, floors, gameCommand, mayStart, parsePosition, parseSlow, sectorsOf, strips, teamBox, type TeamData, type WorkerData } from "../src/team.ts";
+import { completeness, evaluateInterruption, evaluateTeam, floors, gameCommand, mayStart, parsePosition, parseSlow, sectorsOf, strips, teamBox, type TeamData, type WorkerData, watcherCommand } from "../src/team.ts";
 import { volume } from "../src/terrain.ts";
 
 /** Un tick por cada [estado, x], con la orden y la actividad que se indiquen. */
@@ -173,4 +173,11 @@ test("romper fuera de la franja propia invalida la corrida", () => {
   assert.equal(m.workers[0]!.fuera, 1);
   assert.equal(m.fueraDelArea, 1);
   assert.equal(m.valida, false);
+});
+
+test("el espectador entra directo al servidor y sin runner", () => {
+  const template = ["java", "-Dbench.control=4000", "Main", "--quickPlayMultiplayer", "127.0.0.1:1", "--width", "640", "--height", "360", "--gameDir", "plantilla"];
+  assert.deepEqual(watcherCommand(template, 25666, "carpeta", "Mirador"), ["java", "-Dbench.control=0", "Main",
+    "--quickPlayMultiplayer", "127.0.0.1:25666", "--width", "1280", "--height", "720", "--gameDir", "carpeta", "--username", "Mirador"]);
+  assert.throws(() => watcherCommand(["java", "-Dbench.control=0", "--gameDir", "x"], 1, "x", "Mirador"));
 });

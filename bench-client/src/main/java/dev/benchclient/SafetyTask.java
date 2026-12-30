@@ -211,7 +211,7 @@ final class SafetyTask implements Task {
 			if (!(state.getBlock() instanceof DoorBlock door) || !door.type().canOpenByHand() || !state.getValue(DoorBlock.OPEN)) continue;
 			Vec3 at = Vec3.atBottomCenterOf(pos);
 			double own = player.position().distanceTo(at);
-			boolean leave = mc.level.players().stream().anyMatch(other -> other != player
+			boolean leave = mc.level.players().stream().anyMatch(other -> other != player && !other.isSpectator()
 				&& (other.position().distanceTo(at) < 1.5 || other.position().distanceTo(at) < own));
 			BlockHitResult hit = leave ? null : Miner.aim(player, pos.immutable());
 			if (hit == null) continue;

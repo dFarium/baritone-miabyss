@@ -7,7 +7,7 @@ import { ensureArtifact } from "./artifacts.ts";
 import { backpackCommands, MAX_PACKS, readPacks, type PackState } from "./backpacks.ts";
 import { ClientChannel } from "./channel.ts";
 import { BARITONE, BENCH_DIR, flag, PORTS } from "./config.ts";
-import { buildAll, buildBackpacks, CLIENT_DIR, clientCommand, configureClient, gradle, installPlugin } from "./gradle.ts";
+import { buildAll, buildBackpacks, CLIENT_DIR, clientCommand, configureClient, WATCHER_OPTIONS, gradle, installPlugin } from "./gradle.ts";
 import { countItems, DRAINED, FORTUNE_PICKAXE, PICKAXE, SILK_PICKAXE } from "./kit.ts";
 import { watchMemory } from "./memory.ts";
 import { countCommands, emptyCommands, FILLER, fillerCommands, nicheSite, type NicheChest } from "./niche.ts";
@@ -22,7 +22,7 @@ import { buildOrchestrator, launchSim, startStack, type Stack } from "./orchestr
 import { launch, waitForExit, type ManagedProcess } from "./process.ts";
 import { inRoom, removeThreat, safeRoom, summonThreat, THREAT_MODELS, THREAT_SECONDS, type SafetyData } from "./safe.ts";
 import { findJava, startServer, type BenchServer } from "./server.ts";
-import { gameCommand, MAX_WORKERS } from "./team.ts";
+import { gameCommand, MAX_WORKERS, watcherCommand } from "./team.ts";
 import { countSolid, fill, parseTest, prepareTerrain, prepareWorld, TOP_Y, volume, type Vec3 } from "./terrain.ts";
 import { inBox, ORES, wallCells, wallsSite } from "./walls.ts";
 import { cellKey, RAMP_FLUIDS_MIN_HEIGHT, rampBoxes, rampCells, rampFluids, rampNiche, rampSupports } from "./ramp.ts";
@@ -54,6 +54,7 @@ import { parseVariant, variantDir } from "./variants.ts";
  * (docs/17). Es válida si acaban vacías, hubo menos viajes que sectores excavados y se guardó sin viajar.
  * `--pociones=N` (con `--deposito`): sin efecto de prisa; cofre `potions` con N de prisa II y una trampa, y el worker
  * empieza con 1 (con N=0, ninguna: un solo aviso y más lento).
+ * `--mirar`: abre además un juego en modo espectador, `Mirador`, para ver a los workers. Se cierra al terminar.
  * `--comida=N` (con `--deposito`): el worker empieza con el hambre en 10 y sin saturación; cofre `food` con N panes y
  * carne podrida de trampa.
  * `rampa-fluidos` (con --rampa=excavar, 1 worker y --alto=16 o más): pone en roca pegada a la rampa agua y lava, al
@@ -133,6 +134,8 @@ if (chestsPerCategory && chestsPerCategory < stoneChests) throw new Error(`--dep
 if (test === "cofre-lleno" && chestsPerCategory < 2) throw new Error("--prueba=cofre-lleno necesita --deposito=2 o más");
 if (test === "correccion" && (chestsPerCategory < 2 || count !== 1 || columns * rows < 2)) throw new Error("--prueba=correccion necesita --deposito=2 o más, --workers=1 y dos sectores o más");
 if (test === "cofres-llenos" && !chestsPerCategory) throw new Error("--prueba=cofres-llenos necesita --deposito=N");
+const watching = process.argv.includes("--mirar");
+if (watching && rehearsal) throw new Error("--mirar es solo para el juego");
 const sheltering = process.argv.includes("--seguro");
 if (sheltering && !chestsPerCategory) throw new Error("--seguro necesita --deposito=N");
 if (sheltering && rampMode) throw new Error("--seguro solo está resuelto sin --rampa");
@@ -290,6 +293,26 @@ async function startGame(w: Worker): Promise<void> {
   await ready;
 }
 
+/** Con `--mirar`, un juego más, en modo espectador, para ver a los workers. No participa ni invalida la corrida. */
+const WATCHER = "Mirador";
+let watcher: ManagedProcess | null = null;
+
+async function startWatcher(): Promise<void> {
+  const gameDir = join(CLIENT_DIR, "run-mirador");
+  await configureClient(gameDir, WATCHER_OPTIONS);
+  // Con un `worker.json` se pondría a trabajar.
+  rmSync(join(gameDir, "config", "worker.json"), { force: true });
+  const [program, ...args] = watcherCommand(template, PORTS.server, gameDir, WATCHER);
+  watcher = launch(program!, args, gameDir, join(gameDir, "console.log"));
+  let closed = false;
+  void watcher.exited.then(() => { closed = true; });
+  for (const deadline = performance.now() + 300_000; ; await sleep(500)) {
+    if (/Mirador/.test(await rcon(`gamemode spectator ${WATCHER}`))) break;
+    if (closed || performance.now() > deadline) throw new Error(`el espectador no llegó a entrar; ver ${join(gameDir, "console.log")}`);
+  }
+  console.log("Espectador listo");
+}
+
 interface View {
   readonly status: string;
   readonly layers: readonly { readonly number: number; readonly sectors: readonly { readonly ix: number; readonly iz: number; readonly status: string; readonly reworkCount: number; readonly blocksCleared: number }[] }[];
@@ -417,6 +440,10 @@ async function runOnce(name: string): Promise<boolean> {
     for (const command of [...site?.setup ?? [], ...fluids?.setup ?? []]) {
       const reply = await rcon(command);
       if (!reply.startsWith("Changed the block")) throw new Error(`${command}: ${reply}`);
+    }
+    if (watching) {
+      const [x, z] = [(box.min.x + box.max.x + 1) / 2, (box.min.z + box.max.z + 1) / 2];
+      await rcon(`tp ${WATCHER} ${x} ${top + 24} ${box.min.z - 8} facing ${x} ${box.min.y} ${z}`);
     }
     await rcon("bench stop");
     const started = await rcon(`bench start ${name}`);
@@ -1033,7 +1060,8 @@ async function runOnce(name: string): Promise<boolean> {
   const restarted = restart as { stopped: number; events: ServerEvent[]; restored: string[] } | null;
   const resumed = restarted && events.slice(restarted.events.length).find((e) => e.type === "break" && !e.cancelled);
   const reinicio = restarted && { segundosHastaRomper: resumed ? Math.round((resumed.ms! - restarted.stopped) / 1e3) : null, repuesto: restarted.restored };
-  const result = { ...metrics, ...reinicio && { reinicio }, ...storage ? { deposito: storage } : {}, valida: motivos.length === 0, motivos, msptP95: summary?.msptP95 ?? null, msptMax: summary?.msptMax ?? null };
+  const result = { ...metrics, ...reinicio && { reinicio }, ...storage ? { deposito: storage } : {}, valida: motivos.length === 0, motivos, msptP95: summary?.msptP95 ?? null, msptMax: summary?.msptMax ?? null,
+    memoriaLibreMinimaGB: memory && Math.round(memory.lowest() / 2 ** 30 * 10) / 10 };
   if (failure) await writeFile(join(dir, "fallo.txt"), `${failure.stack ?? failure.message}\n`);
   await writeFile(join(dir, "summary.json"), JSON.stringify(result, null, 2));
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
@@ -1057,12 +1085,14 @@ try {
   if (!rehearsal) {
     [server, network] = await Promise.all([launchServer(), startNetwork()]);
     memory = watchMemory((free) => {
-      for (const w of workers) w.game?.child.kill();
+      for (const game of [watcher, ...workers.map((w) => w.game)]) game?.child.kill();
       cancel(new Error(`freno de memoria: quedan ${(free / 2 ** 30).toFixed(1)} GB libres`));
     });
     await network.apply(PROFILE);
     await prepareWorld(server.rcon, [terrain]);
     await rcon(`setworldspawn ${terrain.box.min.x + 8} ${TOP_Y + 1} -40`);
+    // Antes que los workers, para verlos desde el principio.
+    if (watching) await Promise.race([startWatcher(), interrupted]);
     await Promise.race([Promise.all(workers.map(async (w) => {
       await configureClient(w.gameDir);
       if (startup) await writeWorkerFile(w);
@@ -1083,6 +1113,7 @@ try {
   await writeFile(join(session, "summary.json"), JSON.stringify({ valida: false, motivos: [(error as Error).message] }, null, 2));
 } finally {
   memory?.stop();
+  (watcher as ManagedProcess | null)?.child.kill();
   for (const w of workers) w.channel.send({ type: "quit" });
   // Con `--arranque` no hay a quién pedirle que cierre.
   await Promise.all(workers.map((w) => w.game && waitForExit(w.game, startup ? 0 : 60_000)));
