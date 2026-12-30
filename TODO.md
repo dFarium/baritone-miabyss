@@ -10,15 +10,16 @@ Mapa de ruta del proyecto. Se actualiza sobre la marcha; «Ahora» es lo que est
 
 Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/resultados/2026-12-29-tiempos-del-worker.md). El orden es una propuesta; lo decide el usuario.
 
-**En curso:** la grabación completa ([docs/20](docs/20-grabacion.md)). Después, simulador de la recogida final.
+**En curso:** simulador ([docs/21](docs/21-simulador.md)), etapa de física: mover, recoger y picar. La grabación completa ya funciona ([prueba](docs/resultados/2026-12-30-prueba-de-la-grabacion.md)).
 
 | Prioridad | Tarea | Estado | Pasos o dato |
 |---|---|---|---|
 | — | Traza fina, resumen por estado y medición de 2 y 8 workers | [x] | |
 | — | Paredes sin pausas, hueco por hueco | [x] | 44 → 19 s por worker |
-| 0 | Grabación completa ([docs/20](docs/20-grabacion.md)) | [~] | 1. Mod · 2. Servidor · 3. Reparto · 4. Comprobación automática · 5. Corrida de prueba con 2 workers y coste de grabar |
-| 0 | Simulador fuera del juego ([docs/21](docs/21-simulador.md)) | [ ] | 1. Mover, recoger y picar (recogida final), a menos de un 10 % de lo real · 2. Paredes y carriles con muchas semillas · 3. Lag variable · 4. Hambre y depósito · 5. Varios workers. Meta: 5 s o menos por corrida |
+| 0 | Grabación completa ([docs/20](docs/20-grabacion.md)) | [~] | Probada: 5 de 6 comprobaciones, 0,16 ms por tick. Falta anotar la durabilidad de los picos sin usar |
+| 0 | Simulador fuera del juego ([docs/21](docs/21-simulador.md)) | [~] | 1. Mover, recoger y picar (recogida final), a menos de un 10 % de lo real · 2. Paredes y carriles con muchas semillas · 3. Lag variable · 4. Hambre y depósito · 5. Varios workers. Meta: 5 s o menos por corrida |
 | 1 | Recogida final de objetos | [ ] | Con el simulador. Subió de 11 a 22 s por worker. Mejorar el orden, medir con 2 workers y 4 sectores |
+| 1 | Objetos bloqueados a fin de carril | [ ] | Hasta 5 s por objeto; un atasco de 18 s. No ir si el camino recto está bloqueado |
 | 2 | Picar al cambiar de carril | [~] | Programado, pero `mueve-carril` no bajó (4,6 → 6 s). Averiguar la causa |
 | 3 | Estación de lava con 8 workers | [ ] | `depo-lava`: hasta 103 s en un worker. Averiguar la causa |
 | 4 | Mochilas que no ahorran viajes | [ ] | 4 viajes para 4 sectores; por esto el banco descarta las corridas |

@@ -146,12 +146,13 @@ Un fallo marca la grabación como incompleta y dice qué falta. No invalida la c
 
 ## Estado
 
-Diseño del 2026-12-29. **Nada probado aún con servidor ni juego.**
+Diseño del 2026-12-29. Probada en el juego con 2 workers: pasa 5 de 6 comprobaciones y cuesta 0,16 ms por tick ([resultado](resultados/2026-12-30-prueba-de-la-grabacion.md)).
 
 - [x] Servidor (`bench-probe`): órdenes `bench zona`, `bench prepara` (copia la zona por porciones antes de empezar) y `bench fin-grabacion`.
 - [x] Reparto: tabla `dispatch_log`, migración `Reparto`.
 - [x] Banco: lector (`bench/src/recording.ts`), `npm run comprueba-grabacion` y `--sin-grabacion`.
-- [ ] Mod: en curso.
-- [ ] Corrida de prueba y coste de grabar.
+- [x] Mod.
+- [x] Corrida de prueba y coste de grabar.
+- [ ] Durabilidad de los picos sin usar: no se anota y hace fallar la comprobación 3.
 
 Por confirmar en el juego: el barrido mira 2.000 bloques por tick, unos 8,5 s por vuelta en un área de 4 × 4 sectores (cálculo); los vecinos de cada rotura, donde salen las vetas, se miran en el mismo tick.
