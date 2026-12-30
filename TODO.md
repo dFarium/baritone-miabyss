@@ -24,7 +24,7 @@ Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/re
 | 1 | Objetos bloqueados a fin de carril | [ ] | Hasta 5 s por objeto; un atasco de 18 s. No ir si el camino recto está bloqueado |
 | 2 | Picar al cambiar de carril | [~] | Programado, pero `mueve-carril` no bajó (4,6 → 6 s). Averiguar la causa |
 | 3 | Estación de lava con 8 workers | [ ] | `depo-lava`: hasta 103 s en un worker. Averiguar la causa |
-| 4 | Mochilas que no ahorran viajes | [ ] | 4 viajes para 4 sectores; por esto el banco descarta las corridas |
+| 4 | Mochilas que no ahorran viajes | [~] | **Causa confirmada:** los workers empiezan sin pan y sin comida es obligatorio ir al depósito (2 viajes); los otros 2 son el vaciado final. Falta que la prueba les dé pan al empezar: quedarían 2 viajes para 4 sectores (cálculo) |
 | 5 | Entregas de repaso de más con 8 workers | [ ] | 7 de más y una excavación repetida |
 | 6 | Picar durante los viajes con Baritone | [ ] | `mueve-sector`: suele haber un bloque al alcance |
 | 6 | Buscador de caminos propio en lugar de Baritone | [~] | Aceptado por el usuario si funciona en todas las situaciones del worker. El mismo en el simulador y en el juego. Baritone sigue por defecto hasta probarlo |
