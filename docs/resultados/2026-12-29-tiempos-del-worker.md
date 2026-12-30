@@ -8,7 +8,7 @@ Configuración: `--ports=100 --deposito=3 --paredes --picos=2 --cuota=1500 --cuo
 |---|---|---|
 | 2 workers, 2 × 2, código `810d708` | `2026-12-30-01-35-13-…` | [antes, 2](2026-12-29-perfil-2-workers-antes.md) |
 | 8 workers, 4 × 4, código `810d708`, con `--mirar` | `2026-12-30-01-42-32-…` | [antes, 8](2026-12-29-perfil-8-workers-antes.md) |
-| 2 workers, 2 × 2, código `757af2a` (cambios) | en curso | pendiente |
+| 2 workers, 2 × 2, código `757af2a` (cambios) | `2026-12-30-01-59-54-…` | [después, 2](2026-12-29-perfil-2-workers-despues.md) |
 
 ## Resultado medido, antes de los cambios
 
@@ -35,6 +35,28 @@ Las dos corridas las descartó el banco:
 - 2 workers: 4 viajes para 4 sectores, las mochilas no ahorraron ninguno.
 - 8 workers: lo mismo (16 y 16), 7 entregas de más y un repaso que obligó a excavar otra vez.
 
+## Después de los cambios (2 workers, 2 × 2)
+
+Segundos por worker, dos sectores cada uno. Una corrida de cada una: diferencias de 1 o 2 s pueden ser azar.
+
+| | Antes | Después |
+|---|---|---|
+| Total por worker | 285 | 271 |
+| Bloques/s de los dos | 19,9 | 21,5 |
+| Paredes | 44,1 | 18,9 |
+| de ellos, `pared-espera` | 16,2 | 0,8 |
+| Por mineral sacado o hueco tapado | 2,01 | 0,51 |
+| Objetos | 22,6 | 30,2 |
+| de ellos, `objeto-final-camino` | 10,6 | 21,8 |
+| `objeto-camino` | 9,1 | 5,1 |
+| `mueve-carril` | 4,6 | 6,0 |
+
+- Salieron más minerales de pared que antes (39 parches frente a 21): las vetas son al azar.
+- Sin restos en el suelo, sin roturas fuera del área, sin casillas inalcanzables (antes, 4) y sin sectores rehechos.
+- Parte de la recogida de las paredes pasó al repaso final. Paredes y objetos juntos: 66,7 → 49,1 s.
+- Picar de camino ayudó al ir a por objetos, pero no en `mueve-carril`: el 76 % de las muestras aún tenía un bloque al alcance. Causa sin averiguar.
+- La descartó el banco solo por las mochilas (4 viajes para 4 sectores), igual que la de antes.
+
 ## Decisiones del usuario
 
 - Paredes en versión optimista: sin esperar al servidor; si algo se deshace, se rehace.
@@ -46,6 +68,8 @@ Los cambios están en la rama `paredes-sin-pausas` ([docs/11](../11-paredes.md),
 
 ## Pendiente
 
+- `objeto-final-camino` subió a 21,8 s: ahora es el mayor gasto fuera de picar. Mejorar el orden de la recogida final.
+- `mueve-carril`: por qué no se pica lo que está al alcance.
 - `depo-lava` con 8 workers: averiguar por qué se espera tanto.
 - Por qué las mochilas no ahorran viajes en estas corridas.
 - Entregas de repaso de más y el repaso que obligó a excavar otra vez.

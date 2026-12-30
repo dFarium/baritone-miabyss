@@ -271,7 +271,9 @@ Mediciones, decisiones y pendientes: [tiempos del worker](docs/resultados/2026-1
 
 - [x] Traza fina, resumen por estado, coste por tarea y elecciones.
 - [x] Medir 2 y 8 workers antes de los cambios.
-- [ ] Paredes sin pausas, hueco por hueco, y picar de camino: programado en la rama `paredes-sin-pausas`; falta comparar en el juego.
+- [x] Paredes sin pausas, hueco por hueco, y picar de camino: 285 → 271 s por worker, paredes de 44 a 19 s.
+- [ ] Recogida final de objetos: subió de 11 a 22 s por worker.
+- [ ] Cambio de carril: no pica lo que tiene al alcance.
 - [ ] Esperas en la estación de lava con 8 workers (`depo-lava`).
 - [ ] Mochilas que no ahorran viajes; entregas de repaso de más.
 - [ ] Picar durante los viajes con Baritone.
