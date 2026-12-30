@@ -114,6 +114,8 @@ final class LaneController implements Controller {
 	/** Tope de espera ante un hueco en el suelo, desde cuándo se espera y el último tick que se vio. */
 	private final int GAP_TICKS;
 	private int gapSince, gapAt = -10;
+	/** Ticks metido en un hueco de un bloque del suelo; el último salto para salir y a qué altura iba. */
+	private int sunk, jumpedAt = -100, jumpedTo;
 	private final Area area;
 	private int slice;
 	/** −1 mientras baja a la pasada. */
@@ -422,6 +424,7 @@ final class LaneController implements Controller {
 		passed = false;
 		Walker.stop(mc);
 		if (Trace.on()) Trace.state(baseState(player));
+		if (climbOut(mc)) return;
 		if (grounded < GROUNDED_TICKS) {
 			// Una ruta en marcha sigue en el aire: sin teclas, un salto a un escalón cae donde empezó.
 			if (mc.route().active()) mc.route().follow();
@@ -564,7 +567,44 @@ final class LaneController implements Controller {
 				&& Math.abs(player.getX() - target.entryX()) < 0.8 && Math.abs(player.getZ() - target.entryZ()) < 0.8;
 			if (!inPit) level = slices.get(slice - 1).floorY();
 		}
-		if (player.getY() < level - 0.01) throw new IllegalStateException("Cayó bajo el suelo de su pasada (y = " + level + ")");
+		if (player.getY() >= level - 0.01) {
+			sunk = 0;
+			return;
+		}
+		// Un bloque es un hueco que alguien iba a tapar: se sale de un salto. Más hondo, o sin poder salir, se para.
+		if (player.getY() < level - 1.01 || ++sunk > GAP_TICKS) {
+			throw new IllegalStateException("Cayó bajo el suelo de su pasada (y = " + level + ")");
+		}
+		if (sunk == 1) {
+			BenchClient.LOGGER.info("Metió el pie en un hueco del suelo en {} {} (sector {}, tramo {}, tick {})", player.getX(), player.getZ(),
+				slice, segment, tick);
+		}
+	}
+
+	/** Desde un hueco de un bloque, salta a la casilla de al lado que lo permita. False si no está en uno. */
+	private boolean climbOut(Game mc) {
+		// Una ruta en marcha ya sabe subir un escalón.
+		if (sunk == 0 || mc.route().active()) return false;
+		Game.Body player = mc.player();
+		Trace.state(Trace.Do.ESPERA_OTRO);
+		Walker.stop(mc);
+		int level = Mth.floor(player.getY() + 0.01) + (player.onGround() ? 1 : 0);
+		if (!player.onGround() && tick - jumpedAt > 20) return true;
+		BlockPos foot = BlockPos.containing(player.getX(), player.onGround() ? level : jumpedTo, player.getZ());
+		BlockPos best = null;
+		for (net.minecraft.core.Direction side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+			BlockPos next = foot.relative(side);
+			if (empty(mc, next.below()) || !empty(mc, next) || !empty(mc, next.above())) continue;
+			if (best == null || Vec3.atCenterOf(next).distanceToSqr(player.position()) < Vec3.atCenterOf(best).distanceToSqr(player.position())) best = next;
+		}
+		if (best == null) return true;
+		Walker.towards(mc, best.getX() + 0.5, best.getZ() + 0.5);
+		if (player.onGround()) {
+			Walker.jump(mc);
+			jumpedAt = tick;
+			jumpedTo = level;
+		}
+		return true;
 	}
 
 	/**
