@@ -1,8 +1,8 @@
 package dev.benchclient.sim.dispatch;
 
 import com.google.gson.JsonObject;
-import dev.benchclient.core.AssignedWork;
 import dev.benchclient.core.Link;
+import dev.benchclient.core.Uplink;
 import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.Set;
@@ -12,7 +12,7 @@ import java.util.function.LongSupplier;
  * El enlace del worker sin red: `AssignedWork` habla con él como con `Link`. Cada mensaje llega `delayMs` después y la
  * respuesta tarda otro tanto. No simula cortes ni reintentos.
  */
-public final class LocalLink implements AssignedWork.Port {
+public final class LocalLink implements Uplink {
 	private record Out(long at, long seq, String type, JsonObject body, Long assignment, Integer generation) {}
 
 	private record In(long at, Link.Event event, Long confirms) {}
@@ -38,6 +38,20 @@ public final class LocalLink implements AssignedWork.Port {
 	}
 
 	@Override
+	public void start() {
+	}
+
+	/** El reparto no decide nada con el estado del jugador: no viaja. */
+	@Override
+	public void status(JsonObject value) {
+	}
+
+	@Override
+	public void close() {
+		hub.disconnect(worker);
+	}
+
+	@Override
 	public void send(String type, JsonObject body, Long assignment, Integer generation) {
 		out.add(new Out(clock.getAsLong(), ++seq, type, body, assignment, generation));
 	}
@@ -57,7 +71,7 @@ public final class LocalLink implements AssignedWork.Port {
 		in.add(new In(clock.getAsLong() + delayMs, event, confirms));
 	}
 
-	/** El siguiente suceso que ya llegó, o null. */
+	@Override
 	public Link.Event poll() {
 		while (!in.isEmpty() && in.peek().at() <= clock.getAsLong()) {
 			In next = in.poll();
