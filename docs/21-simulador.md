@@ -68,6 +68,18 @@ Así se distingue si una heurística es mejor o si le tocó mineral más fácil.
 - Conjuntos separados: uno para optimizar y otro, que no se toca, para confirmar.
 - Los peores mapas se guardan como casos fijos de prueba.
 
+## Primera tanda grande (pedida por el usuario, 2026-12-30)
+
+Solo cuando la paridad esté completa y comprobada, y si la velocidad lo permite.
+
+- **Duración:** 1 hora como máximo, en paralelo, dejando CPU libre para usar el PC.
+- **Tamaño:** 1 GB como máximo en total, comprimido. El programa lleva la cuenta y para al llegar.
+- **Antes:** una prueba de 1 minuto para medir mapas por segundo y bytes por mapa, y con eso fijar cuántos mapas entran.
+- **De cada mapa:** semilla, configuración, versión del código, tiempo total y por estado, bloques, objetos perdidos, y cada mineral con su posición y su coste.
+- **Tick a tick:** solo los peores mapas y una muestra pequeña al azar. Cualquier otro se repite desde su semilla.
+- **Reparto:** la mayoría para optimizar; un conjunto aparte, que no se mira, para confirmar.
+- El dataset no va al repositorio: solo el resumen y cómo rehacerlo.
+
 ## Cuándo se puede confiar en él
 
 1. Con la heurística actual y las vetas grabadas, reproduce los tiempos reales con menos de un 10 % de diferencia, en total y por estado.
