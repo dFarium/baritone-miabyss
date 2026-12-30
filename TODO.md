@@ -1,10 +1,28 @@
 # TODO: Distributed Mining Orchestrator
 
-Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión: 2026-12-24.
+Mapa de ruta del proyecto. Se actualiza sobre la marcha; «Ahora» es lo que está en curso.
 
 - La referencia de alcance es [docs/00-prompt-inicial.md](docs/00-prompt-inicial.md); `§n` indica su sección. Si esto la contradice, manda la especificación, salvo en los [cambios acordados](#cambios-acordados-respecto-a-la-especificación).
 - Lo que el usuario ya respondió está en [docs/05-contexto-operativo.md](docs/05-contexto-operativo.md).
 - `[x]` hecho y comprobado · `[~]` empezado o sin probar · `[ ]` pendiente · 👤 depende del usuario.
+
+## Ahora: optimizar el worker
+
+Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/resultados/2026-12-29-tiempos-del-worker.md). El orden es una propuesta; lo decide el usuario.
+
+**Siguiente paso:** la recogida final de objetos.
+
+| Prioridad | Tarea | Estado | Pasos o dato |
+|---|---|---|---|
+| — | Traza fina, resumen por estado y medición de 2 y 8 workers | [x] | |
+| — | Paredes sin pausas, hueco por hueco | [x] | 44 → 19 s por worker |
+| 1 | Recogida final de objetos | [ ] | Subió de 11 a 22 s por worker. Mejorar el orden, medir con 2 workers y 4 sectores |
+| 2 | Picar al cambiar de carril | [~] | Programado, pero `mueve-carril` no bajó (4,6 → 6 s). Averiguar la causa |
+| 3 | Estación de lava con 8 workers | [ ] | `depo-lava`: hasta 103 s en un worker. Averiguar la causa |
+| 4 | Mochilas que no ahorran viajes | [ ] | 4 viajes para 4 sectores; por esto el banco descarta las corridas |
+| 5 | Entregas de repaso de más con 8 workers | [ ] | 7 de más y una excavación repetida |
+| 6 | Picar durante los viajes con Baritone | [ ] | `mueve-sector`: suele haber un bloque al alcance |
+| Aparcado | Reparto por tramos | [~] | Rama local `reparto-por-tramos`, sin compilar ni probar. `espera-cuarto` es el 30 % del tiempo con 8 workers |
 
 ## Dónde estamos
 
@@ -17,7 +35,7 @@ Mapa de ruta del proyecto. Se actualiza al cerrar cada tarea. Última revisión:
 | 3 | Mod de diagnóstico pasivo | 2 | Hecha |
 | **4** | **Benchmark** | 3 | **En curso** |
 | 5 | Decisión de controlador ([ADR](docs/06-adr-controlador.md)) | 3 | Hecha |
-| 6 | Worker individual | 4 | Pendiente |
+| 6 | Worker individual | 4 | Funciones hechas y probadas; en optimización |
 | 7 | Orquestador | 5 | En curso: servidor y mod conectados y probados en el juego |
 | 8 | Dashboard | 6 | Primera versión hecha, con workers simulados |
 | 9 | Validación | 7 | Pendiente |
@@ -264,20 +282,6 @@ Nada automatizado se conecta al servidor de Mine in Abyss hasta completar los tr
 - [ ] Reunir pociones, mochilas y picos: el servidor empieza de cero.
 - [ ] Comprobar la versión del servidor: 1.21.11 o 26.3.
 - [ ] Empezar con un solo worker vigilado e ir sumando.
-
-## Optimización del worker (en curso, 2026-12-29)
-
-Mediciones, decisiones y pendientes: [tiempos del worker](docs/resultados/2026-12-29-tiempos-del-worker.md).
-
-- [x] Traza fina, resumen por estado, coste por tarea y elecciones.
-- [x] Medir 2 y 8 workers antes de los cambios.
-- [x] Paredes sin pausas, hueco por hueco, y picar de camino: 285 → 271 s por worker, paredes de 44 a 19 s.
-- [ ] Recogida final de objetos: subió de 11 a 22 s por worker.
-- [ ] Cambio de carril: no pica lo que tiene al alcance.
-- [ ] Esperas en la estación de lava con 8 workers (`depo-lava`).
-- [ ] Mochilas que no ahorran viajes; entregas de repaso de más.
-- [ ] Picar durante los viajes con Baritone.
-- [ ] Reparto por tramos (rama `reparto-por-tramos`, sin compilar ni probar): aparcado por el usuario.
 
 ## Números de referencia
 

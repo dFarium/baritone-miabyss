@@ -6,6 +6,8 @@ Respuestas del usuario del 2026-12-23. **Leer antes de hacerle preguntas: nada d
 - El staff de Mine in Abyss le aprobó usar la herramienta una sola vez, para completar el área que van a limpiar. Condición: no sobrecargar el servidor.
 - El usuario entiende que se refieren a no saturar la conexión con paquetes de cliente (interpretación suya).
 - Las pruebas se hacen en local. También mencionó un clon propio con la misma configuración para jugar con amigos.
+- Destino final (aclarado el 2026-12-23): un servidor propio, clon de Mine in Abyss con la misma configuración pública. El permiso del staff para el servidor público es aparte y de una sola vez.
+- **Versión** (2026-12-23): el servidor real corre Cartridge 1.21.11 y el usuario espera que pase a 26.3. Se desarrolla para 26.3; en su instancia, `mining-probe` va en 1.21.11 mientras el servidor no cambie.
 - El servidor real se reinicia en enero de 2027: empezará de cero, sin pociones, mochilas ni picos.
 
 ## Área
@@ -47,6 +49,9 @@ Respuestas del usuario del 2026-12-23. **Leer antes de hacerle preguntas: nada d
 - Para acelerar las pruebas se pueden abrir varias instancias de Minecraft a la vez: su PC lo soporta.
 - Guardar resultados parciales mientras avanzan las pruebas, si cuesta poco (pedido del 2026-12-24).
 - Probar en áreas acotadas. El piso real de 128 × 128 se deja para las pruebas de punta a punta de la solución completa (2026-12-24).
+
+- **Guardar anotaciones, resultados y pendientes en el repositorio al momento** (2026-12-29): entre compactaciones del chat se pierden.
+- **Optimizar el worker** (2026-12-29): menos viaje y más acciones mientras viaja; actuar sin esperar la confirmación del servidor y rehacer lo que falle. La orquestación queda aparte por ahora.
 
 ## Economía del servidor
 - Es de tipo RPG: los materiales se farmean o se comercian.
