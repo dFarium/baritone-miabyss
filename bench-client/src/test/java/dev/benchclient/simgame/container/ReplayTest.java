@@ -211,7 +211,16 @@ class ReplayTest {
 				int start = opens.get(w);
 				int next = w + 1 < opens.size() ? opens.get(w + 1) : last + 20;
 				for (var entry : ((TreeMap<Integer, List<JsonObject>>) ticks).subMap(done + 1, true, start, false).values()) entry.forEach(this::record);
+				// Lo que quedó en vuelo de la visita anterior llega antes de recopiar.
+				for (int t = Math.max(done + 1, start - 8); t < start; t++) {
+					server.tick(t);
+					client.tick(t);
+				}
 				resync();
+				for (int t = Math.max(done + 1, start - 4); t < start; t++) {
+					server.tick(t);
+					client.tick(t);
+				}
 				int stop = next - 1;
 				for (var entry : ((TreeMap<Integer, List<JsonObject>>) ticks).subMap(start, true, next - 1, true).entrySet()) {
 					if (entry.getValue().stream().anyMatch(l -> l.get("k").getAsString().equals("a") && l.get("accion").getAsString().equals("cerrar"))) {
@@ -299,6 +308,68 @@ class ReplayTest {
 			out.printf("TOTAL visitas=%d ticks=%d distintos=%d (a ±1: %d) invFinalOk=%d contFinalOk=%d casillasResincronizadas=%d%n",
 				total[0], total[1], total[2], total[3], total[4], total[5], resynced);
 			out.println("ticks de abrir a ver (100+ = mochila): " + delays);
+			loose("THROW");
+			loose("SWAP");
+		}
+
+		/** Los clics sin ventana: se parte de lo grabado y se comparan las casillas que cambian durante una ida y vuelta. */
+		private void loose(String mode) {
+			java.util.Arrays.fill(recorded, "");
+			int clicks = 0, compared = 0, wrong = 0, last = -100;
+			for (var entry : ((TreeMap<Integer, List<JsonObject>>) ticks).entrySet()) {
+				int t = entry.getKey();
+				List<JsonObject> now = entry.getValue().stream().filter(a -> a.get("k").getAsString().equals("a")
+					&& a.get("accion").getAsString().equals("clic") && a.get("ventana").getAsInt() == 0 && a.get("modo").getAsString().equals(mode)).toList();
+				if (!now.isEmpty() && t > last + 8) {
+					client.closeContainer();
+					resync();
+					String[] start = recorded.clone();
+					// Lo que provoca la recopia llega antes del clic.
+					for (int tick = t - 8; tick < t; tick++) {
+						server.tick(tick);
+						client.tick(tick);
+					}
+					var sim = new TreeMap<Integer, String[]>();
+					var real = new TreeMap<Integer, String[]>();
+					for (int tick = t; tick <= t + 8; tick++) {
+						ticks.getOrDefault(tick, List.of()).forEach(this::record);
+						server.tick(tick);
+						client.tick(tick);
+						for (JsonObject a : ticks.getOrDefault(tick, List.of())) {
+							if (!a.get("k").getAsString().equals("a") || !a.get("accion").getAsString().equals("clic")
+									|| !a.get("modo").getAsString().equals(mode)) continue;
+							clicks++;
+							client.handleContainerInput(0, a.get("casilla").getAsInt(), a.get("boton").getAsInt(), ContainerInput.valueOf(mode));
+						}
+						sim.put(tick, simInventory().split(",", -1));
+						real.put(tick, recorded.clone());
+					}
+					// Solo las casillas de los clics: lo recogido del suelo en esos ticks no se repite aquí.
+					java.util.Set<Integer> slots = new java.util.TreeSet<>();
+					for (int tick = t; tick <= t + 8; tick++) {
+						for (JsonObject a : ticks.getOrDefault(tick, List.of())) {
+							if (!a.get("k").getAsString().equals("a") || !a.get("accion").getAsString().equals("clic")) continue;
+							int slot = a.get("casilla").getAsInt();
+							slots.add(slot >= 36 ? slot - 36 : slot);
+							if (mode.equals("SWAP")) slots.add(a.get("boton").getAsInt());
+						}
+					}
+					for (int tick = t; tick <= t + 8; tick++) {
+						for (int slot : slots) {
+							compared++;
+							if (!sim.get(tick)[slot].equals(real.get(tick)[slot])) {
+								wrong++;
+								out.println("    " + mode + " t=" + tick + " casilla " + slot + " antes=" + start[slot] + " sim=" + sim.get(tick)[slot]
+									+ " grab=" + real.get(tick)[slot]);
+							}
+						}
+					}
+					last = t;
+				} else if (t > last + 8) {
+					entry.getValue().forEach(this::record);
+				}
+			}
+			out.println(mode + " sin ventana: clics=" + clicks + " casillas-tick=" + compared + " distintas=" + wrong);
 		}
 
 		private boolean abreEn(int tick) {

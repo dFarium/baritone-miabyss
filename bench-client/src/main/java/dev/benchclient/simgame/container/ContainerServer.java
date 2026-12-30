@@ -2,6 +2,7 @@ package dev.benchclient.simgame.container;
 
 import dev.benchclient.core.Compact;
 import dev.benchclient.sim.DelayLine;
+import dev.benchclient.simgame.VanillaData;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -64,6 +65,19 @@ public final class ContainerServer {
 			down = new DelayLine<>(downTicks);
 		}
 
+		/** Al empezar, los dos lados llevan lo mismo: el servidor copia el del cliente y lo da por sabido. */
+		public void load(Inventory client) {
+			for (int i = 0; i < 36; i++) {
+				inventory.setItem(i, client.getItem(i).copy());
+				knownInventory[i] = client.getItem(i).copy();
+			}
+		}
+
+		/** Vuelve a mandar una casilla: el cliente predijo algo que no ocurrió. */
+		public void resend(int slot) {
+			knownInventory[slot] = null;
+		}
+
 		/** El inventario real, para prepararlo y comprobarlo. */
 		public Inventory inventory() {
 			return inventory;
@@ -82,7 +96,7 @@ public final class ContainerServer {
 	private long now;
 
 	public ContainerServer() {
-		GameData.start();
+		VanillaData.start();
 	}
 
 	/** `upTicks` y `downTicks`: lo que tarda en llegar cada sentido; su suma es la ida y vuelta. */
@@ -102,6 +116,11 @@ public final class ContainerServer {
 	}
 
 	/** Lo que alguien suelta al mundo: tirado con un clic o sin sitio al cerrar. La física la pone quien lo reciba. */
+	/** Hay un cofre o una mesa en esa casilla. */
+	public boolean container(BlockPos pos) {
+		return chests.containsKey(pos) || tables.contains(pos);
+	}
+
 	public void onDrop(BiConsumer<String, ItemStack> action) {
 		dropped = action;
 	}
@@ -217,13 +236,25 @@ public final class ContainerServer {
 			do {
 				Menus.click(menu, user.inventory, click.slot(), click.button(), click.input(), item -> dropped.accept(user.name, item));
 			} while (click.input() == ContainerInput.QUICK_MOVE && menu instanceof Menus.Table table && click.slot() == Menus.RESULT
-				&& recompute(table));
-			later(() -> save(user));
+				&& refill(user, table));
+			later(() -> {
+				if (user.pack == null) return;
+				save(user);
+				// `saveShulker` termina en `updateInventory`: la ventana entera, con otro número de estado.
+				sendAll(user);
+			});
 		}
 		// El servidor anota lo que el cliente dice tener: solo corregirá lo que no coincida.
 		click.predicted().forEach((slot, item) -> known(user, menu.getSlot(slot), item));
 		user.knownCarried = click.carried();
+		// `handleContainerClick`: con el número de estado atrasado se reenvía todo (`broadcastFullState`).
 		if (stale) sendAll(user);
+	}
+
+	private boolean refill(User user, Menus.Table table) {
+		boolean more = recompute(table);
+		result(user, table);
+		return more;
 	}
 
 	/** Las reglas de ShulkerPacks antes de un clic. False si el plugin lo cancela. */
@@ -289,6 +320,14 @@ public final class ContainerServer {
 			table.getSlot(cell).set(placed);
 		}
 		recompute(table);
+		result(user, table);
+	}
+
+	/** `slotChangedCraftingGrid`: el resultado sale en su propio paquete en cuanto cambia la cuadrícula. */
+	private void result(User user, Menus.Table table) {
+		ItemStack item = table.getSlot(Menus.RESULT).getItem().copy();
+		known(user, table.getSlot(Menus.RESULT), item);
+		user.down.send(now, new Wire.SetSlot(table.containerId, ++user.state, Menus.RESULT, item.copy()));
 	}
 
 	/** El resultado según la cuadrícula; solo existen las recetas de 9 en 9 de `Compact`. */
@@ -302,8 +341,9 @@ public final class ContainerServer {
 	}
 
 	private static boolean usable(ItemStack item, String material) {
-		// Con nombre u otros datos, la receta no lo toma.
-		return !item.isEmpty() && item.getComponentsPatch().isEmpty() && item.typeHolder().getRegisteredName().equals(material);
+		// `Inventory.isUsableForCrafting`: ni gastado, ni encantado, ni con nombre.
+		return !item.isEmpty() && !item.isDamaged() && !item.isEnchanted() && !item.has(DataComponents.CUSTOM_NAME)
+			&& item.typeHolder().getRegisteredName().equals(material);
 	}
 
 	private static String material(String block) {
@@ -336,7 +376,7 @@ public final class ContainerServer {
 	private void broadcast(User user) {
 		for (Slot slot : user.menu.slots) {
 			ItemStack known = slot.container == user.inventory ? user.knownInventory[slot.getContainerSlot()] : user.knownTop[slot.index];
-			if (ItemStack.matches(known, slot.getItem())) continue;
+			if (known != null && ItemStack.matches(known, slot.getItem())) continue;
 			ItemStack item = slot.getItem().copy();
 			known(user, slot, item);
 			user.down.send(now, new Wire.SetSlot(user.menu.containerId, ++user.state, slot.index, item.copy()));

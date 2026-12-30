@@ -1,5 +1,6 @@
 package dev.benchclient.simgame.container;
 
+import dev.benchclient.simgame.VanillaData;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -11,7 +12,7 @@ public final class Items {
 	private Items() {}
 
 	public static ItemStack stack(String id, int count) {
-		GameData.start();
+		VanillaData.start();
 		return new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse(id)), count);
 	}
 

@@ -27,7 +27,7 @@ class ContainerTest {
 
 	@BeforeAll
 	static void start() {
-		GameData.start();
+		dev.benchclient.simgame.VanillaData.start();
 	}
 
 	/** Un jugador con sus dos lados. */
