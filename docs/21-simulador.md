@@ -68,6 +68,24 @@ Así se distingue si una heurística es mejor o si le tocó mineral más fácil.
 - Conjuntos separados: uno para optimizar y otro, que no se toca, para confirmar.
 - Los peores mapas se guardan como casos fijos de prueba.
 
+## Parámetros sin recompilar (pedido por el usuario, 2026-12-30)
+
+Todo valor que decide el comportamiento del worker se cambia desde un archivo, sin recompilar, para poder probar muchas variantes de una actividad.
+
+| Tipo | Ejemplos | ¿Se cambia? |
+|---|---|---|
+| Ajuste del worker | Distancias, esperas, topes, pesos y criterio de cada heurística | Sí, con nombre, valor por defecto y rango válido |
+| Escenario | Lag, encantamientos, Haste, tamaño del sector, cantidad de workers | Sí |
+| Regla del juego | Gravedad, dureza, alcance | No: cambiarla da resultados falsos |
+| Límite del proyecto | Una rotura por tick, paquetes de un jugador normal | No |
+
+- Los valores por defecto son los actuales: sin archivo, el worker se comporta igual.
+- El mismo archivo sirve en el simulador y en el juego. Un nombre desconocido o fuera de rango es un error, no se ignora.
+- Cada resultado guarda todos los valores usados.
+- Se puede barrer uno o varios parámetros y pedir qué se maximiza (bloques por segundo, mineral por minuto) o minimiza (tiempo de recogida, objetos perdidos), siempre sobre las mismas semillas y confirmando con el conjunto reservado.
+
+**Punto de partida de la minería (medido):** un worker solo picando carriles llegó a 19,07 bloques/s, un 95 % del máximo de 20 (una rotura por tick). En la última comparación, 2 workers hicieron 21,5 entre ambos, cerca de la mitad del máximo cada uno. La mayor parte de lo que falta está en lo que se hace sin picar.
+
 ## Primera tanda grande (pedida por el usuario, 2026-12-30)
 
 Solo cuando la paridad esté completa y comprobada, y si la velocidad lo permite.
