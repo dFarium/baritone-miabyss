@@ -62,3 +62,7 @@ Respuestas del usuario del 2026-12-23. **Leer antes de hacerle preguntas: nada d
 ## Todavía por definir (preguntar solo cuando toque)
 - Coordenadas del área, cuando exista el mapa nuevo.
 - La versión del servidor: 1.21.11 o 26.3.
+
+## Caminos (2026-12-29)
+
+El usuario eligió Baritone solo para ahorrar trabajo. Acepta un buscador propio **si funciona en todas las condiciones en que se va a encontrar el worker**. Hasta comprobarlo en el juego, Baritone sigue siendo el predeterminado.
