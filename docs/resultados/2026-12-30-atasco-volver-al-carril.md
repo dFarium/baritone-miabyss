@@ -39,4 +39,16 @@ En `simSector` con la grabación `02-29-15` y 20 semillas:
 
 El +19,6 % de W1 que no cuadraba era este mismo atasco: con el arreglo queda en +3,6 %.
 
-**Falta:** confirmarlo en el juego.
+## Resultado en el juego
+
+Dos corridas estándar con 2 workers y 4 sectores. Las grabaciones están completas (6 de 6 comprobaciones) y no quedaron restos.
+
+| | `14-13-57` | `14-22-04` |
+|---|---|---|
+| Bloques por segundo | 21,68 | 22,69 |
+| Tiempo | 238 s | 228 s |
+| Veces que evaluó un bloque que cortaba el paso, W1 y W2 | 3 y 6 | 6 y 6 |
+| Máximo de ticks andando sin moverse, W1 y W2 | 2 y 2 | 1 y 2 |
+| Avisos «Sin avanzar» | 0 | 0 |
+
+El banco descarta las dos porque no hay adoquín en los cofres: es la cuota que no cuenta lo de las mochilas, ya anotada en `TODO.md`. La segunda además no quemó nada, como corresponde si no se llega a llenar la cuota de adoquín (hipótesis, sin comprobar).
