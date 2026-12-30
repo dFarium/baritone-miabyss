@@ -486,6 +486,7 @@ async function runOnce(name: string): Promise<boolean> {
     }
     const started = await rcon(`bench start ${run}`);
     if (!started.startsWith("ok")) throw new Error(`bench start: ${started}`);
+    console.log(`Inicio: ${started}`);
   };
   if (!rehearsal) {
     // Con `--arranque` el mod graba en su carpeta de juego: que no quede nada de antes.

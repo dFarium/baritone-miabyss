@@ -418,7 +418,11 @@ final class LaneController implements Controller {
 		passed = false;
 		Walker.stop(mc);
 		if (Trace.on()) Trace.state(baseState(player));
-		if (grounded < GROUNDED_TICKS) return;
+		if (grounded < GROUNDED_TICKS) {
+			// Una ruta en marcha sigue en el aire: sin teclas, un salto a un escalón cae donde empezó.
+			if (mc.route().active()) mc.route().follow();
+			return;
+		}
 		if (inspect) {
 			inspectSector(mc);
 			return;

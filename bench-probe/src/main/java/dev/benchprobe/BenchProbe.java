@@ -8,13 +8,16 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.HashSet;
 import java.util.TreeMap;
 import java.util.UUID;
+import org.bukkit.Chunk;
 import org.bukkit.Location;
+import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.Chest;
@@ -22,6 +25,7 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventException;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -33,8 +37,11 @@ import org.bukkit.event.entity.EntityRemoveEvent;
 import org.bukkit.event.entity.ItemDespawnEvent;
 import org.bukkit.event.entity.ItemSpawnEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.RegisteredListener;
 import org.bukkit.plugin.java.JavaPlugin;
 
 /** La versión de los hechos según el servidor. Solo observa; todo ocurre en el hilo principal. */
@@ -86,7 +93,7 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 			run = new Run(args[1], getServer().getCurrentTick(), System.nanoTime(), new ArrayList<>(), new ArrayList<>(),
 				new TreeMap<>(), new HashSet<>(), new TreeMap<>(), new ArrayList<>(), new ArrayList<>(), new TreeMap<>(), new TreeMap<>(), new TreeMap<>());
 			sink = null;
-			sender.sendPlainMessage("ok");
+			sender.sendPlainMessage("ok, marcas de Orey borradas: " + clearMarks());
 			return true;
 		}
 		if (args.length == 7 && args[0].equals("zona")) {
@@ -117,6 +124,39 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 			return true;
 		}
 		return false;
+	}
+
+	/**
+	 * Orey guarda en el mapa qué casillas puso alguien, y en ellas no coloca mineral. Reponer el terreno con comandos no
+	 * las borra: los tapones de corridas anteriores dejaban las paredes con la mitad del mineral que les toca.
+	 */
+	private int clearMarks() {
+		Set<Chunk> chunks = new HashSet<>();
+		for (World world : getServer().getWorlds()) chunks.addAll(List.of(world.getLoadedChunks()));
+		int cleared = 0;
+		for (Chunk chunk : chunks) {
+			var data = chunk.getPersistentDataContainer();
+			boolean marked = false;
+			for (NamespacedKey key : Set.copyOf(data.getKeys())) {
+				if (!key.getNamespace().equals("orey") || !key.getKey().startsWith("placed_")) continue;
+				byte[] bits = data.get(key, PersistentDataType.BYTE_ARRAY);
+				if (bits != null) cleared += BitSet.valueOf(bits).cardinality();
+				data.remove(key);
+				marked = true;
+			}
+			if (!marked) continue;
+			// Orey tiene una copia en memoria, que solo suelta al descargarse el trozo.
+			for (RegisteredListener listener : ChunkUnloadEvent.getHandlerList().getRegisteredListeners()) {
+				if (!listener.getPlugin().getName().equalsIgnoreCase("orey")) continue;
+				try {
+					listener.callEvent(new ChunkUnloadEvent(chunk, false));
+				} catch (EventException error) {
+					throw new IllegalStateException("Orey no soltó sus marcas", error);
+				}
+			}
+		}
+		getSLF4JLogger().info("Marcas de Orey borradas: {}", cleared);
+		return cleared;
 	}
 
 	private String addZone(String[] args) {
