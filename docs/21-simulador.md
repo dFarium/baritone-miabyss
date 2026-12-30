@@ -39,13 +39,23 @@ Una corrida de 5 minutos son 6.000 ticks.
 
 La primera es el mínimo; la tercera hace cómodas las tandas grandes. Con varios workers cuesta más. Si no alcanza, antes de simplificar reglas se mide qué gasta (se espera que sean los rayos y las búsquedas de bloques). Saltar tramos sin decisiones queda como último recurso y se valida contra el tick a tick.
 
-## Vetas por posición (opción A, elegida por el usuario)
+## Vetas por posición
 
-Hoy Orey sortea en cada rotura, cerca de un 3 %, y la veta reemplaza bloques vecinos: dos corridas nunca son iguales. Aquí el azar sale de `semilla + coordenadas del bloque roto`:
+**Corregido el 2026-12-30.** El usuario eligió la opción A (la veta sale recortada si faltan vecinos) porque se creía que el servidor hacía eso. No es así: comprobado en el código de Orey y en la grabación. Se sigue lo que hace el servidor; la forma recortada queda como opción (`vetas.crecimiento=FIXED_SHAPE`).
 
-- si da premio, qué mineral, de qué tamaño y en qué orden de vecinos crece;
-- igual para cualquier worker y momento;
-- si un vecino ya se picó, se salta: **la veta sale recortada**, como en el servidor. Por eso el mineral total puede cambiar con el orden de picado.
+Orey sortea en cada rotura de piedra natural. El simulador saca ese azar de `semilla + coordenadas del bloque roto`, igual para cualquier worker y momento.
+
+| Premio | Por rotura | Tamaño | Qué hace |
+|---|---|---|---|
+| Hierro | 1,5 % | 1 a 4 | Crece por la piedra vecina al tick siguiente |
+| Carbón | 1 % | 3 a 10 | Igual |
+| Grava | 0,5 % | 3 a 12 | No se coloca: caen sus objetos |
+
+- La casilla que ya no es piedra se salta sin contarla y la veta sigue por otra: solo queda corta si no hay por dónde crecer.
+- Por eso el orden de picado cambia **dónde** sale el mineral y casi nada **cuánto**.
+- Con cualquier premio, la piedra rota no suelta nada.
+
+Medido: 622.338 roturas de 135 corridas dan 1,504 % de hierro, 0,991 % de carbón y 0,510 % de grava. Repitiendo la grabación con 2.000 semillas salen 303 de carbón y 175 de hierro; lo grabado fue 294 y 178. Con la forma recortada saldría casi la mitad (159 y 90). Sin explicar: las vetas de 3 de hierro salen algo más de lo esperado.
 
 Descartado como banco principal: mineral puesto desde el inicio. Queda para aislar una pieza, como el orden de las paredes.
 
@@ -56,7 +66,7 @@ Las heurísticas se comparan **sobre las mismas semillas**, mapa a mapa. No bast
 | Dato | Detalle |
 |---|---|
 | Bloques | Cuántos y de qué tipo |
-| Minerales | Cuántos y de qué tipo, incluidos los perdidos por veta recortada |
+| Minerales | Cuántos y de qué tipo |
 | **Posición de cada mineral** (pedido del usuario) | Coordenadas; interior, pared, esquina o suelo; altura; profundidad en la pared; distancia al worker al aparecer |
 | Coste | Segundos por bloque, por mineral y por tipo de posición; camino recorrido; objetos perdidos |
 
