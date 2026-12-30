@@ -96,6 +96,22 @@ Meta de la jornada: que el simulador haga **todas** las actividades del worker c
 
 Los mobs siguen fuera: la retirada se prueba provocándola. Lo que no aparezca en una grabación puede correr, pero no se da por calibrado.
 
+## Qué existe ya (revisado el 2026-12-29)
+
+No encontré ninguno que cubra picar, objetos, inventario y cofres a la velocidad que buscamos. Revisión por búsqueda web y sus README; nada se instaló ni se probó.
+
+| Proyecto | Qué da | Por qué no basta |
+|---|---|---|
+| [MineSim](https://github.com/HelixYT2/MineSim) (Rust, MIT) | Movimiento y choques exactos, unos 8 M ticks/s (cifras suyas) | Es de 1.21.11. Su README no lista picar, objetos ni inventario. Un proyecto muy nuevo, sin adopción visible |
+| [prismarine-physics](https://github.com/PrismarineJS/prismarine-physics) (JavaScript, MIT) | Física del jugador | Su README solo describe movimiento. Otro lenguaje; soporte de 26.3 sin confirmar |
+| [CraftGround](https://github.com/yhs0602/minecraft-simulator-benchmark) y MineRL | El juego real, controlado por programa | De 57 a 280 pasos/s en sus mediciones; el mínimo nuestro es 1.200 |
+| [Minestom](https://github.com/Minestom/Minestom) (Java, Apache) y [Pumpkin](https://github.com/Pumpkin-MC/Pumpkin) (Rust, GPL) | Servidores rehechos | Son servidores: el movimiento lo calcula el cliente, que seguiría faltando |
+| [Grim](https://github.com/MWHunter/Grim) (Java, GPL) | Predice el movimiento del jugador | Va dentro de un anticheat; habría que extraerlo, y solo cubre movimiento |
+
+**Decisión:** seguir con el propio. De MineSim se toma el método: repetir una partida grabada y exigir la misma posición. Es lo que ya hace la validación de la física.
+
+**Alternativa si la extracción del código del worker se atasca:** el juego real sin ventana y sin esperar al reloj. Daría las reglas exactas sin reescribirlas, pero mucho más lento. Velocidad con nuestro worker: sin medir.
+
 ## Orden
 
 1. Grabación completa y una corrida que pase la comprobación.
