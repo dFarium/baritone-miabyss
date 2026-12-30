@@ -25,6 +25,7 @@ Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/re
 | 5 | Entregas de repaso de más con 8 workers | [ ] | 7 de más y una excavación repetida |
 | 6 | Picar durante los viajes con Baritone | [ ] | `mueve-sector`: suele haber un bloque al alcance |
 | 7 | Registrar las decisiones de reparto | [~] | Va dentro de la grabación. El orquestador guarda la asignación, pero no el motivo, los otros sectores libres ni por qué espera un worker (`Engine.Dispatch.cs`) |
+| 8 | Registro escueto para el uso real | [ ] | Interruptor y borrado de lo antiguo en `dispatch_log`; decidir qué guarda el dashboard |
 | Aparcado | Reparto por tramos | [~] | Rama local `reparto-por-tramos`, sin compilar ni probar. `espera-cuarto` es el 30 % del tiempo con 8 workers |
 
 ## Dónde estamos

@@ -52,6 +52,7 @@ Respuestas del usuario del 2026-12-23. **Leer antes de hacerle preguntas: nada d
 
 - **Guardar anotaciones, resultados y pendientes en el repositorio al momento** (2026-12-29): entre compactaciones del chat se pierden.
 - **Optimizar el worker** (2026-12-29): menos viaje y más acciones mientras viaja; actuar sin esperar la confirmación del servidor y rehacer lo que falle. La orquestación queda aparte por ahora.
+- **Registros** (2026-12-29): los completos son solo para diagnosticar y optimizar. En el uso real, con el dashboard, escuetos y temporales: lo necesario para saber el estado actual.
 
 ## Economía del servidor
 - Es de tipo RPG: los materiales se farmean o se comercian.

@@ -10,6 +10,14 @@ Una grabación está completa si pasa la [comprobación automática](#comprobaci
 
 La grabación solo observa: no cambia decisiones, no envía paquetes y nunca frena el juego.
 
+## Cuándo se graba
+
+Decisión del usuario, 2026-12-29: **la grabación completa es solo para diagnosticar y optimizar.** En el uso real, con el dashboard, el registro es escueto: el estado actual de cada worker y lo reciente, temporal y no todo.
+
+- Banco: grabada por defecto; `--sin-grabacion` la apaga.
+- Juego normal (`worker.json`): apagada por defecto; `"grabar": true` la enciende para diagnosticar algo concreto.
+- **Pendiente:** el reparto se guarda siempre en `dispatch_log`. Falta un interruptor y borrar lo antiguo para el uso real.
+
 ## Archivos de una corrida
 
 | Archivo | Lo escribe | Contenido |
