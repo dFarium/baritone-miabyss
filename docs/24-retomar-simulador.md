@@ -12,7 +12,7 @@ Si una actividad no llega al 10 %, se le dice cuál y no se lanza la hora comple
 
 ## Dónde está cada cosa
 
-Nada está subido a GitHub. Las ramas son locales y sus carpetas están en `.claude/worktrees/`.
+Todo está subido a GitHub. Las carpetas de las ramas están en `.claude/worktrees/`, solo en este PC.
 
 | Rama | Carpeta | Contenido | Estado |
 |---|---|---|---|
@@ -25,7 +25,7 @@ Las demás ramas `worktree-agent-*` ya están dentro de `sim-integra`.
 
 ## Pasos
 
-1. Revisar el resultado de las dos corridas de rutas propias en el juego (abajo).
+1. Arreglar los atascos de las rutas propias al subir la rampa (abajo). No bloquea lo demás: Baritone sigue por defecto.
 2. Unir `sim-integra` a `main`. Comprobar: pruebas, `simSector` (en `02-29-15` debe dar W1 2183 y W2 1818) y `simDeposito`.
 3. Revisar y unir `sim-parametros`. Toca casi todos los controladores: sin archivo, los valores deben ser los de siempre.
 4. Revisar y unir la rama de vetas, tandas y reparto. Cambia `OrchestratedController`, `Link` y `SimGame`. Quitar `Substitutes` y usar rutas, depósito y cuerpo reales.
@@ -51,14 +51,21 @@ Las demás ramas `worktree-agent-*` ya están dentro de `sim-integra`.
 | `2026-12-30-03-17-31` | Confirmar: las rutas ya se comprobaron con ella |
 | `2026-12-30-03-26-21` | Atasco de W1 y mochilas con pan; no para tiempos |
 
-Rutas propias en el juego, lanzadas al pausar y **sin revisar**: `2026-12-30-03-35-42-…-rampa-excavar` y la siguiente con `amenaza-seguro`. Si faltan o fallaron, desde `bench/`:
+## Rutas propias en el juego (corridas del 2026-12-30)
+
+| Corrida | Viajes | Resultado |
+|---|---|---|
+| `03-47-45`, amenaza y cuarto seguro | 10 de 10 | Válida: se retiró, esperó 32 s y volvió |
+| `03-35-42`, rampa de 10 de alto y depósito | 22 de 24 | Terminó el trabajo, pero **2 viajes se atascaron subiendo la rampa**. Descartada por el banco por 1 adoquín perdido de 4.575 |
+
+**No reemplaza a Baritone todavía.** Los dos atascos son al subir: ticks 3281 a 4049, desde `452,38,-1` hacia `449,41,-1`; y 9161 a 9929, desde `455,35,-1` hacia `454,36,-1`. Recalcula la misma ruta y a la cuarta se rinde (`ATASCADO`); el worker siguió por su cuenta. Causa sin averiguar; la grabación está completa (6 de 6). No se corrió lo mismo con Baritone para comparar.
+
+Falta también lava junto a la rampa. Órdenes, desde `bench/`:
 
 ```
 npm run bench:orq -- --workers=1 --sectores=2x1 --alto=10 --deposito=2 --rampa=excavar --rutas=propias
 npm run bench:orq -- --workers=1 --sectores=2x1 --deposito=1 --seguro --prueba=amenaza --rutas=propias
 ```
-
-Falta también lava junto a la rampa (`--prueba=rampa-fluidos`). Baritone sigue por defecto hasta pasar las tres.
 
 ## Comandos (desde `bench-client/`, con JDK 25 y `-PbaritoneJar=<jar>`)
 
