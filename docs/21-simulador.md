@@ -76,6 +76,26 @@ Así se distingue si una heurística es mejor o si le tocó mineral más fácil.
 
 Muchas semillas reducen el azar, **no los errores del modelo**: si el simulador camina o recoge distinto que el juego, se equivoca igual en todas.
 
+## Paridad completa (pedida por el usuario, 2026-12-29)
+
+Meta de la jornada: que el simulador haga **todas** las actividades del worker con el mismo código del mod. Una actividad tiene paridad cuando corre en el simulador y su tiempo queda a menos de un 10 % del grabado.
+
+| Actividad | Corre | Tiempo a menos del 10 % |
+|---|---|---|
+| Mover, saltar, chocar | [ ] | [ ] |
+| Picar carriles y cambiar de carril | [ ] | [ ] |
+| Recoger: al paso, a fin de carril y al final | [ ] | [ ] |
+| Paredes: mineral, parche y revisión | [ ] | [ ] |
+| Cambio de pico | [ ] | [ ] |
+| Compactar | [ ] | [ ] |
+| Comida y pociones | [ ] | [ ] |
+| Depósito, cofres, mochilas y lava | [ ] | [ ] |
+| Viajes (Baritone, aproximados) | [ ] | [ ] |
+| Esperas y reparto con varios workers | [ ] | [ ] |
+| Retirada y cuarto seguro | [ ] | [ ] |
+
+Los mobs siguen fuera: la retirada se prueba provocándola. Lo que no aparezca en una grabación puede correr, pero no se da por calibrado.
+
 ## Orden
 
 1. Grabación completa y una corrida que pase la comprobación.
