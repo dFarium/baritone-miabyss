@@ -41,3 +41,11 @@ Con varias pasadas cada worker alterna el orden de sus sectores y baja por un po
 `--lento=W3:30` deja a ese worker quieto 30 s de juego tras cada sector (actividad `pausa`), para probar la espera de los demás. `summary.json` incluye por worker los segundos en espera, repaso y pausa, los bloques/s con y sin espera ni pausa, y por pasada cuándo empezó, terminó sus sectores y dio el piso por limpio; en `pisos`, cuándo se cerró cada uno y cuántas roturas por debajo se habían hecho antes (debe ser 0).
 
 Si un worker falla, se cae, se queda 120 s sin avanzar o agota el tope, se detiene a todos y la carpeta de la corrida guarda `fallo.txt` (worker, posición, pasada, sector y actividad), los ticks, `server-events.jsonl`, `carga.json`, los registros de cada cliente y `progreso.jsonl`. Un cliente que espere más de 10 minutos un permiso del runner también falla.
+
+## Al medir
+
+- Comparar con la misma configuración, número de workers y velocidad del juego. Anotar el commit y cuántas corridas son.
+- Revisar cada corrida alrededor de un minuto después de lanzarla: que haya arrancado y avance.
+- No editar ni compilar en la carpeta desde la que se mide: usar un worktree aparte.
+- Otra corrida en paralelo necesita otro `--ports` y memoria libre, y puede alterar los tiempos de ambas.
+- `runs/` no va al repositorio: el resumen se copia a `docs/resultados/`.

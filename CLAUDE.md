@@ -19,23 +19,35 @@ Excavar un área de 128 × 128 × 147 en Minecraft con varios workers automátic
 - Distinguir siempre hechos confirmados, cálculos, hipótesis y resultados experimentales.
 - **Avisar primero de lo que no se hizo.** Si algo que pidió el usuario no se hace, o se hace distinto, va en la primera línea de la respuesta, con el motivo comprobado.
 
-### Guardar al momento
-El chat se compacta y lo que solo está ahí se pierde.
-- Cada medición, decisión del usuario y pendiente se escribe en el repositorio, con commit, **antes** de presentarlo: mediciones en `docs/resultados/`, decisiones en `docs/05` o en el diseño que toque, pendientes en `TODO.md`.
-- `bench/runs/` y las carpetas temporales no van al repositorio: de ahí se copia el resumen.
-- `TODO.md` se actualiza sobre la marcha, no solo al cerrar tareas. Su sección «Ahora» va arriba: tareas por prioridad, pasos intermedios si hacen falta, estado y siguiente paso.
-
-### Mediciones
-- Comparar antes y después con la misma configuración, número de workers y velocidad del juego. Anotar el commit medido y cuántas corridas son; con una sola, decirlo.
-- Revisar cada corrida alrededor de un minuto después de lanzarla: que haya arrancado y avance.
-- Paralelo por defecto: programar y compilar en un worktree aparte mientras corre una medición, y lanzar otra corrida con otro `--ports` si alcanza la memoria. Si puede alterar los tiempos, decirlo. No editar ni compilar en la carpeta desde la que se está midiendo.
-
 ### Reparto del trabajo
 Para gastar menos tokens (pedido del usuario):
 - **La sesión principal supervisa.** Decide el diseño, escribe el encargo, revisa el diff y los datos, habla con el usuario, lanza las corridas largas y hace los commits.
 - **El agente `implementador` (Sonnet) ejecuta** las tareas acotadas. El encargo lleva objetivo, archivos, decisiones ya tomadas y criterio de terminado.
 - Se hace directamente lo que cueste menos que explicarlo.
 - Para corregir un trabajo, se continúa el mismo agente. Uno a la vez, salvo tareas independientes. Si falla dos veces en lo mismo, lo resuelve la sesión principal.
+
+## Todo queda registrado
+
+Cualquier comportamiento debe poder explicarse después solo con los registros, sin repetir la corrida.
+
+| Nivel | Qué se registra |
+|---|---|
+| Worker | Qué hace en cada momento, qué eligió, entre qué alternativas y cuánto tardó |
+| Reparto | Qué sector recibe cada worker, por qué ese, qué otros había libres y por qué alguien espera |
+| Coordinación | Colas y recursos compartidos: depósito, lava, cofres, vecinos |
+| Sistema | Errores, reintentos, rechazos del servidor, red y memoria |
+
+Una función nueva no está terminada si no deja registro de lo que decide.
+
+## Ciclo para investigar, depurar y optimizar
+
+1. **Observar:** partir de los registros, no de suposiciones. Si falta el dato, primero se agrega el registro.
+2. **Ubicar:** decir en qué nivel está el problema y cuánto cuesta.
+3. **Explicar:** plantear una causa y comprobarla con los datos antes de tocar código.
+4. **Priorizar:** ordenar por ganancia esperada y anotarlo en `TODO.md`. El usuario elige.
+5. **Cambiar:** un problema a la vez, en la prueba más pequeña que lo muestre.
+6. **Comparar:** antes y después en las mismas condiciones, mirando también qué empeoró.
+7. **Guardar:** resultado, decisión y pendientes en el repositorio, también si no funcionó.
 
 ## Dónde está cada cosa
 
