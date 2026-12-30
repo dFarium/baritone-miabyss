@@ -61,6 +61,11 @@ final class SimGame implements Game {
 		default BlockState hidden(BlockPos pos) {
 			return null;
 		}
+
+		/** Lo que de verdad suelta una rotura que daría `normal`; `was`: lo que había. */
+		default List<Loot.Drop> loot(BlockPos pos, BlockState was, List<Loot.Drop> normal) {
+			return normal;
+		}
 	}
 
 	record Change(BlockPos pos, BlockState state) {
@@ -72,6 +77,8 @@ final class SimGame implements Game {
 
 	private final SimWorld client;
 	private final SimWorld server;
+	/** Lo que comparten todos los jugadores del mismo mundo. */
+	private final SimServer shared;
 	private final Player player;
 	private final SimKeys keys = new SimKeys();
 	private Game.Route route;
@@ -107,7 +114,6 @@ final class SimGame implements Game {
 	/** Hasta este tick se ignoran las posiciones que el cliente mandó antes de saber que reapareció. */
 	private long teleported;
 	private final Map<Integer, SimDrop> drops = new LinkedHashMap<>();
-	private int nextItem = 1;
 	/** Rotura de varios ticks que el servidor está contando. */
 	private BlockPos serverBreaking;
 	private long serverStarted;
@@ -123,8 +129,15 @@ final class SimGame implements Game {
 	 * `initial`: el mundo al empezar, el mismo en los dos lados. `roundTrip`: los ticks de ida y vuelta medidos.
 	 */
 	SimGame(SimWorld client, SimWorld server, int roundTrip, Veins veins, long seed) {
+		this(client, new SimServer(server), roundTrip, veins, seed);
+	}
+
+	/** Otro jugador en el mismo mundo: `client` es su vista, igual al servidor en este momento. */
+	SimGame(SimWorld client, SimServer shared, int roundTrip, Veins veins, long seed) {
 		this.client = client;
-		this.server = server;
+		this.shared = shared;
+		this.server = shared.world;
+		shared.games.add(this);
 		this.veins = veins;
 		this.seed = seed;
 		this.roundTrip = roundTrip;
@@ -134,7 +147,7 @@ final class SimGame implements Game {
 		down = new DelayLine<>(roundTrip + 1 - half);
 		echo = new SprintEcho(roundTrip);
 		player = new Player(client.physics);
-		items = new Items(server.physics);
+		items = shared.items;
 		route = new SimRoute(this);
 		vitals = new SimVitals(this, server, inventory, up, down, roundTrip + 1 - half);
 	}
@@ -194,7 +207,7 @@ final class SimGame implements Game {
 	/** Lo tirado sale al mundo como objeto, con la velocidad y la espera de la tecla de soltar; la lava la pone {@link SimVitals}. */
 	void throwItem(ItemStack stack) {
 		Thrown.Start start = new Thrown(seed * 31 + ++thrown).toss(serverX, serverY, serverZ, serverYaw, serverPitch);
-		items.add(new Item(nextItem++, id(stack), stack.getCount(), stack.getMaxStackSize(), start.x(), start.y(), start.z(), start.vx(),
+		items.add(new Item(shared.nextItem++, id(stack), stack.getCount(), stack.getMaxStackSize(), start.x(), start.y(), start.z(), start.vx(),
 			start.vy(), start.vz(), start.delay()));
 		counts.merge("tirados", stack.getCount(), Integer::sum);
 	}
@@ -229,7 +242,17 @@ final class SimGame implements Game {
 
 	/** Después del controlador: el jugador se mueve y el servidor hace su tick. */
 	void end() {
-		player.tick(new dev.benchclient.sim.Keys(keys.up.down, keys.back.down, keys.left.down, keys.right.down, keys.jump.down,
+		move(false);
+		// Los objetos que ya había dan su paso; lo que llega ahora del cliente suelta los suyos para el siguiente.
+		items.tick(null);
+		vitals.burnItems(items);
+		receive();
+		publish();
+	}
+
+	/** El jugador se mueve y manda dónde quedó. `routed`: ya lo movió una ruta y no se le aplica la física. */
+	void move(boolean routed) {
+		if (!routed) player.tick(new dev.benchclient.sim.Keys(keys.up.down, keys.back.down, keys.left.down, keys.right.down, keys.jump.down,
 			keys.sprint.down), yaw);
 		echo.send(tick, player.sprinting);
 		double x = player.x, y = player.y, z = player.z;
@@ -248,16 +271,16 @@ final class SimGame implements Game {
 			serverGround = ground;
 			vitals.moved(x, y, z, ground, sprinting);
 		});
-		// Los objetos que ya había dan su paso; lo que llega ahora del cliente suelta los suyos para el siguiente.
-		items.tick(null);
-		vitals.burnItems(items);
+	}
+
+	/** El servidor atiende lo que le llegó de este jugador y le da lo que alcance. */
+	void receive() {
 		up.deliver(tick, Runnable::run);
 		// Antes de recoger: lo recogido ahora se manda en el tick siguiente, como el resto del inventario. El cuerpo va
 		// después: lo que gaste o desgaste sale en esa misma tanda.
 		seat.serverTick(tick);
 		vitals.serverTick(serverX, serverY, serverZ);
 		pickUp();
-		publish();
 	}
 
 	/** Un cambio del mundo que no hace este worker (otro worker, grava), ya en el tick del servidor. */
@@ -268,7 +291,13 @@ final class SimGame implements Game {
 	}
 
 	void change(BlockPos pos, BlockState state) {
+		BlockState before = server.getBlockState(pos);
 		server.set(pos, state);
+		shared.changed.accept(pos, new BlockState[] {before, state});
+		for (SimGame each : shared.games) each.see(pos, state);
+	}
+
+	private void see(BlockPos pos, BlockState state) {
 		down.send(tick, () -> {
 			// Como el juego: lo que el cliente dio por hecho no se toca hasta que llega su confirmación.
 			if (!predicted.containsKey(pos)) client.set(pos, state);
@@ -300,7 +329,8 @@ final class SimGame implements Game {
 		if (Ores.ore(state.typeHolder().getRegisteredName())) counts.merge("minerales", 1, Integer::sum);
 		if (harvests) {
 			SplittableRandom random = random(pos);
-			for (Loot.Drop drop : Loot.of(state.getBlock(), level(tool, "silk_touch") > 0, level(tool, "fortune"), random)) {
+			for (Loot.Drop drop : veins.loot(pos, state,
+				Loot.of(state.getBlock(), level(tool, "silk_touch") > 0, level(tool, "fortune"), random))) {
 				spawn(pos, drop, random);
 			}
 		}
@@ -316,7 +346,7 @@ final class SimGame implements Game {
 		double x = pos.getX() + 0.5 + random.nextDouble(-0.25, 0.25);
 		double y = pos.getY() + 0.5 + random.nextDouble(-0.25, 0.25) - HALF_ITEM;
 		double z = pos.getZ() + 0.5 + random.nextDouble(-0.25, 0.25);
-		items.add(new Item(nextItem++, drop.item(), drop.count(), Loot.maxStack(drop.item()), x, y, z,
+		items.add(new Item(shared.nextItem++, drop.item(), drop.count(), Loot.maxStack(drop.item()), x, y, z,
 			random.nextDouble() * 0.2 - 0.1, 0.2, random.nextDouble() * 0.2 - 0.1, 10));
 	}
 
@@ -345,7 +375,7 @@ final class SimGame implements Game {
 	}
 
 	/** El cliente se entera de dónde están los objetos un viaje después. */
-	private void publish() {
+	void publish() {
 		record Seen(int id, String kind, int count, double x, double y, double z, double vy, boolean ground) {
 		}
 		List<Seen> seen = new ArrayList<>(items.all().size());

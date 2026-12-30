@@ -18,6 +18,8 @@ import dev.benchclient.core.ServerMatch;
 import dev.benchclient.core.Supplies;
 import dev.benchclient.core.Task;
 import dev.benchclient.core.Trace;
+import dev.benchclient.core.Uplink;
+import java.util.function.LongSupplier;
 import dev.benchclient.core.Vitals;
 import dev.benchclient.core.Walls;
 import dev.benchclient.core.Worker;
@@ -55,7 +57,7 @@ final class OrchestratedController implements Controller {
 	record Side(double x, double z, int forward, boolean leftToRight) {}
 
 	private final Game mc;
-	private final Link link;
+	private final Uplink link;
 	private final AssignedWork work;
 	private final Worker worker = new Worker();
 	private final Pace pace = new Pace();
@@ -114,6 +116,20 @@ final class OrchestratedController implements Controller {
 
 	/** El token solo vive en la conexión: no se registra ni se copia a ningún sitio. */
 	OrchestratedController(Game mc, String server, String token, Path state) {
+		this(mc, connect(server, token, state), System::nanoTime, state.resolveSibling(state.getFileName() + ".dead"));
+	}
+
+	private static Uplink connect(String server, String token, Path state) {
+		try {
+			Outbox outbox = new Outbox(state);
+			return new Link(server, token, "0.1.0", outbox, System::nanoTime, Link.Timing.DEFAULT, BenchClient.LOGGER::warn);
+		} catch (IOException error) {
+			throw new UncheckedIOException("No se pudieron leer los pendientes", error);
+		}
+	}
+
+	/** Con el enlace y el reloj puestos desde fuera: así lo usa el simulador. */
+	OrchestratedController(Game mc, Uplink link, LongSupplier clock, Path deadFile) {
 		Params params = mc.params();
 		STILL = params.real("OrchestratedController.STILL");
 		LANE_WIDTH = params.integer("OrchestratedController.LANE_WIDTH");
@@ -122,14 +138,9 @@ final class OrchestratedController implements Controller {
 		SCAN_MARGIN = params.integer("OrchestratedController.SCAN_MARGIN");
 		UNASSIGNED_TICKS = params.integer("OrchestratedController.UNASSIGNED_TICKS");
 		this.mc = mc;
-		try {
-			Outbox outbox = new Outbox(state);
-			link = new Link(server, token, "0.1.0", outbox, System::nanoTime, Link.Timing.DEFAULT, BenchClient.LOGGER::warn);
-			deadFile = state.resolveSibling(state.getFileName() + ".dead");
-		} catch (IOException error) {
-			throw new UncheckedIOException("No se pudieron leer los pendientes", error);
-		}
-		work = new AssignedWork(link, System::nanoTime);
+		this.link = link;
+		this.deadFile = deadFile;
+		work = new AssignedWork(link, clock);
 		consume = new ConsumeTask(mc, this::status, alerts::add);
 		worker.add(consume);
 		if (Files.exists(deadFile)) work.restoreDead();

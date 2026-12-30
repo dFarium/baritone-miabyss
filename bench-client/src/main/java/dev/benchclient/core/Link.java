@@ -25,7 +25,7 @@ import java.util.function.LongSupplier;
  * La conexión con el orquestador, en un hilo propio: registro, latidos, reintentos y reconexión. Nunca toca el
  * juego: lo recibido queda en una cola que el tick lee con `poll`.
  */
-public final class Link implements AssignedWork.Port, AutoCloseable {
+public final class Link implements Uplink {
 	/** Lo que el tick tiene que saber. */
 	public sealed interface Event {
 		/** `closed`: asignaciones que ya se entregaron o soltaron y aún estaban sin confirmar al llegar. */
