@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -34,26 +35,26 @@ import net.minecraft.world.phys.Vec3;
  */
 final class WallRepair {
 	/** Entre dos bloques puestos, el ritmo del clic mantenido de un jugador: no se mandan más paquetes que él. */
-	private static final int PLACE_TICKS = 4;
+	private final int PLACE_TICKS;
 	/** Antes de repetir una casilla que el servidor deshizo: da tiempo a que se aparte lo que la ocupaba. */
-	private static final int RETRY_TICKS = 20;
+	private final int RETRY_TICKS;
 	/** Medio segundo por objeto parado a su lado, o sin poder acercarse; lo que no se deje, lo recoge el repaso. */
-	private static final int COLLECT_TICKS = 10;
+	private final int COLLECT_TICKS;
 	/** Solo se va a por lo que ya se puede recoger y está a mano: lo recién soltado no se espera. */
 	private static final int PICKABLE_AGE = 10;
-	private static final double COLLECT_REACH = 4;
+	private final double COLLECT_REACH;
 	/** Tope de toda una recogida. */
-	private static final int COLLECT_LIMIT = 600;
+	private final int COLLECT_LIMIT;
 	/** Desde el borde del sector, lo más lejos que se recoge, y lo más alto sobre el suelo. */
-	private static final double GRAB = 1.2;
-	private static final double GRAB_HEIGHT = 2.2;
+	private final double GRAB;
+	private final double GRAB_HEIGHT;
 	/** Tope para llegar a un punto desde el que intentarlo. */
-	private static final int WALK_TICKS = 100;
-	private static final double ARRIVED = 0.2;
+	private final int WALK_TICKS;
+	private final double ARRIVED;
 	/** El jugador no se acerca a menos de esto del borde del sector. */
-	private static final double INSET = 0.35;
+	private final double INSET;
 	/** Ni a menos de esto del centro de un hueco del suelo. */
-	private static final double CLEAR_OF_PIT = 0.8;
+	private final double CLEAR_OF_PIT;
 
 	private final Area sector;
 	private final Walls walls;
@@ -68,7 +69,7 @@ final class WallRepair {
 	private int walking;
 	/** Ticks trabajando en la pared, y en cuál se puso el último bloque. */
 	private int ticks;
-	private int placedAt = -PLACE_TICKS;
+	private int placedAt;
 	/** En este tick se picó o se puso algo. */
 	private boolean acted;
 	private int collecting;
@@ -84,6 +85,22 @@ final class WallRepair {
 	private boolean warned;
 
 	WallRepair(Area sector, Walls walls, Miner miner, BooleanSupplier pace) {
+		this(Params.DEFAULT, sector, walls, miner, pace);
+	}
+
+	WallRepair(Params params, Area sector, Walls walls, Miner miner, BooleanSupplier pace) {
+		PLACE_TICKS = params.integer("WallRepair.PLACE_TICKS");
+		placedAt = -PLACE_TICKS;
+		RETRY_TICKS = params.integer("WallRepair.RETRY_TICKS");
+		COLLECT_TICKS = params.integer("WallRepair.COLLECT_TICKS");
+		COLLECT_REACH = params.real("WallRepair.COLLECT_REACH");
+		COLLECT_LIMIT = params.integer("WallRepair.COLLECT_LIMIT");
+		GRAB = params.real("WallRepair.GRAB");
+		GRAB_HEIGHT = params.real("WallRepair.GRAB_HEIGHT");
+		WALK_TICKS = params.integer("WallRepair.WALK_TICKS");
+		ARRIVED = params.real("WallRepair.ARRIVED");
+		INSET = params.real("WallRepair.INSET");
+		CLEAR_OF_PIT = params.real("WallRepair.CLEAR_OF_PIT");
 		this.sector = sector;
 		this.walls = walls;
 		this.miner = miner;

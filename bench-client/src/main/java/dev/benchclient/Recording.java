@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.benchclient.core.Decisions;
@@ -110,11 +111,11 @@ public final class Recording {
 	}
 
 	/** `config`: la orden con la que se arranca; los campos «token…» se quitan. */
-	static void start(Path file, JsonObject config) {
+	static void start(Path file, JsonObject config, Params params) {
 		stop();
 		try {
 			Recording recording = new Recording(file);
-			recording.header(config);
+			recording.header(config, params);
 			recording.appender.start();
 			((org.apache.logging.log4j.core.Logger) LogManager.getRootLogger()).addAppender(recording.appender);
 			current = recording;
@@ -156,7 +157,7 @@ public final class Recording {
 		recording.spent += System.nanoTime() - from;
 	}
 
-	private void header(JsonObject config) {
+	private void header(JsonObject config, Params params) {
 		JsonObject line = recorder.line("cab");
 		line.addProperty("v", 1);
 		Minecraft mc = Minecraft.getInstance();
@@ -170,7 +171,9 @@ public final class Recording {
 		line.addProperty("compilacion", net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer("bench-client")
 			.map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("?"));
 		line.add("config", Diffs.withoutSecrets(config));
-		line.add("constantes", Diffs.constants(CONSTANTS));
+		JsonObject constants = Diffs.constants(CONSTANTS);
+		params.values().entrySet().forEach(entry -> constants.add(entry.getKey(), entry.getValue()));
+		line.add("constantes", constants);
 		recorder.add(line);
 	}
 

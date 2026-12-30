@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import dev.benchclient.core.Ores;
 import dev.benchclient.sim.Box;
 import dev.benchclient.sim.DelayLine;
@@ -158,6 +159,11 @@ final class SimGame implements Game {
 		for (SimDrop drop : drops.values()) drop.age++;
 		down.deliver(tick, Runnable::run);
 		echo.receive(tick, player);
+	}
+
+	/** Objetos que siguen en el suelo: al acabar el sector, lo perdido. */
+	int onGround() {
+		return items.all().stream().mapToInt(item -> item.count).sum();
 	}
 
 	BlockPos started() {
@@ -383,6 +389,18 @@ final class SimGame implements Game {
 	@Override
 	public int takeHurtBy() {
 		return -1;
+	}
+
+	private Params params = Params.DEFAULT;
+
+	/** Antes de crear los controladores, que leen los suyos al construirse. */
+	void params(Params params) {
+		this.params = params;
+	}
+
+	@Override
+	public Params params() {
+		return params;
 	}
 
 	@Override
@@ -757,7 +775,10 @@ final class SimGame implements Game {
 
 		@Override
 		public boolean noBlockCollision(AABB box) {
-			throw missing("lanzar a la lava");
+			dev.benchclient.sim.Box area = new dev.benchclient.sim.Box(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
+			java.util.List<dev.benchclient.sim.Box> near = new ArrayList<>();
+			client.physics.collisions(area, near);
+			return near.stream().noneMatch(area::intersects);
 		}
 	}
 

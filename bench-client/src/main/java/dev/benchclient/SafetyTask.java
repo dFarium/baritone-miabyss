@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import dev.benchclient.core.Decisions;
 import com.google.gson.JsonObject;
 import dev.benchclient.core.Task;
@@ -23,16 +24,16 @@ import net.minecraft.world.phys.Vec3;
  */
 final class SafetyTask implements Task {
 	/** Sin asignación o con el proyecto en pausa más de esto, se va a esperar al cuarto. */
-	private static final int STANDBY_TICKS = 100;
+	private final int STANDBY_TICKS;
 	/** El camino al cuarto se mira como mucho una vez por segundo. */
-	private static final int CHECK_TICKS = 20;
+	private final int CHECK_TICKS;
 	/** Si Baritone no encontró camino, no se insiste enseguida: cada intento quitaría el control a la excavación. */
-	private static final int RETRY_TICKS = 200;
+	private final int RETRY_TICKS;
 	/** Tras reaparecer, los trozos del mundo tardan en llegar. */
-	private static final int STRANDED_TICKS = 60;
-	private static final double THERE = 0.6;
+	private final int STRANDED_TICKS;
+	private final double THERE;
 	/** Cada cuánto se mira si quedó abierta la puerta del cuarto. */
-	private static final int DOOR_TICKS = 20;
+	private final int DOOR_TICKS;
 
 	/** Lo que necesita saber de quien la usa. `spot` es el sitio propio en el cuarto, o null sin cuarto declarado. */
 	record Context(Supplier<DepositTask.Depot> spot, Predicate<DepositTask.Depot> onFoot, BooleanSupplier dead,
@@ -44,7 +45,7 @@ final class SafetyTask implements Task {
 	private final Threats.Alarm alarm = new Threats.Alarm();
 	private Travel travel;
 	private long ticks;
-	private long checked = -CHECK_TICKS;
+	private long checked;
 	private long blockedUntil;
 	private boolean reachable;
 	/** Hay una amenaza en este tick. */
@@ -57,6 +58,14 @@ final class SafetyTask implements Task {
 	private JsonObject note;
 
 	SafetyTask(Game mc, Context context) {
+		Params params = mc.params();
+		STANDBY_TICKS = params.integer("SafetyTask.STANDBY_TICKS");
+		CHECK_TICKS = params.integer("SafetyTask.CHECK_TICKS");
+		checked = -CHECK_TICKS;
+		RETRY_TICKS = params.integer("SafetyTask.RETRY_TICKS");
+		STRANDED_TICKS = params.integer("SafetyTask.STRANDED_TICKS");
+		THERE = params.real("SafetyTask.THERE");
+		DOOR_TICKS = params.integer("SafetyTask.DOOR_TICKS");
 		this.mc = mc;
 		this.context = context;
 		monitor = new ThreatMonitor(mc);

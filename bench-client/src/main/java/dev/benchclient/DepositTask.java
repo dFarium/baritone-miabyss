@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import dev.benchclient.core.Decisions;
 import com.google.gson.JsonObject;
 import dev.benchclient.core.Burn;
@@ -55,24 +56,24 @@ import net.minecraft.world.phys.Vec3;
  */
 final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Con estas casillas libres o menos se va sin esperar al final del sector. */
-	private static final int FULL = 3;
+	private final int FULL;
 	/** Casillas de un cofre doble; las del jugador van detrás. */
 	private static final int CHEST_SLOTS = 54;
 	/** Con todos llenos se vuelve a probar cada 15 s. */
-	private static final int RETRY_TICKS = 300;
+	private final int RETRY_TICKS;
 	/** Cuánto puede moverse el jugador sin volver a calcular el tiro. */
-	private static final double DRIFT = 0.3;
+	private final double DRIFT;
 	/** Por debajo, el jugador está parado. */
-	private static final double STILL = 0.003;
+	private final double STILL;
 	/** A esta distancia de la estación se espera turno si otro la ocupa: dos en la misma casilla se empujan. */
-	private static final double QUEUE = 3.5;
-	private static final double OCCUPIED = 1;
+	private final double QUEUE;
+	private final double OCCUPIED;
 	/** Tope de la espera: quien se quedó ahí sin trabajo no va a apartarse. Vaciar un inventario lleva unos 100 ticks. */
-	private static final int QUEUE_TICKS = 300;
+	private final int QUEUE_TICKS;
 	/** El camino andando se comprueba como mucho una vez por segundo. */
-	private static final int CHECK_TICKS = 20;
+	private final int CHECK_TICKS;
 	/** Casillas que se dejan libres al sacar de las mochilas. */
-	private static final int SPARE = 2;
+	private final int SPARE;
 
 	record Depot(BlockPos chest, double x, double y, double z, ChestChoice.Category category) {}
 
@@ -170,6 +171,16 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	}
 
 	DepositTask(Game mc, LaneController lanes, List<Depot> depots, Predicate<Deposit.Kind> quotaReached) {
+		Params params = mc.params();
+		FULL = params.integer("DepositTask.FULL");
+		RETRY_TICKS = params.integer("DepositTask.RETRY_TICKS");
+		DRIFT = params.real("DepositTask.DRIFT");
+		STILL = params.real("DepositTask.STILL");
+		QUEUE = params.real("DepositTask.QUEUE");
+		OCCUPIED = params.real("DepositTask.OCCUPIED");
+		QUEUE_TICKS = params.integer("DepositTask.QUEUE_TICKS");
+		CHECK_TICKS = params.integer("DepositTask.CHECK_TICKS");
+		SPARE = params.integer("DepositTask.SPARE");
 		this.mc = mc;
 		this.lanes = lanes;
 		this.depots = List.copyOf(depots);

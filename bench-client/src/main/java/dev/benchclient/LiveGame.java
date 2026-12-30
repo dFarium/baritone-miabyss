@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import dev.benchclient.mixin.GameModeAccess;
 import java.util.ArrayList;
 import java.util.List;
@@ -128,6 +129,28 @@ final class LiveGame implements Game {
 	@Override
 	public int takeHurtBy() {
 		return BenchClient.takeHurtBy();
+	}
+
+	private Params params = fromFile(System.getProperty("bench.parametros"));
+
+	private static Params fromFile(String file) {
+		if (file == null) return Params.DEFAULT;
+		try {
+			return Params.parse(com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(java.nio.file.Path.of(file)))
+				.getAsJsonObject(), false);
+		} catch (java.io.IOException error) {
+			throw new java.io.UncheckedIOException("No se pudieron leer los parámetros", error);
+		}
+	}
+
+	/** Antes de crear los controladores, que leen los suyos al construirse. */
+	void params(Params params) {
+		this.params = params;
+	}
+
+	@Override
+	public Params params() {
+		return params;
 	}
 
 	@Override

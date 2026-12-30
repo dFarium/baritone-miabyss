@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Params;
 import java.util.Map;
 import java.util.HashMap;
 import dev.benchclient.core.Decisions;
@@ -41,17 +42,17 @@ import net.minecraft.world.level.block.state.BlockState;
  */
 final class OrchestratedController implements Controller {
 	/** Como en `WorkerController`: por debajo, el jugador está parado. */
-	private static final double STILL = 0.003;
-	private static final int LANE_WIDTH = 3;
+	private final double STILL;
+	private final int LANE_WIDTH;
 	/** Cuánto vale una inundación para `onFoot`, y su tope de casillas. */
-	private static final long SCAN_NANOS = 3_000_000_000L;
-	private static final int SCAN_CELLS = 50_000;
-	private static final int SCAN_MARGIN = 8;
+	private final long SCAN_NANOS;
+	private final int SCAN_CELLS;
+	private final int SCAN_MARGIN;
 	/** Sin sector asignado tanto tiempo (10 s), lo que lleve se entrega. */
-	private static final int UNASSIGNED_TICKS = 200;
+	private final int UNASSIGNED_TICKS;
 
 	/** Desde dónde se entra a un sector ya bajado y en qué sentido se recorre. */
-	private record Side(double x, double z, int forward, boolean leftToRight) {}
+	record Side(double x, double z, int forward, boolean leftToRight) {}
 
 	private final Game mc;
 	private final Link link;
@@ -113,6 +114,13 @@ final class OrchestratedController implements Controller {
 
 	/** El token solo vive en la conexión: no se registra ni se copia a ningún sitio. */
 	OrchestratedController(Game mc, String server, String token, Path state) {
+		Params params = mc.params();
+		STILL = params.real("OrchestratedController.STILL");
+		LANE_WIDTH = params.integer("OrchestratedController.LANE_WIDTH");
+		SCAN_NANOS = params.longer("OrchestratedController.SCAN_NANOS");
+		SCAN_CELLS = params.integer("OrchestratedController.SCAN_CELLS");
+		SCAN_MARGIN = params.integer("OrchestratedController.SCAN_MARGIN");
+		UNASSIGNED_TICKS = params.integer("OrchestratedController.UNASSIGNED_TICKS");
 		this.mc = mc;
 		try {
 			Outbox outbox = new Outbox(state);
@@ -384,7 +392,7 @@ final class OrchestratedController implements Controller {
 		if (below) {
 			Flood.Result found = scan();
 			seen = found;
-			side = sides(area).stream()
+			side = sides(area, LANE_WIDTH).stream()
 				.filter(s -> standable(s.x, area.minY(), s.z) && reach(found, s.x, area.minY(), s.z) == Flood.Reach.YES)
 				.min(Comparator.comparingDouble(s -> Math.hypot(s.x - player.getX(), s.z - player.getZ()))).orElse(null);
 			// Sin ningún lado, la boca del pozo, por arriba.
@@ -392,7 +400,7 @@ final class OrchestratedController implements Controller {
 		}
 		if (below ? side == null && !dig : above && !dig && !drop) {
 			// Primero los que se alcanzan andando; si no hay ninguno, el más cercano.
-			side = sides(area).stream().filter(s -> standable(s.x, area.minY(), s.z))
+			side = sides(area, LANE_WIDTH).stream().filter(s -> standable(s.x, area.minY(), s.z))
 				.min(Comparator.<Side, Boolean>comparing(s -> {
 						boolean foot = onFoot(s.x, area.minY(), s.z);
 						if (walked != null) walked.put(s, foot);
@@ -404,7 +412,7 @@ final class OrchestratedController implements Controller {
 		}
 		if (Decisions.on()) noteEntry(area, side, walked, seen, above, dig, drop);
 		LanePlan.Slice slice = LanePlan.single(area, LANE_WIDTH, side == null ? 1 : side.forward, side == null || side.leftToRight);
-		lanes = new LaneController(area, List.of(slice), team, 1, 0, index -> {}, index -> {}, index -> {});
+		lanes = new LaneController(mc.params(), area, List.of(slice), team, 1, 0, index -> {}, index -> {}, index -> {});
 		lanes.assigned(given.verify(), () -> pace.allow(work.maxBlocksPerSecond(), mc.nanoTime()));
 		lanes.wantsStone(() -> !flag("stoneReached"));
 		working = given;
@@ -439,7 +447,7 @@ final class OrchestratedController implements Controller {
 			.from(player.getX(), player.getY(), player.getZ()).en("arriba", above).en("pozo", dig).en("caida", drop)
 			.en("sector", new int[] {area.minX(), area.minY(), area.minZ(), area.maxX(), area.maxY(), area.maxZ()});
 		int order = 0;
-		for (Side each : sides(area)) {
+		for (Side each : sides(area, LANE_WIDTH)) {
 			boolean stands = standable(each.x, area.minY(), each.z);
 			Boolean foot = walked.get(each);
 			if (seen != null && stands) foot = reach(seen, each.x, area.minY(), each.z) == Flood.Reach.YES;
@@ -575,12 +583,12 @@ final class OrchestratedController implements Controller {
 		return new Walls.Cube(minX - SCAN_MARGIN, 0, minZ - SCAN_MARGIN, maxX + SCAN_MARGIN, 0, maxZ + SCAN_MARGIN);
 	}
 
-	private static Flood.Reach reach(Flood.Result found, double x, int level, double z) {
+	private Flood.Reach reach(Flood.Result found, double x, int level, double z) {
 		return found.to(Mth.floor(x), level, Mth.floor(z));
 	}
 
 	/** Los cuatro puntos pegados al sector desde los que se puede empezar a picarlo. */
-	private static List<Side> sides(Area area) {
+	static List<Side> sides(Area area, int LANE_WIDTH) {
 		double first = Math.floor(area.minX() + LANE_WIDTH / 2.0) + 0.5;
 		return List.of(
 			new Side(area.minX() - 0.5, area.minZ() + 1.5, 1, true),
