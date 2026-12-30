@@ -94,7 +94,12 @@ final class SimGame implements Game {
 	private float yaw, pitch;
 	private final Mining mining = new Mining();
 	private BlockPos destroying;
-	private int serverSlot;
+	private int sentSlot, serverSlot;
+	/**
+	 * Eficiencia que aplica cada lado. Es un atributo del jugador: el servidor la cambia en su tick al ver otra cosa en la
+	 * mano y el cliente se entera un viaje después. −1: aún sin mirar.
+	 */
+	private int efficiency = -1, serverEfficiency = -1;
 
 	/** Ida: lo que el cliente manda. Vuelta: lo que el servidor contesta. */
 	private final DelayLine<Runnable> up;
@@ -117,7 +122,6 @@ final class SimGame implements Game {
 	/** Rotura de varios ticks que el servidor está contando. */
 	private BlockPos serverBreaking;
 	private long serverStarted;
-	private float serverSpeed;
 	private double serverX, serverY, serverZ;
 	private boolean serverGround = true;
 	private float serverYaw, serverPitch;
@@ -159,7 +163,7 @@ final class SimGame implements Game {
 		if (haste > 0) vitals.effect("minecraft:haste", haste - 1, 20_000);
 		vitals.spawn(x, y, z);
 		inventory.setSelectedSlot(slot);
-		serverSlot = slot;
+		sentSlot = serverSlot = slot;
 		serverX = x;
 		serverY = y;
 		serverZ = z;
@@ -224,6 +228,7 @@ final class SimGame implements Game {
 	void begin(long now) {
 		tick = now;
 		started = null;
+		if (efficiency < 0) efficiency = serverEfficiency = level(inventory.getItem(inventory.getSelectedSlot()), "efficiency");
 		for (SimDrop drop : drops.values()) drop.age++;
 		vitals.clientTick();
 		down.deliver(tick, Runnable::run);
@@ -252,6 +257,7 @@ final class SimGame implements Game {
 
 	/** El jugador se mueve y manda dónde quedó. `routed`: ya lo movió una ruta y no se le aplica la física. */
 	void move(boolean routed) {
+		carry();
 		if (!routed) player.tick(new dev.benchclient.sim.Keys(keys.up.down, keys.back.down, keys.left.down, keys.right.down, keys.jump.down,
 			keys.sprint.down), yaw);
 		echo.send(tick, player.sprinting);
@@ -276,11 +282,28 @@ final class SimGame implements Game {
 	/** El servidor atiende lo que le llegó de este jugador y le da lo que alcance. */
 	void receive() {
 		up.deliver(tick, Runnable::run);
+		equip();
 		// Antes de recoger: lo recogido ahora se manda en el tick siguiente, como el resto del inventario. El cuerpo va
 		// después: lo que gaste o desgaste sale en esa misma tanda.
 		seat.serverTick(tick);
 		vitals.serverTick(serverX, serverY, serverZ);
 		pickUp();
+	}
+
+	/** Como el juego: avisa de la casilla elegida en cada tick y antes de usar algo, solo si cambió. */
+	private void carry() {
+		int slot = inventory.getSelectedSlot();
+		if (slot == sentSlot) return;
+		sentSlot = slot;
+		up.send(tick, () -> serverSlot = slot);
+	}
+
+	/** Lo que se atendió antes en este tick aún usó la Eficiencia de lo que había en la mano. */
+	private void equip() {
+		int held = level(seat.held().getItem(serverSlot), "efficiency");
+		if (held == serverEfficiency) return;
+		serverEfficiency = held;
+		down.send(tick, () -> efficiency = held);
 	}
 
 	/** Un cambio del mundo que no hace este worker (otro worker, grava), ya en el tick del servidor. */
@@ -402,13 +425,13 @@ final class SimGame implements Game {
 		});
 	}
 
-	private float progress(ItemStack tool, BlockState state, BlockPos pos, boolean ground, int haste) {
+	private float progress(ItemStack tool, BlockState state, BlockPos pos, boolean ground, int haste, int efficiency) {
 		float hardness = state.getDestroySpeed(client, pos);
 		if (hardness < 0) return 0;
 		if (hardness == 0) return 1;
 		float speed = tool.getDestroySpeed(state);
 		boolean harvests = !state.requiresCorrectToolForDrops() || tool.isCorrectToolForDrops(state);
-		return Mining.speed(hardness, speed, level(tool, "efficiency"), haste, harvests, ground);
+		return Mining.speed(hardness, speed, efficiency, haste, harvests, ground);
 	}
 
 	@Override
@@ -777,7 +800,7 @@ final class SimGame implements Game {
 
 		@Override
 		public float destroyProgress(BlockState state, BlockPos pos) {
-			return progress(inventory.getItem(inventory.getSelectedSlot()), state, pos, player.onGround, vitals.haste());
+			return progress(inventory.getItem(inventory.getSelectedSlot()), state, pos, player.onGround, vitals.haste(), efficiency);
 		}
 
 		@Override
@@ -906,6 +929,7 @@ final class SimGame implements Game {
 
 		@Override
 		public void useItemOn(Body who, InteractionHand hand, BlockHitResult hit) {
+			carry();
 			BlockPos against = hit.getBlockPos().immutable();
 			if (vitals.use(against, client.getBlockState(against), sequence + 1)) {
 				sequence++;
@@ -940,6 +964,7 @@ final class SimGame implements Game {
 
 		@Override
 		public void useItem(Body who, InteractionHand hand) {
+			carry();
 			vitals.useItem();
 		}
 
@@ -955,8 +980,7 @@ final class SimGame implements Game {
 
 		@Override
 		public void sendCarriedItem() {
-			int slot = inventory.getSelectedSlot();
-			up.send(tick, () -> serverSlot = slot);
+			carry();
 		}
 
 		@Override
@@ -984,21 +1008,23 @@ final class SimGame implements Game {
 		}
 		serverBreaking = null;
 		if (!state.isAir()) {
-			float speed = progress(inventory.getItem(serverSlot), state, pos, ground, vitals.serverHaste());
+			float speed = progress(seat.held().getItem(serverSlot), state, pos, ground, vitals.serverHaste(), serverEfficiency);
 			if (speed >= 1) {
 				serverBreak(pos, serverSlot);
 			} else {
 				serverBreaking = pos;
 				serverStarted = tick;
-				serverSpeed = speed;
 			}
 		}
 		answer(pos, number);
 	}
 
 	private void serverStop(BlockPos pos, boolean ground, int number) {
-		if (pos.equals(serverBreaking) && serverSpeed * (tick - serverStarted + 1) >= 0.7F) serverBreak(pos, serverSlot);
-		else if (!server.getBlockState(pos).isAir()) counts.merge("rechazos", 1, Integer::sum);
+		BlockState state = server.getBlockState(pos);
+		// Como el juego: cuenta la velocidad de ahora, no la de cuando empezó.
+		float speed = state.isAir() ? 0 : progress(seat.held().getItem(serverSlot), state, pos, ground, vitals.serverHaste(), serverEfficiency);
+		if (pos.equals(serverBreaking) && speed * (tick - serverStarted + 1) >= 0.7F) serverBreak(pos, serverSlot);
+		else if (!state.isAir()) counts.merge("rechazos", 1, Integer::sum);
 		serverBreaking = null;
 		answer(pos, number);
 	}

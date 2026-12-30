@@ -48,6 +48,8 @@ Todo está unido en `main`: física, contenedores, cuerpo, parámetros, reparto 
 
 **No reemplaza a Baritone todavía.** Los dos atascos son al subir: ticks 3281 a 4049, desde `452,38,-1` hacia `449,41,-1`; y 9161 a 9929, desde `455,35,-1` hacia `454,36,-1`. Recalcula la misma ruta y a la cuarta se rinde (`ATASCADO`); el worker siguió por su cuenta. Causa sin averiguar; la grabación está completa (6 de 6). No se corrió lo mismo con Baritone para comparar.
 
+**Causa y arreglo (2026-12-30):** muy probablemente, el controlador soltaba las teclas en el aire y la ruta no terminaba los saltos. Con el arreglo, la misma rampa (`15-15-38`) salió válida y sin atascos.
+
 Falta también lava junto a la rampa. Órdenes, desde `bench/`:
 
 ```

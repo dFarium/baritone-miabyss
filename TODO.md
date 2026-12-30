@@ -10,7 +10,7 @@ Mapa de ruta del proyecto. Se actualiza sobre la marcha; «Ahora» es lo que est
 
 Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/resultados/2026-12-29-tiempos-del-worker.md). El orden es una propuesta; lo decide el usuario.
 
-**Simulador, al 2026-12-30:** la corrida completa ya se simula; falta la paridad de paredes y viajes. Pasos en [docs/24](docs/24-retomar-simulador.md), números en [el resultado](docs/resultados/2026-12-30-corrida-completa-simulada.md).
+**Simulador, al 2026-12-30:** la corrida completa ya se simula y el trabajo total sale a un +1 % del juego. Falta confirmar, con más corridas, que cada actividad queda a menos del 10 %. Pasos en [docs/24](docs/24-retomar-simulador.md), números en [el resultado](docs/resultados/2026-12-30-corrida-completa-simulada.md).
 
 | Prioridad | Tarea | Estado | Pasos o dato |
 |---|---|---|---|
@@ -22,7 +22,8 @@ Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/re
 | 1 | Heurística por pesos, con el Haste primero ([docs/23](docs/23-heuristica.md)) | [ ] | Pedido del usuario. Picar mientras dure la poción; limpiar, recoger y depositar cuando se acabe |
 | 1 | Recogida final de objetos | [ ] | Con el simulador. Subió de 11 a 22 s por worker. Mejorar el orden, medir con 2 workers y 4 sectores |
 | 0 | Atasco al volver al carril ([detalle](docs/resultados/2026-12-30-atasco-volver-al-carril.md)) | [x] | Pica lo que estorba y avisa si no avanza. Cuatro corridas en el juego sin atascos |
-| 0 | Paredes en el simulador: trabaja más que en el juego | [ ] | `pared-recoge` +81 %, `pared-camino` +28 %. Averiguar la causa |
+| 0 | Paredes en el simulador: trabajaba distinto que en el juego | [x] | Eran las marcas de Orey del banco y la Eficiencia, que llega con atraso ([detalle](docs/resultados/2026-12-30-corrida-completa-simulada.md#de-dónde-venían-las-diferencias)) |
+| 1 | Paredes: tapar y picar por tandas | [ ] | Cada vuelta del bloque al pico cuesta 3-5 ticks de más con 100 ms de ping. Probarlo en el simulador |
 | 0 | Paradas raras: paredes (2 de 192 semillas) y caída con 8 workers (1 de 8) | [ ] | Paran al worker. Averiguar si pasa en el juego |
 | 4 | El banco falla a veces al medir el ping | [ ] | Dos veces; al repetir arranca. Causa sin averiguar |
 | 1 | Objetos bloqueados a fin de carril | [ ] | Hasta 5 s por objeto; un atasco de 18 s. No ir si el camino recto está bloqueado |

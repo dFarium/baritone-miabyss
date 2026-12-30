@@ -31,6 +31,8 @@ Aire y fluidos sin colisión; cubo para piedra, adoquín, minerales y mesa; cofr
 |---|---|---|---|
 | Avance por tick | `velocidad / dureza / 30` (100 si la herramienta no sirve) | `BlockBehaviour.getDestroyProgress` | grabada |
 | Velocidad | pico de netherita 9; si > 1, `+ eficiencia² + 1`; `×(1 + 0,2·Haste)`; en el aire `/5` | `Player.getDestroySpeed` | grabada (suelo); aire leída |
+| Eficiencia | atributo del jugador: el servidor la cambia en su tick al ver otro objeto en la mano y el cliente se entera un viaje después. Hasta entonces, tras un bloque, el pico pica sin ella | `LivingEntity`, cambio de equipo | grabada |
+| Casilla | el cliente avisa al final del tick si cambió, y antes de usar un objeto | `ensureHasSentCarriedItem` | grabada |
 | Durezas | piedra 1,5; adoquín 2; cofre y mesa 2,5; minerales y puerta 3 | registro de bloques | grabada piedra, hierro, carbón |
 | Romper | avance ≥ 1 al empezar: en el acto; si no, se suma cada tick hasta 1 | `MultiPlayerGameMode` | grabada |
 | Espera | 5 ticks tras un bloque de varios ticks, salvo que se suelte (el worker lo hace) | `continueDestroyBlock` | ver fallos |
