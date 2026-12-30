@@ -3,12 +3,9 @@ package dev.benchclient;
 import dev.benchclient.core.Ores;
 import dev.benchclient.core.PickChoice;
 import dev.benchclient.core.Trace;
-import dev.benchclient.mixin.GameModeAccess;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.ItemTags;
@@ -53,17 +50,17 @@ final class Miner {
 	}
 
 	/** Punto visible del bloque, comprobado con el mismo rayo que usa el juego para apuntar; null si no se puede. */
-	static BlockHitResult aim(LocalPlayer player, BlockPos pos) {
+	static BlockHitResult aim(Game.Body player, BlockPos pos) {
 		return aimFrom(player, player.getEyePosition(), pos, null);
 	}
 
 	/** Como el anterior, desde donde estarían los ojos y solo por la cara pedida (null: cualquiera). */
-	static BlockHitResult aimFrom(LocalPlayer player, Vec3 eye, BlockPos pos, Direction only) {
+	static BlockHitResult aimFrom(Game.Body player, Vec3 eye, BlockPos pos, Direction only) {
 		return aimFrom(player, eye, pos, only, () -> true);
 	}
 
 	/** Como el anterior, pidiendo permiso para cada rayo: la traza no puede gastar sin tope. */
-	static BlockHitResult aimFrom(LocalPlayer player, Vec3 eye, BlockPos pos, Direction only, BooleanSupplier ray) {
+	static BlockHitResult aimFrom(Game.Body player, Vec3 eye, BlockPos pos, Direction only, BooleanSupplier ray) {
 		double range = player.blockInteractionRange();
 		for (Direction face : Direction.values()) {
 			if (only != null && face != only) continue;
@@ -79,7 +76,7 @@ final class Miner {
 				if (eye.distanceToSqr(point) > range * range) continue;
 				if (!ray.getAsBoolean()) return null;
 				Vec3 end = eye.add(point.subtract(eye).normalize().scale(range));
-				BlockHitResult hit = player.level().clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+				BlockHitResult hit = player.clip(eye, end, ClipContext.Block.OUTLINE);
 				if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(pos) && (only == null || hit.getDirection() == only)) return hit;
 			}
 		}
@@ -87,18 +84,18 @@ final class Miner {
 	}
 
 	/** Empieza un bloque. Devuelve true si se rompió en este mismo tick. */
-	boolean start(Minecraft mc, BlockHitResult hit) {
+	boolean start(Game mc, BlockHitResult hit) {
 		BlockPos pos = hit.getBlockPos();
 		if (!area.contains(pos) && !pos.equals(permitted)) throw new IllegalStateException("Fuera del área: " + pos);
 		permitted = null;
-		BlockState state = mc.level.getBlockState(pos);
+		BlockState state = mc.level().getBlockState(pos);
 		// Con un bloque a medias no se cambia de casilla. Sin pico servible no se rompe: ni a mano ni con el gastado.
 		if (current == null && !hold(mc, state)) return false;
-		look(mc.player, hit.getLocation());
+		look(mc.player(), hit.getLocation());
 		trace(pos, state);
-		mc.gameMode.startDestroyBlock(pos, hit.getDirection());
-		if (state.getDestroyProgress(mc.player, mc.level, pos) >= 1) {
-			swing(mc.player);
+		mc.gameMode().startDestroyBlock(pos, hit.getDirection());
+		if (mc.player().destroyProgress(state, pos) >= 1) {
+			swing(mc.player());
 			return true;
 		}
 		current = pos.immutable();
@@ -107,19 +104,19 @@ final class Miner {
 	}
 
 	/** No queda pico con el que picar: la excavación espera. Leerlo es local, sin paquetes. */
-	static boolean exhausted(LocalPlayer player) {
+	static boolean exhausted(Game.Body player) {
 		return !PickChoice.usable(picks(player.getInventory()));
 	}
 
 	/** Deja en la mano el pico que toca para este bloque; si ya está, no manda nada. False sin ninguno servible. */
-	private boolean hold(Minecraft mc, BlockState state) {
-		Inventory inventory = mc.player.getInventory();
+	private boolean hold(Game mc, BlockState state) {
+		Inventory inventory = mc.player().getInventory();
 		int slot = PickChoice.choose(picks(inventory), inventory.getSelectedSlot(), Ores.ore(state.typeHolder().getRegisteredName()),
 			wantStone.getAsBoolean());
 		if (slot < 0) return false;
 		inventory.setSelectedSlot(slot);
 		// `startDestroyBlock` no manda la casilla: sin esto el servidor recibiría la rotura con el pico anterior.
-		access(mc).bench$sendCarriedItem();
+		mc.gameMode().sendCarriedItem();
 		return true;
 	}
 
@@ -145,17 +142,17 @@ final class Miner {
 	}
 
 	/** Sigue con el bloque a medias. Devuelve true si se rompió. */
-	boolean resume(Minecraft mc) {
-		BlockHitResult hit = mc.level.getBlockState(current).isAir() ? null : aim(mc.player, current);
-		access(mc).bench$setDestroying(true);
+	boolean resume(Game mc) {
+		BlockHitResult hit = mc.level().getBlockState(current).isAir() ? null : aim(mc.player(), current);
+		mc.gameMode().setDestroying(true);
 		if (hit == null) {
 			// Desapareció o quedó tapado: se cancela también en el servidor.
-			mc.gameMode.stopDestroyBlock();
+			mc.gameMode().stopDestroyBlock();
 			current = null;
 			return false;
 		}
-		look(mc.player, hit.getLocation());
-		if (Trace.on()) trace(current, mc.level.getBlockState(current));
+		look(mc.player(), hit.getLocation());
+		if (Trace.on()) trace(current, mc.level().getBlockState(current));
 		return advance(mc, hit);
 	}
 
@@ -164,34 +161,30 @@ final class Miner {
 		if (Trace.on()) Trace.strike(pos.getX(), pos.getY(), pos.getZ(), Ores.ore(state.typeHolder().getRegisteredName()));
 	}
 
-	private boolean advance(Minecraft mc, BlockHitResult hit) {
-		mc.gameMode.continueDestroyBlock(current, hit.getDirection());
-		swing(mc.player);
-		boolean broken = mc.level.getBlockState(current).isAir();
+	private boolean advance(Game mc, BlockHitResult hit) {
+		mc.gameMode().continueDestroyBlock(current, hit.getDirection());
+		swing(mc.player());
+		boolean broken = mc.level().getBlockState(current).isAir();
 		if (broken) {
 			current = null;
-			access(mc).bench$setDestroyDelay(0);
+			mc.gameMode().setDestroyDelay(0);
 		}
 		// Sin el botón del ratón pulsado, el juego cancelaría el bloque a medias en este mismo tick.
-		access(mc).bench$setDestroying(false);
+		mc.gameMode().setDestroying(false);
 		return broken;
 	}
 
-	void stop(Minecraft mc) {
-		if (current != null) access(mc).bench$setDestroying(true);
-		mc.gameMode.stopDestroyBlock();
+	void stop(Game mc) {
+		if (current != null) mc.gameMode().setDestroying(true);
+		mc.gameMode().stopDestroyBlock();
 		current = null;
 	}
 
-	private static GameModeAccess access(Minecraft mc) {
-		return (GameModeAccess) mc.gameMode;
-	}
-
-	private static void swing(LocalPlayer player) {
+	private static void swing(Game.Body player) {
 		player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
 	}
 
-	static void look(LocalPlayer player, Vec3 point) {
+	static void look(Game.Body player, Vec3 point) {
 		Vec3 d = point.subtract(player.getEyePosition());
 		player.setYRot((float) Math.toDegrees(Math.atan2(-d.x, d.z)));
 		player.setXRot((float) -Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z))));

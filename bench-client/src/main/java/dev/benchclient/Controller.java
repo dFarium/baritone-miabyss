@@ -1,17 +1,16 @@
 package dev.benchclient;
 
 import com.google.gson.JsonObject;
-import net.minecraft.client.Minecraft;
 
 /** Una forma de minar. Todos los métodos se llaman desde el hilo del juego. */
 interface Controller {
-	void start(Minecraft mc);
+	void start(Game mc);
 
 	/** Se llama al principio de cada tick de la ventana medida. */
-	void tick(Minecraft mc);
+	void tick(Game mc);
 
 	/** Qué intentaba hacer en este tick; el runner le suma si llegó a romper. */
-	String activity(Minecraft mc);
+	String activity(Game mc);
 
 	/** Verdadero cuando ya no queda nada por hacer: la ventana se cierra antes de tiempo. */
 	default boolean finished() {
@@ -23,7 +22,7 @@ interface Controller {
 		return 0;
 	}
 
-	void stop(Minecraft mc);
+	void stop(Game mc);
 
 	/** Añade al tick registrado lo propio del controlador. */
 	default void annotate(JsonObject tick) {}
@@ -34,7 +33,7 @@ interface Controller {
 		return null;
 	}
 
-	default Boolean reach(Minecraft mc) {
+	default Boolean reach(Game mc) {
 		return null;
 	}
 

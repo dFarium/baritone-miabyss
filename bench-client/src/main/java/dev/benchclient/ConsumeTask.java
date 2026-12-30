@@ -16,8 +16,6 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.ByteArrayTag;
 import net.minecraft.nbt.CompoundTag;
@@ -42,7 +40,7 @@ final class ConsumeTask implements Task {
 	private static final Set<String> PREFABS = Arrays.stream(System.getProperty("bench.pociones", Supplies.PREFAB).split(","))
 		.map(String::strip).filter(id -> !id.isEmpty()).collect(Collectors.toUnmodifiableSet());
 
-	private final Minecraft mc;
+	private final Game mc;
 	private final Supplier<Supplies.Status> status;
 	/** Avisos al usuario. */
 	private final Consumer<String> alert;
@@ -64,7 +62,7 @@ final class ConsumeTask implements Task {
 	private int previous = -1;
 	private JsonObject note;
 
-	ConsumeTask(Minecraft mc, Supplier<Supplies.Status> status, Consumer<String> alert) {
+	ConsumeTask(Game mc, Supplier<Supplies.Status> status, Consumer<String> alert) {
 		this.mc = mc;
 		this.status = status;
 		this.alert = alert;
@@ -100,13 +98,13 @@ final class ConsumeTask implements Task {
 		if (elapsed > 0) return true;
 		kind = null;
 		starving = false;
-		if (!mc.player.onGround()) return false;
-		for (Supplies.Kind each : Supplies.Kind.values()) if (!active[each.ordinal()] && count(mc.player, each) > 0) active[each.ordinal()] = true;
+		if (!mc.player().onGround()) return false;
+		for (Supplies.Kind each : Supplies.Kind.values()) if (!active[each.ordinal()] && count(mc.player(), each) > 0) active[each.ordinal()] = true;
 		if (!active()) return false;
 		Supplies.Status now = status.get();
 		// La comida manda sobre la poción.
 		if (active[Supplies.Kind.FOOD.ordinal()]) {
-			boolean has = count(mc.player, Supplies.Kind.FOOD) > 0;
+			boolean has = count(mc.player(), Supplies.Kind.FOOD) > 0;
 			boolean hungry = Supplies.wantsFood(now);
 			// Solo vuelve a avisar tras haber tenido: un trayecto no cuenta.
 			if (has || hungry) warn(Supplies.Kind.FOOD, !has, "Sin comida: se sigue trabajando");
@@ -115,7 +113,7 @@ final class ConsumeTask implements Task {
 		}
 		if (kind == null && !starving && active[Supplies.Kind.POTION.ordinal()] && ticks >= retryAt[Supplies.Kind.POTION.ordinal()]
 			&& Supplies.wantsPotion(now)) {
-			boolean has = count(mc.player, Supplies.Kind.POTION) > 0;
+			boolean has = count(mc.player(), Supplies.Kind.POTION) > 0;
 			warn(Supplies.Kind.POTION, !has, "Sin pociones: se sigue sin prisa");
 			if (has) kind = Supplies.Kind.POTION;
 		}
@@ -129,7 +127,7 @@ final class ConsumeTask implements Task {
 			.en("comida", now.food()).en("herido", now.hurt()).en("haste", now.hasteTicks()).en("viajePendiente", now.tripPending())
 			.en("sinComidaGrave", starving);
 		for (Supplies.Kind each : List.of(Supplies.Kind.FOOD, Supplies.Kind.POTION)) {
-			int held = count(mc.player, each);
+			int held = count(mc.player(), each);
 			Decisions.Candidate candidate = decision.candidate().id("que", each).with("llevadas", held)
 				.score(each == Supplies.Kind.FOOD ? 0 : 1);
 			if (each == kind) decision.chose(candidate);
@@ -175,7 +173,7 @@ final class ConsumeTask implements Task {
 		Walker.stop(mc);
 		Trace.state(kind == null ? Trace.Do.ESPERA_OTRO : kind == Supplies.Kind.FOOD ? Trace.Do.COME : Trace.Do.BEBE);
 		if (kind == null) return;
-		LocalPlayer player = mc.player;
+		Game.Body player = mc.player();
 		Inventory inventory = player.getInventory();
 		elapsed++;
 		if (elapsed > Supplies.TIMEOUT_TICKS) {
@@ -199,7 +197,7 @@ final class ConsumeTask implements Task {
 			// Un clic: se intercambia con una casilla de la barra que no tenga herramienta.
 			int free = WallRepair.spare(inventory);
 			if (free < 0) give("sin casilla libre en la barra");
-			else mc.gameMode.handleContainerInput(player.inventoryMenu.containerId, slot, free, ContainerInput.SWAP, player);
+			else mc.gameMode().handleContainerInput(player.inventoryId(), slot, free, ContainerInput.SWAP, player);
 		} else if (inventory.getSelectedSlot() != slot) {
 			if (previous < 0) previous = inventory.getSelectedSlot();
 			inventory.setSelectedSlot(slot);
@@ -207,9 +205,9 @@ final class ConsumeTask implements Task {
 			held = count(player, kind);
 			foodBefore = player.getFoodData().getFoodLevel();
 			hasteBefore = hasteTicks(player);
-			BenchClient.holdingUse = true;
+			mc.holdingUse(true);
 			using = true;
-			mc.gameMode.useItem(player, InteractionHand.MAIN_HAND);
+			mc.gameMode().useItem(player, InteractionHand.MAIN_HAND);
 		}
 	}
 
@@ -224,9 +222,9 @@ final class ConsumeTask implements Task {
 
 	/** Suelta el objeto y deja en la mano lo que había. */
 	private void finish() {
-		BenchClient.holdingUse = false;
-		if (mc.player.isUsingItem()) mc.gameMode.releaseUsingItem(mc.player);
-		if (previous >= 0) mc.player.getInventory().setSelectedSlot(previous);
+		mc.holdingUse(false);
+		if (mc.player().isUsingItem()) mc.gameMode().releaseUsingItem(mc.player());
+		if (previous >= 0) mc.player().getInventory().setSelectedSlot(previous);
 		previous = -1;
 		using = false;
 		elapsed = 0;
@@ -240,7 +238,7 @@ final class ConsumeTask implements Task {
 	}
 
 	/** Ticks que le quedan a la prisa de nivel suficiente; 0 sin ella. */
-	static int hasteTicks(LocalPlayer player) {
+	static int hasteTicks(Game.Body player) {
 		var effect = player.getEffect(MobEffects.HASTE);
 		if (effect == null || effect.getAmplifier() + 1 < Supplies.HASTE_LEVEL) return 0;
 		return effect.isInfiniteDuration() ? Integer.MAX_VALUE : effect.getDuration();
@@ -251,7 +249,7 @@ final class ConsumeTask implements Task {
 	}
 
 	/** Unidades en el inventario. */
-	static int count(LocalPlayer player, Supplies.Kind kind) {
+	static int count(Game.Body player, Supplies.Kind kind) {
 		return player.getInventory().getNonEquipmentItems().stream().filter(matches(kind)).mapToInt(ItemStack::getCount).sum();
 	}
 

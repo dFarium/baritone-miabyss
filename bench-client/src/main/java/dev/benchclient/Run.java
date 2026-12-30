@@ -48,7 +48,10 @@ final class Run {
 	/** La orden entera, para la cabecera de la grabación. */
 	private final JsonObject order;
 
+	/** Lo que el controlador ve y hace. */
+	private final Game game;
 	Run(JsonObject message, Control control) {
+		game = new LiveGame(Minecraft.getInstance());
 		this.control = control;
 		order = message;
 		// El área del modo orquestado la da la asignación.
@@ -62,7 +65,7 @@ final class Run {
 		controller = switch (name) {
 			case "rafaga" -> new BurstController(area, control);
 			case "propio" -> worker(area, message);
-			case "orquestado" -> new OrchestratedController(message);
+			case "orquestado" -> new OrchestratedController(game, message);
 			case "baritone-base" -> new BaritoneController(area, false);
 			case "baritone-ajustado" -> new BaritoneController(area, true);
 			default -> throw new IllegalArgumentException("Controlador desconocido: " + name);
@@ -86,7 +89,7 @@ final class Run {
 				dev.benchclient.core.ChestChoice.Category.STONE);
 		}
 		Path saved = message.has("saved") ? Path.of(message.get("saved").getAsString()) : null;
-		return new WorkerController(lanes, depot, saved, resume, this::reply);
+		return new WorkerController(game, lanes, depot, saved, resume, this::reply);
 	}
 
 	private LaneController bySectors(Area area, JsonObject message) {
@@ -142,11 +145,11 @@ final class Run {
 			// El área de las corridas sin orquestador; con él, la da cada asignación.
 			if (order.has("box")) Recording.zones(true, List.of(order.getAsJsonArray("box").asList().stream()
 				.mapToInt(JsonElement::getAsInt).toArray()));
-			controller.start(mc);
+			controller.start(game);
 		}
 		Trace.begin();
 		Recording.beforeTick();
-		controller.tick(mc);
+		controller.tick(game);
 	}
 
 	private boolean settled(LocalPlayer player) {
@@ -181,7 +184,7 @@ final class Run {
 		tick.addProperty("haste", hasteLevel(player));
 		tick.addProperty("destroying", mc.gameMode.isDestroying());
 		tick.addProperty("sent", BenchClient.SENT.getAndSet(0));
-		tick.addProperty("activity", controller.activity(mc));
+		tick.addProperty("activity", controller.activity(game));
 		String state = controller.state();
 		if (state != null) tick.addProperty("state", state);
 		if (ordered != null) tick.addProperty("order", ordered);
@@ -189,11 +192,11 @@ final class Run {
 		ordered = null;
 		trace(mc, tick);
 		record(tick.toString());
-		Recording.afterTick(mc, controller);
+		Recording.afterTick(mc, game, controller);
 		boolean complete = controller.finished();
 		if (now - startNanos < durationNanos && !complete) return;
 
-		controller.stop(mc);
+		controller.stop(game);
 		finished = true;
 		Recording.stop();
 		Trace.enable(false);
@@ -210,7 +213,7 @@ final class Run {
 	/** Los campos de docs/19-traza.md, con lo que dejó el tick ya terminado. */
 	private void trace(Minecraft mc, JsonObject tick) {
 		var keys = mc.options;
-		Trace.finish(keys.keyUp.isDown() || keys.keyDown.isDown() || keys.keyLeft.isDown() || keys.keyRight.isDown() || Travel.pathing());
+		Trace.finish(keys.keyUp.isDown() || keys.keyDown.isDown() || keys.keyLeft.isDown() || keys.keyRight.isDown() || game.route().pathing());
 		Trace.Do state = Trace.current();
 		tick.addProperty("do", state.text());
 		if (Trace.walk()) tick.addProperty("walk", true);
@@ -228,7 +231,7 @@ final class Run {
 		}
 		if (Trace.item() != null) tick.addProperty("item", Trace.item());
 		if (recorded++ % 5 == 0 && !Trace.struck()) {
-			Boolean reach = controller.reach(mc);
+			Boolean reach = controller.reach(game);
 			if (reach != null) tick.addProperty("reach", reach);
 		}
 		Trace.Choice choice = Trace.takeChoice();
@@ -283,7 +286,7 @@ final class Run {
 		finished = true;
 		Recording.stop();
 		Trace.enable(false);
-		controller.stop(mc);
+		controller.stop(game);
 		try {
 			close();
 		} catch (UncheckedIOException error) {

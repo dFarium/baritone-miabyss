@@ -8,14 +8,13 @@ import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.function.Consumer;
-import net.minecraft.client.Minecraft;
 
 /** El controlador propio dentro de un `Worker`: órdenes del runner y estado guardado. */
 final class WorkerController implements Controller {
 	/** Por debajo de esta velocidad horizontal el jugador está parado: recién entonces se confirma la pausa. */
 	private static final double STILL = 0.003;
 
-	private final Minecraft mc = Minecraft.getInstance();
+	private final Game mc;
 	private final LaneController lanes;
 	private final MineTask mine;
 	private final Worker worker = new Worker();
@@ -32,7 +31,8 @@ final class WorkerController implements Controller {
 	/** Falta confirmar `pausar`. */
 	private boolean confirmPause;
 
-	WorkerController(LaneController lanes, DepositTask.Depot depot, Path saved, boolean resume, Consumer<JsonObject> send) {
+	WorkerController(Game mc, LaneController lanes, DepositTask.Depot depot, Path saved, boolean resume, Consumer<JsonObject> send) {
+		this.mc = mc;
 		this.lanes = lanes;
 		this.saved = saved;
 		this.resume = resume;
@@ -63,7 +63,7 @@ final class WorkerController implements Controller {
 			case "visita" -> {
 				if (visit != null && !visit.done()) return;
 				// Sin `y`, el destino está en el piso en que va el jugador.
-				double y = message.has("y") ? message.get("y").getAsDouble() : mc.player.getY();
+				double y = message.has("y") ? message.get("y").getAsDouble() : mc.player().getY();
 				visit = new VisitTask(mc, lanes, message.get("x").getAsDouble(), y, message.get("z").getAsDouble(),
 					() -> send.accept(Control.message("visitado")));
 				worker.add(visit);
@@ -73,7 +73,7 @@ final class WorkerController implements Controller {
 	}
 
 	@Override
-	public void start(Minecraft mc) {
+	public void start(Game mc) {
 		if (resume) {
 			try {
 				written = SavedState.read(saved);
@@ -87,12 +87,12 @@ final class WorkerController implements Controller {
 	}
 
 	@Override
-	public void tick(Minecraft mc) {
-		if (confirmPause && worker.state() == Worker.State.PAUSED && mc.player.onGround()
-			&& mc.player.getDeltaMovement().horizontalDistance() < STILL) {
+	public void tick(Game mc) {
+		if (confirmPause && worker.state() == Worker.State.PAUSED && mc.player().onGround()
+			&& mc.player().getDeltaMovement().horizontalDistance() < STILL) {
 			confirmPause = false;
 			JsonObject message = Control.message("pausado");
-			message.addProperty("tNanos", System.nanoTime());
+			message.addProperty("tNanos", mc.nanoTime());
 			send.accept(message);
 		}
 		worker.observe();
@@ -120,7 +120,7 @@ final class WorkerController implements Controller {
 	}
 
 	@Override
-	public String activity(Minecraft mc) {
+	public String activity(Game mc) {
 		if (worker.current() == mine) return mine.activity();
 		if (deposit != null && worker.current() == deposit) return "deposito";
 		if (worker.current() != null) return "visita";
@@ -145,10 +145,10 @@ final class WorkerController implements Controller {
 	}
 
 	@Override
-	public void stop(Minecraft mc) {
+	public void stop(Game mc) {
 		lanes.stop(mc);
 		// Si se corta a medio traslado, Baritone seguiría andando.
-		if (mc.player != null) {
+		if (mc.player() != null) {
 			Travel.halt(mc);
 			if (deposit != null) deposit.close();
 		}
