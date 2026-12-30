@@ -86,13 +86,18 @@ Meta de la jornada: que el simulador haga **todas** las actividades del worker c
 | Picar carriles y cambiar de carril | [ ] | [ ] |
 | Recoger: al paso, a fin de carril y al final | [ ] | [ ] |
 | Paredes: mineral, parche y revisión | [ ] | [ ] |
+| Inventario: espacio, montones y botar lo que sobra | [ ] | [ ] |
+| Mochilas: guardar y vaciar, con las reglas del plugin | [ ] | [ ] |
 | Cambio de pico | [ ] | [ ] |
 | Compactar | [ ] | [ ] |
 | Comida y pociones | [ ] | [ ] |
-| Depósito, cofres, mochilas y lava | [ ] | [ ] |
+| Depósito: cofres, cuotas y lava | [ ] | [ ] |
 | Viajes (Baritone, aproximados) | [ ] | [ ] |
 | Esperas y reparto con varios workers | [ ] | [ ] |
 | Retirada y cuarto seguro | [ ] | [ ] |
+| Rampa y bajada de piso | [ ] | [ ] |
+
+**Mochilas (pedido del usuario):** las pone un plugin del servidor, así que el simulador reproduce sus reglas ([docs/17](17-mochilas.md)): la ventana de 27 casillas se abre un tick después del clic y tarda además el lag; el contenido se guarda un tick después de cada clic y al cerrar; dos mochilas iguales se bloquean si alguna está abierta; lo que no entró sigue en el inventario y se reintenta. Sirve para ver por qué hoy no ahorran viajes.
 
 Los mobs siguen fuera: la retirada se prueba provocándola. Lo que no aparezca en una grabación puede correr, pero no se da por calibrado.
 
