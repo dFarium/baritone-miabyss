@@ -51,8 +51,13 @@ final class LiveGame implements Game {
 	private LiveHands hands;
 
 	LiveGame(Minecraft mc) {
+		// Lo pone el banco (`--rutas=propias`); por defecto, Baritone.
+		this(mc, "propias".equals(System.getProperty("bench.rutas")));
+	}
+
+	LiveGame(Minecraft mc, boolean ownRoutes) {
 		this.mc = mc;
-		route = new LiveRoute(mc);
+		route = ownRoutes ? new OwnRoute(this) : new LiveRoute(mc);
 	}
 
 	private static Key key(KeyMapping mapping) {

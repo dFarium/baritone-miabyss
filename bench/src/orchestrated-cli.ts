@@ -73,6 +73,7 @@ import { parseVariant, variantDir } from "./variants.ts";
  * No hay ticks del cliente: se juzga con el servidor, el mundo y el orquestador.
  * Cada corrida se graba entera (docs/20-grabacion.md) y se comprueba al cerrarla; `--sin-grabacion` lo apaga, para
  * medir lo que cuesta.
+ * `--rutas=propias`: los caminos largos los hace el buscador propio del mod (docs/22) en vez de Baritone.
  */
 const count = Number(flag("workers") ?? 1);
 if (!Number.isInteger(count) || count < 1 || count > MAX_WORKERS) throw new Error(`--workers debe estar entre 1 y ${MAX_WORKERS}`);
@@ -85,6 +86,9 @@ if (test === "relevo" && count !== 2) throw new Error("--prueba=relevo necesita 
 const repeats = Number(flag("rep") ?? 1);
 const rehearsal = process.argv.includes("--ensayo");
 const startup = process.argv.includes("--arranque");
+/** Quién hace los caminos largos en el mod; sin indicarlo, Baritone. */
+const routes = flag("rutas") ?? "baritone";
+if (process.argv.includes("--rutas") || routes !== "baritone" && routes !== "propias") throw new Error("--rutas debe ser baritone o propias");
 if (startup && rehearsal) throw new Error("--arranque es solo para el juego");
 /** El ensayo no tiene servidor ni juego que grabar. */
 const recording = !rehearsal && !process.argv.includes("--sin-grabacion");
@@ -271,7 +275,7 @@ async function writeWorkerFile(w: Worker): Promise<void> {
   await mkdir(config, { recursive: true });
   for (const name of ["worker-state.json", "worker-state.json.dead"]) rmSync(join(config, name), { force: true });
   await writeFile(join(config, "worker.json"),
-    JSON.stringify({ orchestrator: stack!.address, token: await readFile(w.token, "utf8"), grabar: recording }));
+    JSON.stringify({ orchestrator: stack!.address, token: await readFile(w.token, "utf8"), grabar: recording, rutas: routes }));
 }
 
 /** El juego está dentro cuando su worker se conecta al orquestador. */
@@ -291,7 +295,9 @@ async function joined(w: Worker, game: ManagedProcess, log: string): Promise<voi
 async function startGame(w: Worker): Promise<void> {
   const ready = startup ? null : w.channel.expect("ready", 600_000);
   const command = gameCommand(template, w.port, w.gameDir, w.name);
-  const [program, ...args] = startup ? command.filter((arg) => !arg.startsWith("-Dbench.control=")) : command;
+  const [program, ...rest] = startup ? command.filter((arg) => !arg.startsWith("-Dbench.control=")) : command;
+  // Con `--arranque` va en `worker.json`, como lo pondría el usuario.
+  const args = startup || routes === "baritone" ? rest : [`-Dbench.rutas=${routes}`, ...rest];
   const log = join(w.gameDir, w.logs.length ? `console-${w.logs.length + 1}.log` : "console.log");
   w.logs.push(log);
   const game = launch(program!, args, w.gameDir, log);
