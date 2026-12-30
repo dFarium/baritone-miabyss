@@ -222,6 +222,7 @@ Primera divergencia: bloque golpeado en t=125 (real mueve-baja|- [466.396, 42.0,
 |---|---|
 | `sim.workers`, `sim.sectoresX`, `sim.sectoresZ`, `sim.alto`, `sim.activos` | Tamaño de la corrida |
 | `sim.deposito` (0: sin nicho), `sim.cuota`, `sim.cuotaCobble` (0: sin lava), `sim.compactar`, `sim.seguro`, `sim.paredes`, `sim.cuenca` | El sitio |
+| `sim.arranque` | Ticks hasta que se abre el proyecto; 72, medido en el juego |
 | `sim.picos`, `sim.eficiencia`, `sim.recambio`, `sim.mochilas`, `sim.haste`, `sim.pociones`, `sim.comida` (−1: saciado), `sim.comidaInicial`, `sim.panInicial`, `sim.casilla` | El equipo. El banco de hoy da 32 panes al empezar: `sim.panInicial=32` |
 | `sim.idaVueltaTicks`, `sim.bloquesPorSegundo`, `sim.orqRetrasoMs`, `sim.quietoTicks`, `sim.topeTicks`, `orq.*`, `vetas.*` | Red, ritmo, final y reparto |
 | `worker.*` | Parámetros del worker (`simParametros` los lista) |

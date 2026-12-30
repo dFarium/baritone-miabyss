@@ -10,7 +10,7 @@ Mapa de ruta del proyecto. Se actualiza sobre la marcha; «Ahora» es lo que est
 
 Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/resultados/2026-12-29-tiempos-del-worker.md). El orden es una propuesta; lo decide el usuario.
 
-**Simulador, al 2026-12-30:** la corrida completa ya se simula y el trabajo total sale a un +1 % del juego. Falta confirmar, con más corridas, que cada actividad queda a menos del 10 %. Pasos en [docs/24](docs/24-retomar-simulador.md), números en [el resultado](docs/resultados/2026-12-30-corrida-completa-simulada.md).
+**Simulador, al 2026-12-30:** la corrida completa ya se simula y el trabajo total sale a un 0 % del juego. Con 14 partidas, las actividades principales quedan a un 10 % o menos; las excepciones, de pocos ticks o poco frecuentes, están en el resultado. Pasos en [docs/24](docs/24-retomar-simulador.md), números en [el resultado](docs/resultados/2026-12-30-corrida-completa-simulada.md).
 
 | Prioridad | Tarea | Estado | Pasos o dato |
 |---|---|---|---|
@@ -24,7 +24,10 @@ Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/re
 | 0 | Atasco al volver al carril ([detalle](docs/resultados/2026-12-30-atasco-volver-al-carril.md)) | [x] | Pica lo que estorba y avisa si no avanza. Cuatro corridas en el juego sin atascos |
 | 0 | Paredes en el simulador: trabajaba distinto que en el juego | [x] | Eran las marcas de Orey del banco y la Eficiencia, que llega con atraso ([detalle](docs/resultados/2026-12-30-corrida-completa-simulada.md#de-dónde-venían-las-diferencias)) |
 | 1 | Paredes: tapar y picar por tandas | [ ] | Cada vuelta del bloque al pico cuesta 3-5 ticks de más con 100 ms de ping. Probarlo en el simulador |
-| 0 | Paradas raras: paredes (2 de 192 semillas) y caída con 8 workers (1 de 8) | [ ] | Paran al worker. Averiguar si pasa en el juego |
+| 0 | Paradas del worker en semillas raras ([detalle](docs/resultados/2026-12-30-corrida-completa-simulada.md#paradas-del-worker-encontradas-y-arregladas)) | [x] | Nueve arregladas; 564 de 564 semillas nuevas terminan y 7 partidas en el juego sin paradas |
+| 1 | Empujar contra mineral del sector vecino | [ ] | 100 ticks cada vez. 12 % de las semillas con 2 workers; 7 veces en una partida con 8 |
+| 1 | Repasos que obligan a excavar otra vez | [ ] | 2 de las 5 últimas partidas. Averiguar qué quedó sin picar |
+| 0 | Una hora de simulación | [ ] | Ensayada un minuto. Unas 40.000 corridas y 40 MB (cálculo). Espera la decisión del usuario |
 | 4 | El banco falla a veces al medir el ping | [ ] | Dos veces; al repetir arranca. Causa sin averiguar |
 | 1 | Objetos bloqueados a fin de carril | [ ] | Hasta 5 s por objeto; un atasco de 18 s. No ir si el camino recto está bloqueado |
 | 2 | Picar al cambiar de carril | [~] | Programado, pero `mueve-carril` no bajó (4,6 → 6 s). Averiguar la causa |

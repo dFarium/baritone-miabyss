@@ -1,6 +1,6 @@
 # Corrida completa: simulador contra juego
 
-> **Actualizado:** las diferencias de la primera tabla están explicadas en [De dónde venían las diferencias](#de-dónde-venían-las-diferencias). La comparación vigente es la de esa sección.
+> **Actualizado:** las diferencias de la primera tabla están explicadas en [De dónde venían las diferencias](#de-dónde-venían-las-diferencias). La comparación vigente es la de [Paridad con 14 partidas](#paridad-con-14-partidas).
 
 2 workers, 4 sectores de 16 × 16 × 5, configuración estándar con pan inicial. Juego: `14-13-57`, `14-22-04`, `14-36-36` (Baritone) y `14-43-55` (rutas propias). Simulador: semillas 1 a 192 con `sim.panInicial=32`, siempre con rutas propias.
 
@@ -78,13 +78,73 @@ Ninguna actividad se aparta más de lo que explica el azar, pero tampoco se pued
 
 **Rampa con rutas propias** (`15-15-38`, 1 worker, 10 de alto): válida, 5.150 roturas en 437 s, sin atascos. Es una corrida.
 
-## Fallos pendientes
+## Paridad con 14 partidas
 
-| Fallo | Dónde | Cuánto |
-|---|---|---|
-| «El servidor no acepta la piedra en 7 40 32» | Semilla 19 | 1 de 192 |
-| «No se pudo dejar bien la pared en 11 42 -1»: ningún punto la ve | Semilla 95. Tras corregir la Eficiencia termina, pero el caso puede repetirse | 1 de 192 |
-| «Cayó bajo el suelo de su pasada»: W8 cae por un hueco camino del depósito | 8 workers, semilla 8 (medido por el agente) | 1 de 8 |
-| «El servidor cerró la conexión de ping» al arrancar el banco | Juego, segunda vez que pasa | 1 de 6 arranques de hoy |
+Juego: 14 partidas del 2026-12-30 con terreno limpio y rutas propias, 2 workers y 4 sectores (`14-57-13` y de `15-25-05` a `17-23-07`). Las cinco últimas, con la versión final del worker. Simulador: 192 semillas. Medias de ticks sumados entre los dos workers.
 
-Los tres primeros paran al worker. No se sabe aún si son del worker o del simulador.
+| Actividad | Juego | Simulador | Dif. |
+|---|---|---|---|
+| **Trabajo total, sin esperas** | 12.517 | 12.481 | **0 %** |
+| `mina-piedra` | 4.801 | 4.832 | +1 % |
+| `mina-mineral` | 831 | 781 | −6 % |
+| `mueve-carril` | 474 | 517 | +9 % |
+| `objeto-camino` | 389 | 419 | +8 % |
+| `objeto-final-camino` | 752 | 792 | +5 % |
+| `objeto-espera` | 138 | 149 | +8 % |
+| `objeto-final-espera` | 51 | 47 | −9 % |
+| `repaso-camino` | 295 | 307 | +4 % |
+| `pared-camino` | 586 | 553 | −6 % |
+| `pared-recoge` | 321 | 301 | −6 % |
+| `pared-mina` | 275 | 248 | −10 % |
+| `pared-parcha` | 140 | 134 | −4 % |
+| `pared-espera` | 47 | 43 | −9 % |
+| `depo-mochila` | 1.282 | 1.245 | −3 % |
+| `depo-cofre` | 466 | 469 | +1 % |
+| `depo-mesa` | 185 | 174 | −6 % |
+| `mueve-sector` | 293 | 287 | −2 % |
+| `mueve-cofres` | 277 | 258 | −7 % |
+| `mueve-cuarto` | 346 | 319 | −8 % |
+| `mueve-deposito` | 67 | 65 | −3 % |
+| `espera-sector` | 363 | 370 | +2 % |
+
+`mina-piedra`, `depo-mochila`, `mina-mineral` y `mina-servidor` difieren más de lo que explica el azar (más de 2 veces el error esperable); las tres primeras, dentro del 10 %. Algunas cifras del simulador son de antes de añadir el arranque medido (`sim.arranque`), que solo cambia las esperas.
+
+**Lo que no llega al 10 %:**
+
+| Estado | Juego | Simulador | Qué es |
+|---|---|---|---|
+| `mina-servidor` | 25 ticks | 20 | Ticks sueltos esperando una confirmación. Hipótesis: el ping real varía y el simulado es fijo. 5 ticks de 12.500 |
+| `mina-busca` | 9 ticks | 10 | 1 tick |
+| `depo-lava` | 89 ticks | 78 | Ocurre en el 57 % de las corridas en los dos; cuando ocurre, 156 y 157 ticks. Coincide |
+| `depo-cola` | 5 de 14 partidas, 180 ticks | 49 %, 153 ticks | Con 5 casos no se distingue del azar |
+| `mueve-vuelta` | 3 de 14 partidas, 65 ticks | 44 %, 87 ticks | Con 3 casos no se distingue del azar |
+| `espera-cuarto` | 738 ticks | 901 | No es trabajo: el que acaba primero espera al otro |
+
+## Paradas del worker encontradas y arregladas
+
+Salieron al simular miles de semillas con 2 y 8 workers. Todas detenían al worker o lo dejaban sin terminar.
+
+| Parada | Arreglo |
+|---|---|
+| Quería tapar un hueco de la pared con su propio cuerpo dentro (semilla 19) | Se aparta antes |
+| Un hueco sin apoyo se daba por imposible para siempre (95, 7070, 7087, 7587) | Se vuelve a probar al tapar el de al lado |
+| Sin camino al depósito en ese momento (25 de 147 semillas con 8 workers) | Espera y reintenta, hasta 60 veces |
+| Hueco en el suelo que un vecino iba a tapar (518) | Espera hasta 400 ticks |
+| Caía en uno de esos huecos (4056; antes, la 8 con 8 workers) | Sale de un salto |
+| Otro worker encima del hueco que hay que tapar (175) | Espera a que se quite |
+| El primero en llegar al cuarto seguro tapaba el paso al segundo (14 y otras 4) | Cada uno toma el sitio libre más lejos de la puerta |
+| Paraba a comer en la puerta y luego empujaba la hoja cerrada (20078, 27032) | Con algo en medio, pide ruta, que abre la puerta |
+| Cuatro puntos de mira fallidos por centímetros (37011) | Segunda vuelta desde donde esté |
+
+Después de todos los arreglos: **564 de 564** semillas nuevas terminan (370 con 2 workers y 194 con 8), y otras 446 en el ensayo de un minuto. En el juego, 7 partidas sin paradas, incluidas una con 8 workers (`16-53-46`, 38,1 b/s) y la rampa (`16-59-35`, válida).
+
+## Pendiente
+
+- **Empujar contra mineral del sector vecino:** 100 ticks perdidos cada vez. En un 12 % de las semillas con 2 workers y en 1 de las 9 primeras partidas; con 8 workers, 7 veces en una partida.
+- **Repasos que obligan a excavar otra vez:** en 2 de las 5 últimas partidas (`17-15-40`, `17-23-07`). Sin investigar.
+- La partida sigue saliendo «DESCARTADA» porque la cuota de adoquín no cuenta las mochilas.
+- «El servidor cerró la conexión de ping» al arrancar el banco: no se repitió.
+
+## Ensayo de la hora de simulación
+
+10 procesos durante un minuto, contando el arranque: 446 corridas, ningún fallo, 0,46 MB de resultados. **Cálculo** para una hora: unas 40.000 corridas y unos 40 MB. No se ha lanzado.

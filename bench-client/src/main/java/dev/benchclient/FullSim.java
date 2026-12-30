@@ -181,6 +181,8 @@ public final class FullSim implements Simulation {
 		Config c = new Config(config);
 		int sectorsX = c.number("sim.sectoresX", 2), sectorsZ = c.number("sim.sectoresZ", 2), height = c.number("sim.alto", 5);
 		int count = c.number("sim.workers", 2), roundTrip = c.number("sim.idaVueltaTicks", 5);
+		// Entre que entra el primero y se abre el proyecto pasan unos ticks: medido en 14 partidas.
+		int start = c.number("sim.arranque", 72);
 		int limit = c.number("sim.topeTicks", 100_000), quietTicks = c.number("sim.quietoTicks", 220);
 		int active = c.number("sim.activos", count), linkDelay = c.number("sim.orqRetrasoMs", 5);
 		double rate = c.real("sim.bloquesPorSegundo", 20);
@@ -254,7 +256,7 @@ public final class FullSim implements Simulation {
 						+ "; rotos " + run.blocks + "; estados " + states + where(players, run.server));
 				}
 				long tick = run.tick;
-				hub.tick();
+				if (tick >= start) hub.tick();
 				for (Player p : players) p.game.begin(tick);
 				run.turn = players.get(0);
 				run.grow();
