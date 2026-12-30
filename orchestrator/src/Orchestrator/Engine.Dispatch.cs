@@ -21,51 +21,100 @@ public sealed partial class Engine
     /// <summary>Reparte sectores libres del piso abierto entre los workers conectados que no tengan ninguno.</summary>
     public async Task<List<Notice>> Dispatch(IReadOnlyCollection<long> connected)
     {
-        if (connected.Count == 0 || Now < holdUntil) return [];
+        if (connected.Count == 0) return [];
+        if (Now < holdUntil)
+        {
+            await LogHold(connected);
+            return [];
+        }
         return await database.InTransaction(async db =>
         {
-            var notices = new List<Notice>();
-            // Lo primero: el máximo de workers activos y el piso abierto se miran con el proyecto ya tomado.
-            var project = await LockActiveProject(db);
-            if (project is not { Status: "running" }) return notices;
-
-            var limit = (await Config(db, project)).ActiveWorkers;
-            var busy = await db.Assignments.CountAsync(a => a.Sector.Layer.ProjectId == project.Id && a.EndedAt == null);
-
-            var ids = connected.ToArray();
-            var idle = (await db.Workers
-                    .Where(w => ids.Contains(w.Id)
-                                && w.DeadAt == null && w.State != "DEAD" && w.State != "WAITING_FOR_OPERATOR" && w.State != "ERROR"
-                                && !db.Assignments.Any(a => a.WorkerId == w.Id && a.EndedAt == null))
-                    .OrderBy(w => w.Id)
-                    .Select(w => new { w.Id, w.LastLayer, w.LastIx, w.LastIz })
-                    .ToListAsync())
-                .Select(w => new Idle(w.Id, w.LastLayer, w.LastIx is { } ix ? new SectorRef(ix, w.LastIz!.Value) : null))
-                .ToList();
-            if (idle.Count == 0 || busy >= limit) return notices;
-
-            var layer = await db.Layers
-                .Where(l => l.ProjectId == project.Id && (l.Status == "mining" || l.Status == "verifying"))
-                .FirstOrDefaultAsync();
-            if (layer is null) return notices;
-            // Se leen una vez: con la fila del proyecto tomada, nadie más cambia sus estados.
-            var sectors = (await db.Sectors.Where(s => s.LayerId == layer.Id).ToListAsync())
-                .ToDictionary(s => new SectorRef(s.Ix, s.Iz));
-            // Repartir no cambia qué está excavado, así que este mapa vale para toda la vuelta.
-            var states = sectors.ToDictionary(x => x.Key, x => x.Value.Status);
-
-            foreach (var worker in idle)
-            {
-                if (busy >= limit) break;
-                var sector = Choose(sectors, states, layer, worker);
-                if (sector is null) continue; // este espera; otro puede llegar a lo que queda
-                sectors.Remove(new SectorRef(sector.Ix, sector.Iz));
-                if (await Assign(db, project.Id, layer, sector, worker.Id) is not { } notice) continue;
-                notices.Add(notice);
-                busy++;
-            }
+            var trace = new Trace();
+            var notices = await Distribute(db, connected, trace);
+            await Safely(db, () => LogDispatch(db, connected, trace));
             return notices;
         });
+    }
+
+    /// <summary>La espera tras un reinicio también se anota; si falla, no pasa nada más.</summary>
+    private async Task LogHold(IReadOnlyCollection<long> connected)
+    {
+        try
+        {
+            await database.InTransaction(async db =>
+            {
+                var trace = new Trace { Project = await LockActiveProject(db), Reason = "espera tras reinicio" };
+                await LogDispatch(db, connected, trace);
+                return true;
+            });
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "No se pudo registrar el reparto");
+        }
+    }
+
+    private async Task<List<Notice>> Distribute(OrchestratorContext db, IReadOnlyCollection<long> connected, Trace trace)
+    {
+        var notices = new List<Notice>();
+        // Lo primero: el máximo de workers activos y el piso abierto se miran con el proyecto ya tomado.
+        var project = await LockActiveProject(db);
+        trace.Project = project;
+        if (project is not { Status: "running" })
+        {
+            trace.Reason = project?.Status ?? "sin proyecto en marcha";
+            return notices;
+        }
+
+        var limit = (await Config(db, project)).ActiveWorkers;
+        var busy = await db.Assignments.CountAsync(a => a.Sector.Layer.ProjectId == project.Id && a.EndedAt == null);
+
+        var ids = connected.ToArray();
+        var idle = (await db.Workers
+                .Where(w => ids.Contains(w.Id)
+                            && w.DeadAt == null && w.State != "DEAD" && w.State != "WAITING_FOR_OPERATOR" && w.State != "ERROR"
+                            && !db.Assignments.Any(a => a.WorkerId == w.Id && a.EndedAt == null))
+                .OrderBy(w => w.Id)
+                .Select(w => new { w.Id, w.LastLayer, w.LastIx, w.LastIz })
+                .ToListAsync())
+            .Select(w => new Idle(w.Id, w.LastLayer, w.LastIx is { } ix ? new SectorRef(ix, w.LastIz!.Value) : null))
+            .ToList();
+        if (idle.Count == 0 || busy >= limit) return notices;
+
+        var layer = await db.Layers
+            .Where(l => l.ProjectId == project.Id && (l.Status == "mining" || l.Status == "verifying"))
+            .FirstOrDefaultAsync();
+        if (layer is null) return notices;
+        // Se leen una vez: con la fila del proyecto tomada, nadie más cambia sus estados.
+        var sectors = (await db.Sectors.Where(s => s.LayerId == layer.Id).ToListAsync())
+            .ToDictionary(s => new SectorRef(s.Ix, s.Iz));
+        // Repartir no cambia qué está excavado, así que este mapa vale para toda la vuelta.
+        var states = sectors.ToDictionary(x => x.Key, x => x.Value.Status);
+        (trace.Layer, trace.States) = (layer, states);
+
+        foreach (var worker in idle)
+        {
+            if (busy >= limit) break;
+            SectorRef[] taken = [.. trace.Taken];
+            var sector = Choose(sectors, states, layer, worker);
+            if (sector is null)
+            {
+                trace.Rounds.Add(new Round(worker, taken, null, null));
+                continue; // este espera; otro puede llegar a lo que queda
+            }
+            var at = new SectorRef(sector.Ix, sector.Iz);
+            sectors.Remove(at);
+            trace.Taken.Add(at);
+            if (await Assign(db, project.Id, layer, sector, worker.Id) is not { } notice)
+            {
+                trace.Rounds.Add(new Round(worker, taken, null, "otro lo tomó"));
+                continue;
+            }
+            trace.Rounds.Add(new Round(worker, taken, at, null));
+            notices.Add(notice);
+            busy++;
+        }
+        return notices;
     }
 
     private sealed record Idle(long Id, long? Layer, SectorRef? Last);

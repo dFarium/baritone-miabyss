@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
-import { rmSync } from "node:fs";
+import { readdirSync, rmSync } from "node:fs";
 import { appendFile, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ensureArtifact } from "./artifacts.ts";
 import { backpackCommands, MAX_PACKS, readPacks, type PackState } from "./backpacks.ts";
 import { ClientChannel } from "./channel.ts";
+import { checkRecording, describe, type Report } from "./check-recording.ts";
+import { compress, environment, exportDispatch, jarHashes, zoneCommands } from "./recording-files.ts";
+import { measureRtt, type RttSummary } from "./rtt.ts";
 import { BARITONE, BENCH_DIR, flag, PORTS } from "./config.ts";
 import { buildAll, buildBackpacks, CLIENT_DIR, clientCommand, configureClient, WATCHER_OPTIONS, gradle, installPlugin } from "./gradle.ts";
 import { countItems, DRAINED, FORTUNE_PICKAXE, PICKAXE, SILK_PICKAXE } from "./kit.ts";
@@ -68,6 +71,8 @@ import { parseVariant, variantDir } from "./variants.ts";
  * Con --ensayo no abre Minecraft: usa `SimMain` como cliente, para probar el montaje.
  * `--arranque`: los clientes se abren como un juego normal, sin `bench.control` y con su `config/worker.json` (docs/18).
  * No hay ticks del cliente: se juzga con el servidor, el mundo y el orquestador.
+ * Cada corrida se graba entera (docs/20-grabacion.md) y se comprueba al cerrarla; `--sin-grabacion` lo apaga, para
+ * medir lo que cuesta.
  */
 const count = Number(flag("workers") ?? 1);
 if (!Number.isInteger(count) || count < 1 || count > MAX_WORKERS) throw new Error(`--workers debe estar entre 1 y ${MAX_WORKERS}`);
@@ -81,6 +86,8 @@ const repeats = Number(flag("rep") ?? 1);
 const rehearsal = process.argv.includes("--ensayo");
 const startup = process.argv.includes("--arranque");
 if (startup && rehearsal) throw new Error("--arranque es solo para el juego");
+/** El ensayo no tiene servidor ni juego que grabar. */
+const recording = !rehearsal && !process.argv.includes("--sin-grabacion");
 /** Lo que sale de los ticks del cliente y con `--arranque` no se comprueba. */
 const UNTICKED = ["viajes al depósito", "guardados en mochilas", "cambios de pico", "minerales sueltos al compactar", "paquetes y espera por worker"];
 const layers = Math.ceil(height / LAYER);
@@ -263,7 +270,8 @@ async function writeWorkerFile(w: Worker): Promise<void> {
   const config = join(w.gameDir, "config");
   await mkdir(config, { recursive: true });
   for (const name of ["worker-state.json", "worker-state.json.dead"]) rmSync(join(config, name), { force: true });
-  await writeFile(join(config, "worker.json"), JSON.stringify({ orchestrator: stack!.address, token: await readFile(w.token, "utf8") }));
+  await writeFile(join(config, "worker.json"),
+    JSON.stringify({ orchestrator: stack!.address, token: await readFile(w.token, "utf8"), grabar: recording }));
 }
 
 /** El juego está dentro cuando su worker se conecta al orquestador. */
@@ -450,8 +458,29 @@ async function runOnce(name: string): Promise<boolean> {
       await rcon(`tp ${WATCHER} ${x} ${top + 24} ${box.min.z - 8} facing ${x} ${box.min.y} ${z}`);
     }
     await rcon("bench stop");
-    const started = await rcon(`bench start ${name}`);
+  }
+  const zones = recording ? zoneCommands(box, niche?.carve ?? [], safe?.room ?? null) : [];
+  /** Las zonas se copian por porciones antes de empezar, para no crear un pico dentro de la corrida. */
+  const startProbe = async (run: string) => {
+    rmSync(join(serverDir, "plugins", "BenchProbe", `${run}.grabacion.jsonl`), { force: true });
+    for (const command of zones) {
+      const reply = await rcon(command);
+      if (!reply.startsWith("ok")) throw new Error(`${command}: ${reply}`);
+    }
+    if (zones.length) {
+      for (const deadline = performance.now() + 120_000; ; await sleep(250)) {
+        const reply = await rcon("bench prepara");
+        if (reply.startsWith("ok")) break;
+        if (!reply.startsWith("preparando") || performance.now() > deadline) throw new Error(`bench prepara: ${reply}`);
+      }
+    }
+    const started = await rcon(`bench start ${run}`);
     if (!started.startsWith("ok")) throw new Error(`bench start: ${started}`);
+  };
+  if (!rehearsal) {
+    // Con `--arranque` el mod graba en su carpeta de juego: que no quede nada de antes.
+    if (startup) for (const w of workers) rmSync(join(w.gameDir, "config", "grabaciones"), { recursive: true, force: true });
+    await startProbe(name);
   }
 
   const { id: project } = await orchestrator.api<{ id: number }>("POST", "/projects", {
@@ -495,6 +524,7 @@ async function runOnce(name: string): Promise<boolean> {
   const order = (w: Worker, i: number) => w.channel.send({
     type: "run", id: name, controller: "orquestado", server: orchestrator.address, tokenFile: w.token,
     state: join(dir, `pendientes-${w.name}.json`), haste: potions === null, seconds: seconds + 300, output: tickFiles[i]!.at(-1)!, resume: true,
+    grabar: recording,
   });
   /** Pone a un worker a obedecer al orquestador. */
   const enlist = (w: Worker, i: number) => {
@@ -624,8 +654,7 @@ async function runOnce(name: string): Promise<boolean> {
     // Si la corrida ya se dio por fallida, no se abre otro servidor que nadie cerraría.
     if (done) return;
     server = await launchServer();
-    const reply = await rcon(`bench start ${name}-2`);
-    if (!reply.startsWith("ok")) throw new Error(`bench start: ${reply}`);
+    await startProbe(`${name}-2`);
     // Esperas de 30, 60 y 120 s, por si el servidor tarda en volver.
     await until("volvió a entrar solo", connected, 420);
     const restored: string[] = [];
@@ -889,6 +918,8 @@ async function runOnce(name: string): Promise<boolean> {
     }
   }
   await sleep(1_000);
+  // Lo que el banco limpie a partir de aquí ya no es parte de la corrida.
+  if (recording) await attempt(() => rcon("bench fin-grabacion"));
 
   let sectors: SectorRow[] = [];
   let assignments: AssignmentRow[] = [];
@@ -902,6 +933,15 @@ async function runOnce(name: string): Promise<boolean> {
     // El siguiente proyecto no puede empezar con este en marcha.
     if (view.status !== "completed") await orchestrator.api("POST", `/projects/${project}/stop`);
   });
+  /** Sin grabación la corrida sigue valiendo: solo se avisa. */
+  const collect = async (what: string, step: () => Promise<unknown>) => {
+    try {
+      if (await step() === false) console.warn(`Falta ${what}`);
+    } catch (error) {
+      console.warn(`No se pudo guardar ${what}: ${(error as Error).message}`);
+    }
+  };
+  if (recording) await collect("reparto.jsonl", () => exportDispatch(orchestrator.query, project, join(dir, "reparto.jsonl.gz")));
 
   let plugin: PluginSummary | null = null;
   let events: ServerEvent[] = [];
@@ -1046,6 +1086,27 @@ async function runOnce(name: string): Promise<boolean> {
     }
   }
 
+  if (recording) {
+    for (const [i, run] of [name, `${name}-2`].entries()) {
+      if (i && !restart) break;
+      await collect("grabacion-servidor.jsonl", () => compress(join(serverDir, "plugins", "BenchProbe", `${run}.grabacion.jsonl`),
+        join(dir, `grabacion-servidor${i ? "-2" : ""}.jsonl.gz`)));
+    }
+    for (const [i, w] of workers.entries()) {
+      // En el relevo y el corte el mismo worker deja dos.
+      let sources = tickFiles[i]!.map((path) => path.replace(/client-ticks(?=-[^\\/]*$)/, "grabacion"));
+      if (startup) {
+        const folder = join(w.gameDir, "config", "grabaciones");
+        const found = (() => { try { return readdirSync(folder).sort(); } catch { return []; } })();
+        sources = found.map((file) => join(folder, file));
+        if (!sources.length) console.warn(`Falta grabacion-${w.name}.jsonl`);
+      }
+      for (const [part, source] of sources.entries()) {
+        await collect(`grabacion-${w.name}.jsonl`, () => compress(source, join(dir, `grabacion-${w.name}${part ? `-${part + 1}` : ""}.jsonl.gz`)));
+      }
+    }
+  }
+
   const summary = plugin as PluginSummary | null;
   const data = {
     box, test, backpacks: packs ? { each: packs, held: packData } : null, safety: safe ? { room: safe.room, threat: threat as SafetyData["threat"], doorClosed, death: death as SafetyData["death"] } : null, supplies: supplyData as SuppliesData | null, picks: pickData as PicksData | null, storage: storage as StorageData | null, walls: repaired as WallsData | null, ramp: ramp as RampData | null, cutWorker, sinTicks: startup, interrupted: interruptedDone, projectStatus, assignments, sectors, server: events, left,
@@ -1068,10 +1129,24 @@ async function runOnce(name: string): Promise<boolean> {
     memoriaLibreMinimaGB: memory && Math.round(memory.lowest() / 2 ** 30 * 10) / 10 };
   if (failure) await writeFile(join(dir, "fallo.txt"), `${failure.stack ?? failure.message}\n`);
   await writeFile(join(dir, "summary.json"), JSON.stringify(result, null, 2));
-  await writeFile(join(dir, "manifest.json"), JSON.stringify({
+  const manifest = {
+    ...await environment(join(BENCH_DIR, ".."), java), comando: process.argv.slice(2), grabacion: recording,
+    semilla: "1", red: { perfil: "245", ...PROFILE, rttMedido: rtt },
+    huellas: { servidor: rehearsal ? {} : await jarHashes(join(serverDir, "plugins")), baritone: basename(baritone) },
+    proyecto: { id: project, ...area, activeWorkers: count, ramp: rampMode ? RAMP : null, stoneQuota, cobbleQuota, repairWalls: walls },
     ensayo: rehearsal, arranque: startup, sinComprobar: startup ? UNTICKED : [], prueba: test, workers: count, sectores: `${columns}x${rows}`, alto: height, deposito: chestsPerCategory, picos: picks, cuota: quota, cuotaCobble: secondQuota, compactar: compacting, mochilas: packs, recambio: spares, seguro: sheltering, pociones: potions, comida: bread, paredes: walls, cuenca: BASIN_DEPTH, box, variante: variant.id, inicio: new Date().toISOString(),
     topeSegundos: seconds, toleranciaMs: { antes: TOLERANCE_BEFORE_MS, despues: TOLERANCE_AFTER_MS }, artefactos: hashes,
-  }, null, 2));
+  };
+  const saveManifest = (check: Report | null) =>
+    writeFile(join(dir, "manifest.json"), JSON.stringify({ ...manifest, comprobacion: check }, null, 2));
+  await saveManifest(null);
+  if (recording) {
+    await collect("la comprobación de la grabación", async () => {
+      const report = await checkRecording(dir);
+      console.log(describe(report));
+      await saveManifest(report);
+    });
+  }
   const line = `${name}: ${result.valida ? "válida" : `DESCARTADA: ${motivos.join("; ")}`}`;
   console.log(line);
   console.log(JSON.stringify(result));
@@ -1080,6 +1155,7 @@ async function runOnce(name: string): Promise<boolean> {
 }
 
 let failures = 0;
+let rtt: RttSummary | null = null;
 try {
   stack = await startStack(orchestratorDll, session);
   for (const w of workers) {
@@ -1093,6 +1169,7 @@ try {
       cancel(new Error(`freno de memoria: quedan ${(free / 2 ** 30).toFixed(1)} GB libres`));
     });
     await network.apply(PROFILE);
+    rtt = await measureRtt(PORTS.client, 10);
     await prepareWorld(server.rcon, [terrain]);
     await rcon(`setworldspawn ${terrain.box.min.x + 8} ${TOP_Y + 1} -40`);
     // Antes que los workers, para verlos desde el principio.

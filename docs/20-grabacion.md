@@ -38,6 +38,7 @@ Durante la corrida son JSONL sin comprimir, que sobreviven a un cierre; el banco
 |---|---|---|
 | `cab` | Al empezar | Worker, compilación, versión del juego, configuración recibida (sector, área, accesos, depósito, cuotas, `pace`), valor de cada constante que use una decisión, alcance y dimensiones del jugador |
 | `t` | Cada tick | `ms`, `gt`, `pos`, `vel`, `yaw`, `pitch`, teclas pulsadas, corre, en suelo, choca, en fluido, casilla de la mano, bloque a medias y progreso, vida, comida, saturación, efectos con duración, ping, paquetes enviados por tipo, duración del tick, tarea al mando y los campos `do`, `activity`, `state` |
+| `zonas` | Cambian las zonas en las que mira bloques | `grupo` (`sector` o `depot`) y `cajas`, también vacías |
 | `region` | Al recibir un sector, y al cargarse un chunk de su zona | Bloques que ve el cliente: el sector y 8 más por lado; el depósito y sus accesos |
 | `b` | Cambia un bloque en el cliente dentro de esas zonas | `p`, `de`, `a`, `por`: `prediccion`, `servidor` o `rechazo` (el servidor deshizo lo predicho) |
 | `e+`, `e`, `e-` | Aparece, cambia o desaparece un objeto, mob o jugador a la vista | id, tipo, objeto y cantidad, `pos`, `vel`, en suelo; al irse, quién lo recogió si el servidor lo dice. `e`: si se movió ≥ 0,05 o cambió la cantidad |
@@ -137,4 +138,12 @@ Un fallo marca la grabación como incompleta y dice qué falta. No invalida la c
 
 ## Estado
 
-Diseño del 2026-12-29. En programación.
+Diseño del 2026-12-29. **Nada probado aún con servidor ni juego.**
+
+- [x] Servidor (`bench-probe`): órdenes `bench zona`, `bench prepara` (copia la zona por porciones antes de empezar) y `bench fin-grabacion`.
+- [x] Reparto: tabla `dispatch_log`, migración `Reparto`.
+- [x] Banco: lector (`bench/src/recording.ts`), `npm run comprueba-grabacion` y `--sin-grabacion`.
+- [ ] Mod: en curso.
+- [ ] Corrida de prueba y coste de grabar.
+
+Por confirmar en el juego: el barrido mira 2.000 bloques por tick, unos 8,5 s por vuelta en un área de 4 × 4 sectores (cálculo); los vecinos de cada rotura, donde salen las vetas, se miran en el mismo tick.

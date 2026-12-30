@@ -199,3 +199,14 @@ public sealed class AllowedServer
 {
     public string Address { get; set; } = null!;
 }
+
+/// <summary>Una vuelta de reparto (docs/20-grabacion.md). Solo se añaden filas.</summary>
+public sealed class DispatchEntry
+{
+    public long Id { get; set; }
+    public long ProjectId { get; set; }
+    /// <summary>Huella de la situación: una vuelta igual a la anterior no se guarda.</summary>
+    public string Signature { get; set; } = null!;
+    public string Body { get; set; } = null!;
+    public DateTimeOffset CreatedAt { get; set; }
+}

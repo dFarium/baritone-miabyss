@@ -45,6 +45,10 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 	private Run run;
 	/** Cofre sin fondo de la corrida en marcha, o null. */
 	private Block sink;
+	/** Zonas pedidas para grabar la corrida siguiente (`/bench zona`); sin ninguna no se graba. */
+	private final List<Grabacion.Zone> zones = new ArrayList<>();
+	/** La grabación que se está preparando o en marcha, o null. */
+	private Grabacion recording;
 
 	private record Run(String name, int startTick, long startNanos, List<JsonObject> events, List<Double> mspt,
 		Map<String, Integer> drops, Set<UUID> spawned, Map<String, Integer> despawned, List<Integer> lived, List<Integer> timers,
@@ -58,7 +62,10 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 	/** El servidor se apaga a mitad de una corrida (`--prueba=reinicio`): el resumen queda en disco para el runner. */
 	@Override
 	public void onDisable() {
-		if (run == null) return;
+		if (run == null) {
+			closeRecording();
+			return;
+		}
 		Path file = getDataPath().resolve(run.name + ".summary.json");
 		try {
 			Files.createDirectories(file.getParent());
@@ -75,9 +82,25 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 				sender.sendPlainMessage("error: ya hay una corrida en marcha");
 				return true;
 			}
+			if (!startRecording(args[1], sender)) return true;
 			run = new Run(args[1], getServer().getCurrentTick(), System.nanoTime(), new ArrayList<>(), new ArrayList<>(),
 				new TreeMap<>(), new HashSet<>(), new TreeMap<>(), new ArrayList<>(), new ArrayList<>(), new TreeMap<>(), new TreeMap<>(), new TreeMap<>());
 			sink = null;
+			sender.sendPlainMessage("ok");
+			return true;
+		}
+		if (args.length == 7 && args[0].equals("zona")) {
+			sender.sendPlainMessage(addZone(args));
+			return true;
+		}
+		// Copia la zona por porciones antes de `start`; se repite hasta que conteste `ok`.
+		if (args.length == 1 && args[0].equals("prepara")) {
+			sender.sendPlainMessage(prepare());
+			return true;
+		}
+		// Cierra la grabación sin cerrar la corrida: lo que el banco limpie después no es parte de ella.
+		if (args.length == 1 && args[0].equals("fin-grabacion")) {
+			closeRecording();
 			sender.sendPlainMessage("ok");
 			return true;
 		}
@@ -94,6 +117,51 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 			return true;
 		}
 		return false;
+	}
+
+	private String addZone(String[] args) {
+		if (run != null) return "error: ya hay una corrida en marcha";
+		closeRecording();
+		try {
+			int[] c = java.util.Arrays.stream(args, 1, 7).mapToInt(Integer::parseInt).toArray();
+			zones.add(Grabacion.Zone.of(c[0], c[1], c[2], c[3], c[4], c[5]));
+		} catch (IllegalArgumentException error) {
+			return "error: " + error.getMessage();
+		}
+		return "ok";
+	}
+
+	private String prepare() {
+		if (run != null) return "error: ya hay una corrida en marcha";
+		if (zones.isEmpty()) return "ok";
+		if (recording == null) {
+			recording = new Grabacion(this, List.copyOf(zones), getDataPath().resolve("preparada.grabacion.jsonl"));
+		}
+		return recording.capture() ? "ok" : "preparando";
+	}
+
+	/** Con zonas, abre la grabación de esta corrida; false si no se pudo, ya contestado. */
+	private boolean startRecording(String name, CommandSender sender) {
+		if (zones.isEmpty()) return true;
+		Path file = getDataPath().resolve(name + ".grabacion.jsonl");
+		try {
+			if (recording == null) recording = new Grabacion(this, List.copyOf(zones), file);
+			recording.file(file);
+			recording.begin(name);
+		} catch (IOException error) {
+			getSLF4JLogger().error("No se pudo grabar {}", file, error);
+			sender.sendPlainMessage("error: " + error.getMessage());
+			recording = null;
+			return false;
+		} finally {
+			zones.clear();
+		}
+		return true;
+	}
+
+	private void closeRecording() {
+		if (recording != null) recording.close();
+		recording = null;
 	}
 
 	/** Lo que lleva cada jugador y el MSPT p95 hasta ahora, sin cerrar la corrida. */
@@ -125,6 +193,7 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 		if (sink == null || !(sink.getState(false) instanceof Chest chest)) return;
 		Inventory inventory = chest.getInventory();
 		if (inventory.isEmpty()) return;
+		if (recording != null) recording.beforeDrain(sink);
 		for (ItemStack stack : inventory.getContents()) {
 			if (stack == null || stack.isEmpty()) continue;
 			add(run.deposited, stack);
@@ -147,6 +216,7 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 
 	/** Guarda los eventos y devuelve el resumen en JSON, para que el runner lo lea por RCON. */
 	private String finish() {
+		closeRecording();
 		// Antes de cerrar la corrida: lo que queda en el suelo y dónde estaba cada jugador van a los eventos.
 		Map<String, Integer> ground = onGround();
 		for (Player player : getServer().getOnlinePlayers()) event("player", player.getLocation()).addProperty("player", player.getName());
@@ -297,9 +367,14 @@ public final class BenchProbe extends JavaPlugin implements Listener {
 
 	@EventHandler
 	public void onTickEnd(ServerTickEndEvent event) {
-		if (run == null) return;
+		if (run == null) {
+			// Sigue copiando aunque el banco tarde en volver a preguntar.
+			if (recording != null) recording.capture();
+			return;
+		}
 		run.mspt.add(event.getTickDuration());
 		drainSink();
+		if (recording != null) recording.tick(event.getTickDuration());
 	}
 
 	private JsonObject blockEvent(String type, Block block) {

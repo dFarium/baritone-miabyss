@@ -250,6 +250,41 @@ namespace Orchestrator.Db.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Orchestrator.Db.DispatchEntry", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("body");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<long>("ProjectId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("project_id");
+
+                    b.Property<string>("Signature")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("signature");
+
+                    b.HasKey("Id")
+                        .HasName("dispatch_log_pkey");
+
+                    b.HasIndex(new[] { "ProjectId", "Id" }, "dispatch_log_project");
+
+                    b.ToTable("dispatch_log", (string)null);
+                });
+
             modelBuilder.Entity("Orchestrator.Db.EventEntry", b =>
                 {
                     b.Property<long>("Id")
@@ -840,6 +875,16 @@ namespace Orchestrator.Db.Migrations
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired()
                         .HasConstraintName("deposits_worker_id_fkey");
+                });
+
+            modelBuilder.Entity("Orchestrator.Db.DispatchEntry", b =>
+                {
+                    b.HasOne("Orchestrator.Db.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("dispatch_log_project_id_fkey");
                 });
 
             modelBuilder.Entity("Orchestrator.Db.EventEntry", b =>

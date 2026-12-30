@@ -27,6 +27,7 @@ public sealed class OrchestratorContext(DbContextOptions<OrchestratorContext> op
     public DbSet<ConfigurationRevision> ConfigurationRevisions => Set<ConfigurationRevision>();
     public DbSet<InboxEntry> Inbox => Set<InboxEntry>();
     public DbSet<AllowedServer> AllowedServers => Set<AllowedServer>();
+    public DbSet<DispatchEntry> DispatchLog => Set<DispatchEntry>();
 
     /// <summary>Sin registro de EF: ni consultas, ni parámetros, ni la cadena de conexión llegan a la salida.</summary>
     public static DbContextOptions<OrchestratorContext> Options(NpgsqlDataSource source, string? historySchema = null) =>
@@ -320,6 +321,20 @@ public sealed class OrchestratorContext(DbContextOptions<OrchestratorContext> op
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
             e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId)
                 .HasConstraintName("configuration_revisions_project_id_fkey").OnDelete(DeleteBehavior.NoAction);
+        });
+
+        model.Entity<DispatchEntry>(e =>
+        {
+            e.ToTable("dispatch_log");
+            e.HasKey(x => x.Id).HasName("dispatch_log_pkey");
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            e.Property(x => x.ProjectId).HasColumnName("project_id");
+            e.Property(x => x.Signature).HasColumnName("signature");
+            e.Property(x => x.Body).HasColumnName("body").HasColumnType("jsonb");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId)
+                .HasConstraintName("dispatch_log_project_id_fkey").OnDelete(DeleteBehavior.NoAction);
+            e.HasIndex(x => new { x.ProjectId, x.Id }, "dispatch_log_project");
         });
 
         model.Entity<InboxEntry>(e =>
