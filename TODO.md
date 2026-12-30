@@ -265,6 +265,18 @@ Nada automatizado se conecta al servidor de Mine in Abyss hasta completar los tr
 - [ ] Comprobar la versión del servidor: 1.21.11 o 26.3.
 - [ ] Empezar con un solo worker vigilado e ir sumando.
 
+## Optimización del worker (en curso, 2026-12-29)
+
+Mediciones, decisiones y pendientes: [tiempos del worker](docs/resultados/2026-12-29-tiempos-del-worker.md).
+
+- [x] Traza fina, resumen por estado, coste por tarea y elecciones.
+- [x] Medir 2 y 8 workers antes de los cambios.
+- [ ] Paredes sin pausas, hueco por hueco, y picar de camino: programado en la rama `paredes-sin-pausas`; falta comparar en el juego.
+- [ ] Esperas en la estación de lava con 8 workers (`depo-lava`).
+- [ ] Mochilas que no ahorran viajes; entregas de repaso de más.
+- [ ] Picar durante los viajes con Baritone.
+- [ ] Reparto por tramos (rama `reparto-por-tramos`, sin compilar ni probar): aparcado por el usuario.
+
 ## Números de referencia
 
 Son cálculos, no mediciones, salvo donde se indica. Las filas de tiempo suponen que se rompe sin pausas: faltan trayectos, depósitos y retiradas.
