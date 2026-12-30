@@ -45,8 +45,12 @@ final class Run {
 	/** Ticks registrados: `reach` se muestrea uno de cada cinco. */
 	private int recorded;
 
+	/** La orden entera, para la cabecera de la grabación. */
+	private final JsonObject order;
+
 	Run(JsonObject message, Control control) {
 		this.control = control;
+		order = message;
 		// El área del modo orquestado la da la asignación.
 		Area area = message.has("box") ? area(message.getAsJsonArray("box")) : null;
 		haste = message.get("haste").getAsBoolean();
@@ -111,6 +115,12 @@ final class Run {
 		worker.order(message);
 	}
 
+	/** Junto a `client-ticks-Wn.jsonl`, como `grabacion-Wn.jsonl`: el runner no necesita saberlo. */
+	private static Path recording(Path ticks) {
+		String name = ticks.getFileName().toString();
+		return ticks.resolveSibling(name.startsWith("client-ticks") ? "grabacion" + name.substring("client-ticks".length()) : "grabacion-" + name);
+	}
+
 	private static Area area(JsonArray b) {
 		return new Area(b.get(0).getAsInt(), b.get(1).getAsInt(), b.get(2).getAsInt(),
 			b.get(3).getAsInt(), b.get(4).getAsInt(), b.get(5).getAsInt());
@@ -127,9 +137,15 @@ final class Run {
 			BenchClient.SENT.set(0);
 			startNanos = System.nanoTime();
 			Trace.enable(true);
+			// Sin `grabar`, se graba: el banco solo lo manda en `false` para apagarlo.
+			if (!order.has("grabar") || order.get("grabar").getAsBoolean()) Recording.start(recording(output), order);
+			// El área de las corridas sin orquestador; con él, la da cada asignación.
+			if (order.has("box")) Recording.zones(true, List.of(order.getAsJsonArray("box").asList().stream()
+				.mapToInt(JsonElement::getAsInt).toArray()));
 			controller.start(mc);
 		}
 		Trace.begin();
+		Recording.beforeTick();
 		controller.tick(mc);
 	}
 
@@ -173,11 +189,13 @@ final class Run {
 		ordered = null;
 		trace(mc, tick);
 		record(tick.toString());
+		Recording.afterTick(mc, controller);
 		boolean complete = controller.finished();
 		if (now - startNanos < durationNanos && !complete) return;
 
 		controller.stop(mc);
 		finished = true;
+		Recording.stop();
 		Trace.enable(false);
 		close();
 		JsonObject done = Control.message("done");
@@ -263,6 +281,7 @@ final class Run {
 	void abort(Minecraft mc) {
 		if (!started || finished) return;
 		finished = true;
+		Recording.stop();
 		Trace.enable(false);
 		controller.stop(mc);
 		try {

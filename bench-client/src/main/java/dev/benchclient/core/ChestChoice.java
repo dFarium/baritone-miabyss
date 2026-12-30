@@ -88,7 +88,24 @@ public final class ChestChoice {
 				bestRank = rank;
 			}
 		}
+		if (Decisions.on()) note(pending, burnable, burnFirst, best);
 		return best < 0 ? OptionalInt.empty() : OptionalInt.of(best);
+	}
+
+	private void note(Set<Deposit.Kind> pending, List<Deposit.Kind> burnable, boolean burnFirst, int best) {
+		Decisions.Builder decision = Decisions.of("cofre", "no-llenos-y-lava@1").en("pendiente", pending)
+			.en("tirable", burnable).en("lavaPrimero", burnFirst);
+		for (int i = 0; i < chests.size(); i++) {
+			int chest = i;
+			boolean lava = chests.get(i) == Category.LAVA;
+			Decisions.Candidate candidate = decision.candidate().id("sitio", i).id("categoria", chests.get(i))
+				.with("lleno", full[i]).score((full[i] ? 2 : 0) + (lava == burnFirst ? 0 : 1), i);
+			if (tried[i]) candidate.discard("ya probado");
+			else if (lava ? burnable.isEmpty() : pending.stream().noneMatch(kind -> accepts(chest, kind))) candidate.discard("nada que darle");
+			if (i == best) decision.chose(candidate);
+		}
+		if (best < 0) decision.none("ningún cofre admite lo pendiente");
+		decision.commit();
 	}
 
 	/** Para la traza: los que `next` tiene en cuenta con eso pendiente. Solo lee. */

@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Decisions;
 import com.google.gson.JsonObject;
 import dev.benchclient.core.Burn;
 import dev.benchclient.core.ChestChoice;
@@ -558,6 +559,12 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		return new Packs.Box() {
 			@Override
 			public int next(Set<Integer> done) {
+				int found = pick(done);
+				if (Decisions.on()) notePack(done, found, unload);
+				return found;
+			}
+
+			private int pick(Set<Integer> done) {
 				if (unload && free() <= SPARE) return -1;
 				List<ItemStack> kinds = new ArrayList<>();
 				List<Deposit.Stack> carried = carried();
@@ -658,6 +665,18 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private void plan(Supplies.Kind kind, List<Depot> chests) {
 		if (chests.isEmpty()) return;
 		int target = Supplies.target(kind, ConsumeTask.count(mc.player, kind), !usablePacks().isEmpty());
+		if (Decisions.on()) {
+			Decisions.Builder decision = Decisions.of("reponer", "hasta-el-objetivo@1").slot("cuanto-" + kind).en("que", kind)
+				.en("llevadas", ConsumeTask.count(mc.player, kind)).en("objetivo", target).en("conMochilas", !usablePacks().isEmpty());
+			for (int i = 0; i < chests.size(); i++) {
+				Depot chest = chests.get(i);
+				Decisions.Candidate candidate = decision.candidate().id("p", new double[] {chest.x, chest.y, chest.z}).score(i);
+				if (target <= 0) candidate.discard("hay de sobra");
+				else if (i == 0) decision.chose(candidate);
+			}
+			if (target <= 0) decision.none("hay de sobra");
+			decision.commit();
+		}
 		if (target > 0) chests.forEach(chest -> supplies.add(new Supply(kind, chest, target)));
 	}
 
@@ -711,11 +730,31 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 				for (int slot = 0; slot < menu.getRowCount() * 9; slot++) {
 					ItemStack item = menu.getSlot(slot).getItem();
 					if (!wanted.test(item)) continue;
-					if (room(item)) return slot;
+					if (room(item)) {
+						if (Decisions.on()) noteSlots(slot);
+						return slot;
+					}
 					// Queda, pero no cabe: el cofre no está vacío.
 					unseen.add(kind);
 				}
+				if (Decisions.on()) noteSlots(-1);
 				return -1;
+			}
+
+			/** Para la grabación: lo que hay en el cofre que sirva, en orden de casilla. */
+			private void noteSlots(int found) {
+				ChestMenu menu = (ChestMenu) mc.player.containerMenu;
+				Decisions.Builder decision = Decisions.of("reponer", "primero-que-quepa@1").slot("casilla").en("que", kind);
+				for (int slot = 0; slot < menu.getRowCount() * 9; slot++) {
+					ItemStack item = menu.getSlot(slot).getItem();
+					if (!wanted.test(item)) continue;
+					Decisions.Candidate candidate = decision.candidate().id("casilla", slot)
+						.id("objeto", item.typeHolder().getRegisteredName()).with("n", item.getCount()).score(slot);
+					if (slot == found) decision.chose(candidate);
+					else if (!room(item)) candidate.discard("no cabe");
+				}
+				if (found < 0) decision.none("nada que sirva y quepa");
+				decision.commit();
 			}
 
 			@Override
@@ -971,6 +1010,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private boolean head() {
 		Walker.stop(mc);
 		Set<Deposit.Kind> pending = pendingKinds();
+		if (Decisions.on()) noteContent();
 		toTable = false;
 		toTools = false;
 		toSupply = false;
@@ -1009,6 +1049,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			}
 			return false;
 		}
+		if (Decisions.on() && table != null) noteCompact();
 		if (table != null && !compactDone && !Compact.ready(plain()).isEmpty() && !blocked) {
 			if (onFoot == null || onFoot.test(table)) {
 				toTable = true;
@@ -1039,7 +1080,77 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	}
 
 	/** Para la traza: el sitio elegido entre los que sirven para lo que toca. */
+	/** Para la grabación: a qué sitio se va y para qué. */
+	private void noteSite(Depot to, List<Depot> candidates) {
+		Decisions.Builder decision = Decisions.of("deposito", "sitio-del-viaje@1")
+			.from(mc.player.getX(), mc.player.getY(), mc.player.getZ()).en("aPorPicos", toTools).en("aPorSuministro", toSupply)
+			.en("aLaMesa", toTable).en("aVaciarMochilas", toUnpack);
+		for (int i = 0; i < candidates.size(); i++) {
+			Depot depot = candidates.get(i);
+			Decisions.Candidate candidate = decision.candidate().id("p", new double[] {depot.x, depot.y, depot.z})
+				.id("categoria", depot.category).score(i);
+			if (depot.equals(to)) decision.chose(candidate);
+			else candidate.discard("otro destino");
+		}
+		decision.commit();
+	}
+
+	/** Qué se entrega y qué se queda de lo que se lleva. */
+	private void noteContent() {
+		List<Deposit.Stack> carried = carried();
+		if (carried.isEmpty()) return;
+		List<Integer> deliver = Deposit.toDeliver(carried);
+		var items = mc.player.getInventory().getNonEquipmentItems();
+		Decisions.Builder decision = Decisions.of("deposito", "reserva-lo-justo@1").slot("contenido");
+		boolean first = true;
+		for (Deposit.Stack stack : carried) {
+			ItemStack item = items.get(stack.slot());
+			Decisions.Candidate candidate = decision.candidate().id("casilla", stack.slot())
+				.id("objeto", item.typeHolder().getRegisteredName()).id("clase", stack.kind()).with("n", item.getCount()).score(stack.slot());
+			if (!deliver.contains(stack.slot())) candidate.discard("se queda");
+			else if (first) {
+				decision.chose(candidate);
+				first = false;
+			}
+		}
+		if (first) decision.none("nada que entregar");
+		decision.commit();
+	}
+
+	private void noteCompact() {
+		Map<String, Integer> counts = plain();
+		List<String> ready = Compact.ready(counts);
+		Decisions.Builder decision = Decisions.of("compactar", "nueve-o-mas@1").en("yaCompactado", compactDone).en("bloqueado", blocked);
+		int order = 0;
+		for (String material : Compact.BLOCKS.keySet()) {
+			int count = counts.getOrDefault(material, 0);
+			if (count == 0) continue;
+			Decisions.Candidate candidate = decision.candidate().id("objeto", material).with("n", count).score(order++);
+			if (!ready.contains(material)) candidate.discard("menos de nueve");
+			else if (material.equals(ready.getFirst())) decision.chose(candidate);
+		}
+		if (order == 0) return;
+		if (ready.isEmpty()) decision.none("nada llega a nueve");
+		decision.commit();
+	}
+
+	private void notePack(Set<Integer> done, int found, boolean unload) {
+		Decisions.Builder decision = Decisions.of("mochila", "primera-que-sirva@1").en("sacando", unload).en("libres", free());
+		int order = 0;
+		for (Pack pack : usablePacks()) {
+			Decisions.Candidate candidate = decision.candidate().id("casilla", pack.slot).with("montones", pack.content.size()).score(order++);
+			if (pack.slot == found) decision.chose(candidate);
+			else if (done.contains(pack.slot)) candidate.discard("ya usada");
+			else if (unload && pack.content.isEmpty()) candidate.discard("vacía");
+			// Las de antes de la elegida no sirvieron; las de después ni se miraron, y puntúan más.
+			else if (found < 0 || pack.slot < found) candidate.discard(unload ? "sin sitio en el inventario" : "sin hueco");
+		}
+		if (found < 0) decision.none("ninguna sirve");
+		decision.commit();
+	}
+
 	private void note(Depot to, List<Depot> candidates) {
+		if (Decisions.on()) noteSite(to, candidates);
 		if (!Trace.chooses("cofre", to.chest)) return;
 		Trace.choice("cofre", new double[] {to.x, to.y, to.z},
 			candidates.stream().filter(depot -> !depot.equals(to)).map(depot -> new double[] {depot.x, depot.y, depot.z}).toList(),
@@ -1216,7 +1327,18 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	public List<Integer> surplus() {
 		List<Deposit.Stack> carried = carried();
 		List<Integer> slots = Deposit.toDeliver(carried);
-		return carried.stream().filter(s -> slots.contains(s.slot()) && choice.burns(s.kind())).map(Deposit.Stack::slot).toList();
+		List<Integer> burn = carried.stream().filter(s -> slots.contains(s.slot()) && choice.burns(s.kind())).map(Deposit.Stack::slot).toList();
+		if (Decisions.on()) {
+			Decisions.Builder decision = Decisions.of("quemar", "piedra-que-sobra@1");
+			for (Deposit.Stack stack : carried) {
+				Decisions.Candidate candidate = decision.candidate().id("casilla", stack.slot()).id("clase", stack.kind()).score(stack.slot());
+				if (!burn.contains(stack.slot())) candidate.discard("se guarda");
+				else if (stack.slot() == burn.getFirst()) decision.chose(candidate);
+			}
+			if (burn.isEmpty()) decision.none("nada que tirar");
+			decision.commit();
+		}
+		return burn;
 	}
 
 	@Override

@@ -6,7 +6,7 @@ import com.google.gson.JsonParser;
 import java.util.regex.Pattern;
 
 /** El contenido de `config/worker.json`. Los errores nunca repiten lo leído: ahí va el token. */
-public record WorkerFile(String orchestrator, String token) {
+public record WorkerFile(String orchestrator, String token, boolean record) {
 	private static final Pattern ADDRESS = Pattern.compile("127\\.0\\.0\\.1:\\d{1,5}");
 	/** Sin espacios ni controles: va en una cabecera HTTP, y un valor raro saldría en el mensaje de la excepción. */
 	private static final Pattern TOKEN = Pattern.compile("[\\x21-\\x7e]{1,512}");
@@ -23,7 +23,9 @@ public record WorkerFile(String orchestrator, String token) {
 		if (!ADDRESS.matcher(address).matches()) throw new IllegalArgumentException("«orchestrator» debe ser 127.0.0.1:puerto");
 		String token = string(json, "token");
 		if (!TOKEN.matcher(token).matches()) throw new IllegalArgumentException("«token» no es válido");
-		return new WorkerFile(address, token);
+		// Opcional y apagada: grabar el juego normal escribe mucho a disco.
+		JsonElement record = json.get("grabar");
+		return new WorkerFile(address, token, record != null && record.isJsonPrimitive() && record.getAsBoolean());
 	}
 
 	private static String string(JsonObject json, String name) {

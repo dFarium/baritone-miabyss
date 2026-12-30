@@ -42,7 +42,23 @@ public final class PickChoice {
 				bestScore = score;
 			}
 		}
+		if (Decisions.on()) note(picks, selected, ore, wantStone, best);
 		return best;
+	}
+
+	private static void note(List<Pick> picks, int selected, boolean ore, boolean wantStone, int best) {
+		Decisions.Builder decision = Decisions.of("pico", "tipo-segun-bloque@1").en("mineral", ore).en("quierePiedra", wantStone)
+			.en("enMano", selected);
+		for (int i = 0; i < picks.size(); i++) {
+			Pick pick = picks.get(i);
+			int score = ore ? (pick.silk() ? 0 : 1 + pick.fortune()) : pick.silk() == wantStone ? 1 : 0;
+			Decisions.Candidate candidate = decision.candidate().id("casilla", pick.slot()).id("seda", pick.silk())
+				.id("fortuna", pick.fortune()).with("durabilidad", pick.durability()).score(-score, pick.slot() == selected ? 0 : 1, i);
+			if (pick.worn()) candidate.discard("gastado");
+			if (pick.slot() == best) decision.chose(candidate);
+		}
+		if (best < 0) decision.none(best == WORN ? "todos gastados" : "sin picos");
+		decision.commit();
 	}
 
 	/** Queda algún pico con el que picar. */

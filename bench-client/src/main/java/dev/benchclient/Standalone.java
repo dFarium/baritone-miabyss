@@ -1,5 +1,7 @@
 package dev.benchclient;
 
+import com.google.gson.JsonObject;
+import dev.benchclient.core.Trace;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.benchclient.core.Rejoin;
 import dev.benchclient.core.WorkerFile;
@@ -106,7 +108,13 @@ public final class Standalone {
 		try {
 			if (!local(mc.getCurrentServer())) throw new IllegalStateException("Solo se permite 127.0.0.1");
 			if (controller == null) start(mc);
-			else controller.tick(mc);
+			else {
+				if (file.record()) {
+					Trace.begin();
+					Recording.beforeTick();
+				}
+				controller.tick(mc);
+			}
 		} catch (Throwable error) {
 			BenchClient.LOGGER.error("El worker falló y queda desactivado hasta pulsar F8", error);
 			released = true;
@@ -151,7 +159,22 @@ public final class Standalone {
 		BenchClient.died = null;
 		BenchClient.hurtBy = -1;
 		controller = new OrchestratedController(file.orchestrator(), file.token(), state);
+		if (file.record()) {
+			// La traza da el estado fino de cada tick.
+			Trace.enable(true);
+			JsonObject config = new JsonObject();
+			config.addProperty("orchestrator", file.orchestrator());
+			Recording.start(state.resolveSibling("grabaciones").resolve("grabacion-" + System.currentTimeMillis() + ".jsonl"), config);
+		}
 		controller.start(mc);
+	}
+
+	/** Al terminar el tick, para la grabación. */
+	void afterTick(Minecraft mc) {
+		if (controller == null || !Recording.on() || mc.player == null) return;
+		Trace.finish(mc.options.keyUp.isDown() || mc.options.keyDown.isDown() || mc.options.keyLeft.isDown()
+			|| mc.options.keyRight.isDown() || Travel.pathing());
+		Recording.afterTick(mc, controller);
 	}
 
 	private void toggle(Minecraft mc) {
@@ -168,6 +191,8 @@ public final class Standalone {
 		if (controller == null) return;
 		OrchestratedController stopping = controller;
 		controller = null;
+		Recording.stop();
+		Trace.enable(false);
 		halting = true;
 		try {
 			stopping.stop(mc);

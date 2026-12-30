@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Decisions;
 import dev.benchclient.core.Task;
 import dev.benchclient.core.Trace;
 import dev.benchclient.core.Worker;
@@ -204,6 +205,20 @@ final class RampTask implements Task {
 		travel = new Travel(from.getX() + 0.5, from.getY(), from.getZ() + 0.5);
 	}
 
+	/** Para la grabación: el peldaño actual y el siguiente, de arriba abajo. */
+	private void note(LocalPlayer player, List<BlockPos> cells, BlockPos chosen) {
+		Decisions.Builder decision = Decisions.of("bloque", "peldano-de-arriba-abajo@1").slot("rampa")
+			.from(player.getX(), player.getY(), player.getZ()).en("para", "rampa").en("peldano", next);
+		for (int i = 0; i < cells.size(); i++) {
+			BlockPos pos = cells.get(i);
+			Decisions.Candidate candidate = decision.candidate().id("p", new int[] {pos.getX(), pos.getY(), pos.getZ()}).score(i);
+			if (pos.equals(chosen)) decision.chose(candidate).ref(Choices.ref(pos));
+			else if (!solid(pos)) candidate.discard("ya despejado");
+		}
+		if (chosen == null) decision.none("antes se tapa, o no queda");
+		decision.commit();
+	}
+
 	private void work(LocalPlayer player) {
 		arrived = true;
 		BlockPos target = steps.get(next);
@@ -223,6 +238,7 @@ final class RampTask implements Task {
 			return;
 		}
 		BlockPos source = source(player, cells);
+		if (Decisions.on()) note(player, cells, source == null && (fluid == null || !open(cells)) ? block : null);
 		if (source != null) place(player, source);
 		// Encerrado en la roca no se puede tapar todavía: se abre y, al quedar a la vista, es lo primero.
 		else if (block != null && (fluid == null || !open(cells))) {

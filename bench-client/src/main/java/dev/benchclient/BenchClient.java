@@ -100,6 +100,7 @@ public final class BenchClient implements ClientModInitializer {
 	}
 
 	public static void afterTick(Minecraft mc) {
+		if (run == null && standalone != null) standalone.afterTick(mc);
 		if (run == null) return;
 		guard(mc, () -> run.after(mc));
 		if (run != null && run.finished()) run = null;

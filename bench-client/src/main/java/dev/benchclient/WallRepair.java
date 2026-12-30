@@ -1,5 +1,9 @@
 package dev.benchclient;
 
+import java.util.Map;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import dev.benchclient.core.Decisions;
 import dev.benchclient.core.Ores;
 import dev.benchclient.core.Trace;
 import dev.benchclient.core.Walls;
@@ -76,6 +80,9 @@ final class WallRepair {
 	private int grabbing;
 	/** Casilla de la barra que tenía el pico, o −1 si no se ha cambiado. */
 	private int tool = -1;
+	/** Para la grabación: lo que contestó cada punto del último cálculo (null: no se miró), y los que ni se probaron. */
+	private final Map<Vec3, Boolean> evaluated = new LinkedHashMap<>();
+	private final Map<Vec3, String> rejected = new LinkedHashMap<>();
 	private boolean needsStone;
 	private boolean warned;
 
@@ -289,9 +296,21 @@ final class WallRepair {
 		}
 		if (stands.isEmpty() && walking == 0) {
 			double eye = player.getEyeY() - player.getY();
-			stands.addAll(stands(mc, target).stream().filter(v -> sees.test(new Vec3(v.x, sector.minY() + eye, v.z))).limit(4).toList());
+			// Lo que contestó cada punto probado; los que quedan tras el cuarto válido no se miran.
+			evaluated.clear();
+			rejected.clear();
+			Map<Vec3, Boolean> seen = Decisions.on() ? new HashMap<>() : null;
+			List<Vec3> all = stands(mc, target);
+			stands.addAll(all.stream().filter(v -> {
+				boolean visible = sees.test(new Vec3(v.x, sector.minY() + eye, v.z));
+				if (seen != null) seen.put(v, visible);
+				return visible;
+			}).limit(4).toList());
+			if (seen != null) for (Vec3 v : all) evaluated.put(v, seen.get(v));
 		}
 		if (stands.isEmpty()) {
+			if (Decisions.on()) noteStands(player, target, null);
+			Decisions.gone(Choices.ref(block(target)), Decisions.End.IMPOSIBLE, "sin punto desde el que se vea");
 			walls.unreachable(target);
 			Trace.state(Trace.Do.PARED_BUSCA);
 			BenchClient.LOGGER.info("Sin alcance desde el sector, se deja: {} en {} {} {}", cell(mc, target), target.x(), target.y(), target.z());
@@ -301,8 +320,48 @@ final class WallRepair {
 		}
 		stand = stands.removeFirst();
 		if (Trace.on()) notePoint(player);
+		if (Decisions.on()) noteStands(player, target, stand);
 		walking = 1;
-		if (!straight(mc, stand)) travel = new Travel(stand.x, sector.minY(), stand.z);
+		boolean clear = straight(mc, stand);
+		if (Decisions.on()) noteRoute(player, stand, clear);
+		if (!clear) travel = new Travel(stand.x, sector.minY(), stand.z);
+	}
+
+	/** Para la grabación: los puntos en el orden en que se prueban. */
+	private void noteStands(LocalPlayer player, Pos target, Vec3 chosen) {
+		Decisions.Builder decision = Decisions.of("punto", "cercano-que-ve@1").from(player.getX(), player.getY(), player.getZ())
+			.en("objetivo", new int[] {target.x(), target.y(), target.z()});
+		int order = 0;
+		for (var entry : evaluated.entrySet()) {
+			Vec3 v = entry.getKey();
+			Decisions.Candidate candidate = decision.candidate().id("p", new double[] {v.x, sector.minY(), v.z}).score(order++);
+			if (v.equals(chosen)) decision.chose(candidate);
+			else if (entry.getValue() == null) candidate.discard("sin evaluar");
+			else if (!entry.getValue()) candidate.discard("no se ve");
+			else if (!stands.contains(v)) candidate.discard("ya probado");
+		}
+		for (var entry : rejected.entrySet()) {
+			Vec3 v = entry.getKey();
+			decision.candidate().id("p", new double[] {v.x, sector.minY(), v.z}).discard(entry.getValue());
+		}
+		if (chosen == null) decision.none("ningún punto ve la casilla");
+		decision.commit();
+	}
+
+	/** En línea recta si no se cruza un hueco; si no, Baritone. */
+	private void noteRoute(LocalPlayer player, Vec3 to, boolean straight) {
+		Decisions.Builder decision = Decisions.of("ruta", "recta-si-hay-suelo@1").slot("pared")
+			.from(player.getX(), player.getY(), player.getZ()).en("destino", new double[] {to.x, sector.minY(), to.z});
+		Decisions.Candidate line = decision.candidate().id("ruta", "recta").score(0);
+		Decisions.Candidate baritone = decision.candidate().id("ruta", "baritone").score(1);
+		if (straight) {
+			decision.chose(line);
+			baritone.discard("sin evaluar");
+		} else {
+			decision.chose(baritone);
+			line.discard("cruza un hueco del suelo");
+		}
+		decision.commit();
 	}
 
 	/** Para la traza: el punto elegido y los que quedan por probar. */
@@ -341,7 +400,12 @@ final class WallRepair {
 		}
 		Vec3 from = mc.player.position();
 		return found.stream().map(v -> new Vec3(Math.clamp(v.x, minX, maxX), 0, Math.clamp(v.z, minZ, maxZ))).distinct()
-			.filter(v -> floored(mc, v.x, v.z) && !(p.y() < sector.minY() && Math.hypot(v.x - x, v.z - z) < CLEAR_OF_PIT))
+			.filter(v -> {
+				boolean floor = floored(mc, v.x, v.z);
+				boolean pit = p.y() < sector.minY() && Math.hypot(v.x - x, v.z - z) < CLEAR_OF_PIT;
+				if (Decisions.on() && (!floor || pit)) rejected.put(v, floor ? "sobre el hoyo" : "sin suelo");
+				return floor && !pit;
+			})
 			.sorted(Comparator.comparingDouble(v -> Math.hypot(v.x - from.x, v.z - from.z))).toList();
 	}
 
@@ -375,6 +439,7 @@ final class WallRepair {
 		ItemEntity near = mc.level.getEntitiesOfClass(ItemEntity.class, zone).stream()
 			.filter(item -> pickable(player, item))
 			.min(Comparator.comparingDouble(player::distanceToSqr)).orElse(null);
+		if (Decisions.on()) noteCollect(mc, zone, near);
 		if (near == null || ++collecting > COLLECT_LIMIT) {
 			walls.collected();
 			collecting = 0;
@@ -400,10 +465,31 @@ final class WallRepair {
 			return true;
 		}
 		if (++grabbing > COLLECT_TICKS) {
+			Decisions.gone("objeto:" + near.getId(), Decisions.End.ABANDONO, "no se dejó coger");
 			skipped.add(near.getId());
 			grabbing = 0;
 		}
 		return true;
+	}
+
+	private void noteCollect(Minecraft mc, AABB zone, ItemEntity near) {
+		LocalPlayer player = mc.player;
+		List<ItemEntity> all = mc.level.getEntitiesOfClass(ItemEntity.class, zone);
+		if (all.isEmpty()) return;
+		Decisions.Builder decision = Decisions.of("objeto", "mas-cercano@1").slot("pared")
+			.from(player.getX(), player.getY(), player.getZ()).en("para", "pared").en("ticksRecogiendo", collecting);
+		for (ItemEntity item : all) {
+			Decisions.Candidate candidate = decision.candidate().id("id", item.getId())
+				.with("p", new double[] {item.getX(), item.getY(), item.getZ()}).with("edad", item.tickCount)
+				.score(player.distanceToSqr(item));
+			if (item == near) decision.chose(candidate).ref("objeto:" + item.getId());
+			else if (item.tickCount < PICKABLE_AGE) candidate.discard("recién caído");
+			else if (player.distanceTo(item) > COLLECT_REACH) candidate.discard("lejos");
+			else if (skipped.contains(item.getId())) candidate.discard("no se dejó coger");
+			else if (!pickable(player, item)) candidate.discard("fuera del sector o sin alcance");
+		}
+		if (near == null) decision.none("ninguno que cumpla");
+		decision.commit();
 	}
 
 	private boolean pickable(LocalPlayer player, ItemEntity item) {

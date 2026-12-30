@@ -29,6 +29,11 @@ interface Controller {
 	default void annotate(JsonObject tick) {}
 
 	/** Para la traza: se podría picar ya algo del sector asignado, o null si no viene al caso o no se sabe. Solo lee. */
+	/** La tarea con el control, para la grabación; null sin ninguna. */
+	default String task() {
+		return null;
+	}
+
 	default Boolean reach(Minecraft mc) {
 		return null;
 	}

@@ -2,6 +2,8 @@ package dev.benchclient.core;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.List;
 
 /** Elige una sola tarea por tick: así nunca hay dos moviendo al jugador. Ver docs/07-base-worker.md. */
@@ -14,6 +16,23 @@ public final class Worker {
 	private Task releasing;
 	private boolean paused;
 	private State state = State.WAITING;
+
+	/** Para la grabación: qué tarea toma el control y por qué no las demás. */
+	private void note(Map<Task, Boolean> asked, Task next, boolean held) {
+		Decisions.Builder decision = Decisions.of("tarea", "prioridad@1").en("pausado", paused)
+			.en("actual", current == null ? null : current.getClass().getSimpleName()).en("noPuedeSoltar", held);
+		int order = 0;
+		for (Task task : tasks) {
+			Decisions.Candidate candidate = decision.candidate().id("tarea", task.getClass().getSimpleName())
+				.score(task.priority().ordinal(), order++);
+			if (task == next) decision.chose(candidate);
+			else if (!asked.getOrDefault(task, false)) candidate.discard("no quiere");
+			else if (paused && task.priority() != Task.Priority.EMERGENCY) candidate.discard("pausado");
+			else if (held) candidate.discard("la actual no puede soltar");
+		}
+		if (next == null) decision.none("ninguna quiere");
+		decision.commit();
+	}
 
 	public void add(Task task) {
 		tasks.add(task);
@@ -47,6 +66,7 @@ public final class Worker {
 	/** Suelta ya la tarea actual, pueda o no: se perdió el permiso de hacerla. */
 	public void halt() {
 		if (current != null) {
+			Decisions.end("tarea", Decisions.End.INTERRUMPIDO, "soltada");
 			current.release();
 			if (!current.released()) releasing = current;
 			current = null;
@@ -72,13 +92,24 @@ public final class Worker {
 	public void tick() {
 		if (releasing != null && !releasing.released()) return;
 		releasing = null;
-		Task next = tasks.stream().filter(Task::wants)
+		// Se apunta lo que contestó cada una: preguntar dos veces podría cambiar algo.
+		Map<Task, Boolean> asked = Decisions.on() ? new IdentityHashMap<>() : null;
+		Task next = tasks.stream().filter(task -> {
+				boolean wants = task.wants();
+				if (asked != null) asked.put(task, wants);
+				return wants;
+			})
 			// En pausa solo actúa una emergencia.
 			.filter(task -> !paused || task.priority() == Task.Priority.EMERGENCY)
 			.min(Comparator.comparing(Task::priority)).orElse(null);
 		boolean emergency = next != null && next.priority() == Task.Priority.EMERGENCY;
 		// La que tiene el control lo conserva hasta que pueda soltarlo; una emergencia no espera.
-		if (next != current && current != null && current.wants() && !current.canYield() && !emergency) next = current;
+		boolean held = false;
+		if (next != current && current != null && current.wants() && !current.canYield() && !emergency) {
+			next = current;
+			held = true;
+		}
+		if (asked != null) note(asked, next, held);
 		if (next != current) {
 			if (current != null) {
 				current.release();
@@ -99,6 +130,7 @@ public final class Worker {
 		current.tick();
 		state = current.state();
 		if (current.done()) {
+			Decisions.end("tarea", Decisions.End.HECHO, null);
 			current.release();
 			tasks.remove(current);
 			current = null;

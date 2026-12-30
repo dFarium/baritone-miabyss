@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Decisions;
 import dev.benchclient.core.Threats;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,6 +27,7 @@ final class ThreatMonitor {
 	private int ticks;
 	/** La amenaza más cercana de la última mirada, o null. */
 	private Threats.Sighting threat;
+	private List<Threats.Sighting> seenAll;
 
 	ThreatMonitor(Minecraft mc) {
 		this.mc = mc;
@@ -37,6 +39,7 @@ final class ThreatMonitor {
 		LocalPlayer player = mc.player;
 		List<Threats.Piece> pieces = new ArrayList<>();
 		threat = null;
+		seenAll = Decisions.on() ? new ArrayList<>() : null;
 		for (Entity entity : mc.level.entitiesForRendering()) {
 			if (entity instanceof Player) continue;
 			double distance = player.distanceTo(entity);
@@ -54,10 +57,27 @@ final class ThreatMonitor {
 			}
 		}
 		Threats.group(pieces).forEach(this::keep);
+		if (seenAll != null) note();
 		return threat;
 	}
 
+	/** Para la grabación: todo lo visto en esta mirada; gana la amenaza más cercana. */
+	private void note() {
+		if (seenAll.isEmpty()) return;
+		Decisions.Builder decision = Decisions.of("seguridad", "amenaza-mas-cercana@1").slot("amenazas");
+		int order = 0;
+		for (Threats.Sighting sighting : seenAll) {
+			Decisions.Candidate candidate = decision.candidate().id("mob", sighting.mob()).id("n", order)
+				.with("distancia", sighting.distance()).id("visible", sighting.visible()).score(sighting.distance(), order++);
+			if (sighting.equals(threat)) decision.chose(candidate);
+			else if (!sighting.threatens()) candidate.discard("lejos o tapado");
+		}
+		if (threat == null) decision.none("ninguno amenaza");
+		decision.commit();
+	}
+
 	private void keep(Threats.Sighting sighting) {
+		if (seenAll != null) seenAll.add(sighting);
 		if (sighting.threatens() && (threat == null || sighting.distance() < threat.distance())) threat = sighting;
 	}
 

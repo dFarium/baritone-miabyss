@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Decisions;
 import com.google.gson.JsonObject;
 import dev.benchclient.core.Task;
 import dev.benchclient.core.Threats;
@@ -121,6 +122,25 @@ final class SafetyTask implements Task {
 		}
 	}
 
+	/** Para la grabación: retirarse, esperar en el cuarto o seguir, con lo que se vio. */
+	private void note(LocalPlayer player, Threats.Sighting seen, boolean hit, int hurtBy, boolean persists) {
+		DepositTask.Depot spot = context.spot().get();
+		boolean there = spot != null && there(spot);
+		String chosen = !alarm.active() ? "seguir" : there ? "esperar" : "retirarse";
+		Decisions.Builder decision = Decisions.of("seguridad", "alarma-con-calma@1")
+			.from(player.getX(), player.getY(), player.getZ()).en("amenaza", seen == null ? null : seen.mob())
+			.en("distancia", seen == null ? null : seen.distance()).en("visible", seen == null ? null : seen.visible())
+			.en("golpeado", hit).en("atacante", hurtBy).en("vida", player.getHealth()).en("calmaNecesaria", alarm.calmNeeded())
+			.en("cuartoAlcanzable", spot != null && reachable).en("persiste", persists);
+		int order = 0;
+		for (String option : new String[] {"retirarse", "esperar", "seguir"}) {
+			Decisions.Candidate candidate = decision.candidate().id("accion", option).score(order++);
+			if (option.equals(chosen)) decision.chose(candidate);
+			else candidate.discard(option.equals("seguir") ? "alarma activa" : !alarm.active() ? "sin alarma" : option.equals("esperar") ? "aún no está en el cuarto" : "ya está en el cuarto");
+		}
+		decision.commit();
+	}
+
 	private void watch(LocalPlayer player, int hurtBy) {
 		Threats.Sighting seen = monitor.look();
 		// El daño de un jugador no es un mob; un atacante que el cliente no conoce, sí.
@@ -128,6 +148,7 @@ final class SafetyTask implements Task {
 		threatened = seen != null || hit;
 		boolean was = alarm.active();
 		boolean persists = alarm.tick(threatened, player.getHealth(), context.working().getAsBoolean());
+		if (Decisions.on()) note(player, seen, hit, hurtBy, persists);
 		if (alarm.active() != was) {
 			note = new JsonObject();
 			if (was) {

@@ -1,5 +1,8 @@
 package dev.benchclient;
 
+import java.util.Map;
+import java.util.HashMap;
+import dev.benchclient.core.Decisions;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.benchclient.core.AssignedWork;
@@ -330,6 +333,7 @@ final class OrchestratedController implements Controller {
 		}
 		working = null;
 		countedAt = ticks - 20;
+		Recording.zones(true, List.of());
 	}
 
 	/** La rampa no es un sector: se baja peldaño a peldaño por fuera del área. */
@@ -347,6 +351,8 @@ final class OrchestratedController implements Controller {
 		}
 		ramp = new RampTask(mc, steps, head, given.verify(), () -> pace.allow(work.maxBlocksPerSecond(), System.nanoTime()));
 		ramp.wantsStone(() -> !flag("stoneReached"));
+		AssignedWork.Box r = given.box();
+		Recording.zones(true, List.of(new int[] {r.minX(), r.minY(), r.minZ(), r.maxX(), r.maxY(), r.maxZ()}));
 		working = given;
 		initial = ramp.remaining();
 		worker.add(ramp);
@@ -359,6 +365,7 @@ final class OrchestratedController implements Controller {
 		}
 		AssignedWork.Box b = given.box();
 		AssignedWork.Box project = work.projectBox();
+		Recording.zones(true, List.of(new int[] {b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ()}));
 		Area area = new Area(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ());
 		Area team = new Area(project.minX(), project.minY(), project.minZ(), project.maxX(), project.maxY(), project.maxZ());
 
@@ -373,10 +380,14 @@ final class OrchestratedController implements Controller {
 		boolean dig = above && rock >= area.minY() && walkable(project, area, pit);
 		boolean drop = above && !dig && standable(pit.entryX(), area.minY(), pit.entryZ());
 		Side side = null;
+		// Lo que contestó `onFoot` a cada lado que se le preguntó; volver a preguntar podría rehacer la inundación.
+		Map<Side, Boolean> walked = Decisions.on() ? new HashMap<>() : null;
+		Flood.Result seen = null;
 		// Se viene de abajo o de fuera (el depósito, el final de la rampa): se mira por dónde se llega.
 		boolean below = !above && (!inside || player.getY() < area.minY() - 0.5);
 		if (below) {
 			Flood.Result found = scan();
+			seen = found;
 			side = sides(area).stream()
 				.filter(s -> standable(s.x, area.minY(), s.z) && reach(found, s.x, area.minY(), s.z) == Flood.Reach.YES)
 				.min(Comparator.comparingDouble(s -> Math.hypot(s.x - player.getX(), s.z - player.getZ()))).orElse(null);
@@ -386,11 +397,16 @@ final class OrchestratedController implements Controller {
 		if (below ? side == null && !dig : above && !dig && !drop) {
 			// Primero los que se alcanzan andando; si no hay ninguno, el más cercano.
 			side = sides(area).stream().filter(s -> standable(s.x, area.minY(), s.z))
-				.min(Comparator.<Side, Boolean>comparing(s -> !onFoot(s.x, area.minY(), s.z))
+				.min(Comparator.<Side, Boolean>comparing(s -> {
+						boolean foot = onFoot(s.x, area.minY(), s.z);
+						if (walked != null) walked.put(s, foot);
+						return !foot;
+					})
 					.thenComparingDouble(s -> Math.hypot(s.x - player.getX(), s.z - player.getZ())))
 				.orElseThrow(() -> new IllegalStateException("No hay desde dónde entrar al sector " + given.ix() + "," + given.iz()
 					+ " del piso " + (given.layer() + 1) + ", jugador en " + player.position()));
 		}
+		if (Decisions.on()) noteEntry(area, side, walked, seen, above, dig, drop);
 		LanePlan.Slice slice = LanePlan.single(area, LANE_WIDTH, side == null ? 1 : side.forward, side == null || side.leftToRight);
 		lanes = new LaneController(area, List.of(slice), team, 1, 0, index -> {}, index -> {}, index -> {});
 		lanes.assigned(given.verify(), () -> pace.allow(work.maxBlocksPerSecond(), System.nanoTime()));
@@ -418,6 +434,29 @@ final class OrchestratedController implements Controller {
 			deposit.lanes(lanes);
 			lanes.afterSector(this::sectorDone);
 		}
+	}
+
+	/** Para la grabación: por dónde se entra al sector; sin lado, por el pozo o dejándose caer. */
+	private void noteEntry(Area area, Side chosen, Map<Side, Boolean> walked, Flood.Result seen, boolean above, boolean dig, boolean drop) {
+		LocalPlayer player = mc.player;
+		Decisions.Builder decision = Decisions.of("carril", "lado-andando-y-cercano@1").slot("entrada")
+			.from(player.getX(), player.getY(), player.getZ()).en("arriba", above).en("pozo", dig).en("caida", drop)
+			.en("sector", new int[] {area.minX(), area.minY(), area.minZ(), area.maxX(), area.maxY(), area.maxZ()});
+		int order = 0;
+		for (Side each : sides(area)) {
+			boolean stands = standable(each.x, area.minY(), each.z);
+			Boolean foot = walked.get(each);
+			if (seen != null && stands) foot = reach(seen, each.x, area.minY(), each.z) == Flood.Reach.YES;
+			Decisions.Candidate candidate = decision.candidate().id("p", new double[] {each.x, area.minY(), each.z})
+				.with("sentido", each.forward).with("andando", foot)
+				.score(Boolean.FALSE.equals(foot) ? 1 : 0, Math.hypot(each.x - player.getX(), each.z - player.getZ()), order++);
+			if (each.equals(chosen)) decision.chose(candidate);
+			else if (chosen == null) candidate.discard(stands ? "se entra por arriba" : "sin suelo");
+			else if (!stands) candidate.discard("sin suelo");
+			else if (seen != null && !foot) candidate.discard("no se llega");
+		}
+		if (chosen == null) decision.none(dig ? "pozo" : drop ? "caída" : "sin lado");
+		decision.commit();
 	}
 
 	private boolean repairWalls() {
@@ -588,6 +627,7 @@ final class OrchestratedController implements Controller {
 		walk = null;
 		if (Objects.equals(storage, builtStorage)) return;
 		builtStorage = storage;
+		recordSites();
 
 		String pending = deposit == null ? null : deposit.pending();
 		if (deposit != null) worker.remove(deposit);
@@ -638,6 +678,20 @@ final class OrchestratedController implements Controller {
 		worker.add(deposit);
 	}
 
+	/** Para la grabación: los cofres, sus puestos y los accesos. */
+	private void recordSites() {
+		if (!Recording.on()) return;
+		List<int[]> boxes = new ArrayList<>();
+		for (JsonElement entry : work.config().get("storage").getAsJsonArray()) {
+			BlockPos chest = position(entry.getAsJsonObject().getAsJsonObject("chest"));
+			BlockPos stand = position(entry.getAsJsonObject().getAsJsonObject("stand"));
+			boxes.add(new int[] {Math.min(chest.getX(), stand.getX()), Math.min(chest.getY(), stand.getY()), Math.min(chest.getZ(), stand.getZ()),
+				Math.max(chest.getX(), stand.getX()), Math.max(chest.getY(), stand.getY()), Math.max(chest.getZ(), stand.getZ())});
+		}
+		for (Walls.Cube cube : openings()) boxes.add(new int[] {cube.minX(), cube.minY(), cube.minZ(), cube.maxX(), cube.maxY(), cube.maxZ()});
+		Recording.zones(false, boxes);
+	}
+
 	/** Al terminar un sector se pasa por el depósito, si en ese momento hay. */
 	private void sectorDone() {
 		if (deposit != null) deposit.request("sector");
@@ -664,6 +718,12 @@ final class OrchestratedController implements Controller {
 		if (work.dead()) return "muerto";
 		if (worker.current() == safety) return safety.retreating() ? "retirada" : "en el cuarto";
 		return work.paused() ? "pausa" : "sin objetivo";
+	}
+
+	@Override
+	public String task() {
+		Task current = worker.current();
+		return current == null ? null : current.getClass().getSimpleName();
 	}
 
 	@Override

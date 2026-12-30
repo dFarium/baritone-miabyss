@@ -7,6 +7,12 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 
 @Mixin(MultiPlayerGameMode.class)
 public interface GameModeAccess {
+	@Accessor("destroyBlockPos")
+	net.minecraft.core.BlockPos bench$destroyBlockPos();
+
+	@Accessor("destroyProgress")
+	float bench$destroyProgress();
+
 	@Accessor("isDestroying")
 	void bench$setDestroying(boolean destroying);
 

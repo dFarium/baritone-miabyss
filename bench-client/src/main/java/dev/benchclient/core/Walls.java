@@ -175,6 +175,14 @@ public final class Walls {
 	/** El siguiente paso, con el mundo como está; `stone`: hay piedra para poner; `from`: dónde está quien lo hace. */
 	public Step next(World world, boolean stone, Pos from) {
 		Scan scan = scan(world);
+		// La foto del hueco en curso antes de decidir: decidir la cambia.
+		Set<Pos> before = Decisions.on() ? new HashSet<>(group) : null;
+		Step step = choose(scan, stone, from);
+		if (before != null) note(scan, stone, from, before, step);
+		return step;
+	}
+
+	private Step choose(Scan scan, boolean stone, Pos from) {
 		// El fluido antes que nada.
 		Pos fluid = deepest(scan.fluids, scan.depths, from);
 		if (fluid != null) return stone ? fill(fluid, scan.fluids, from) : new Step.NeedStone();
@@ -197,6 +205,36 @@ public final class Walls {
 			return inGroup(scan, stone, from);
 		}
 		return scan.holes.stream().allMatch(givenUp::contains) ? new Step.Done() : new Step.NeedStone();
+	}
+
+	/** Para la grabación: el puntaje sigue el orden de `choose`: fluido, hoyo, el hueco en curso, recoger y otro hueco. */
+	private void note(Scan scan, boolean stone, Pos from, Set<Pos> before, Step step) {
+		Decisions.Builder decision = Decisions.of("paso", "hueco-a-hueco@1").from(from.x, from.y, from.z)
+			.en("piedra", stone).en("porRecoger", toCollect || step instanceof Step.Collect).en("topeAlcanzado", capped);
+		Pos target = step instanceof Step.Mine mine ? mine.pos() : step instanceof Step.Fill fill ? fill.pos() : null;
+		Set<Pos> all = new LinkedHashSet<>(scan.fluids);
+		all.addAll(scan.ores);
+		all.addAll(scan.holes);
+		int order = 0;
+		for (Pos p : all) {
+			boolean fluid = scan.fluids.contains(p);
+			boolean ore = scan.ores.contains(p);
+			boolean pit = !fluid && !ore && p.y < area.minY;
+			boolean current = before.contains(p) || group.contains(p);
+			int depth = scan.depths.getOrDefault(p, 0);
+			Decisions.Candidate candidate = decision.candidate().id("p", new int[] {p.x, p.y, p.z})
+				.id("que", fluid ? "fluido" : ore ? "mineral" : "hueco").with("fondo", depth).with("enHueco", current);
+			int rank = fluid ? 0 : pit && stone ? 1 : current ? ore ? 2 : 3 : 5;
+			if (rank == 2) candidate.score(rank, area.distance(p), apart(p, from), order);
+			else if (rank == 5) candidate.score(rank, apart(p, from), order);
+			else candidate.score(rank, -depth, apart(p, from), order);
+			order++;
+			if (p.equals(target)) decision.chose(candidate).ref("bloque:" + p.x + "," + p.y + "," + p.z);
+			else if (givenUp.contains(p)) candidate.discard("sin alcance");
+			else if (!stone && !ore) candidate.discard("sin piedra");
+		}
+		if (target == null) decision.none(step.getClass().getSimpleName());
+		decision.commit();
 	}
 
 	/** Queda algo que picar o tapar; no decide nada. */

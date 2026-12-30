@@ -45,6 +45,9 @@ public final class Link implements AssignedWork.Port, AutoCloseable {
 		public static final Timing DEFAULT = new Timing(5_000, 9_000, 500, 5_000);
 	}
 
+	/** Para la grabación: cada mensaje, con true si sale. El token va en la cabecera y nunca pasa por aquí. */
+	public static volatile java.util.function.BiConsumer<Boolean, JsonObject> tap;
+
 	private static final int VERSION = 1;
 	private static final long POLL_MILLIS = 50;
 
@@ -175,6 +178,8 @@ public final class Link implements AssignedWork.Port, AutoCloseable {
 						return welcomed;
 					}
 					JsonObject message = JsonParser.parseString((String) item).getAsJsonObject();
+					var listener = tap;
+					if (listener != null) listener.accept(false, message);
 					if (message.get("v").getAsInt() != VERSION) {
 						fail("unsupported_version");
 						return welcomed;
@@ -276,6 +281,8 @@ public final class Link implements AssignedWork.Port, AutoCloseable {
 		numbered.addProperty("seq", ++seq[0]);
 		waiting.put(message.get("id").getAsString(),
 			new Sent(clock.getAsLong(), message.get("type").getAsString(), number(message, "assignment")));
+		var listener = tap;
+		if (listener != null) listener.accept(true, numbered);
 		try {
 			socket.sendText(numbered.toString(), true).get(timing.connect, TimeUnit.MILLISECONDS);
 		} catch (InterruptedException error) {

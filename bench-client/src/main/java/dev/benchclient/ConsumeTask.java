@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Decisions;
 import com.google.gson.JsonObject;
 import dev.benchclient.core.Supplies;
 import dev.benchclient.core.Task;
@@ -118,7 +119,27 @@ final class ConsumeTask implements Task {
 			warn(Supplies.Kind.POTION, !has, "Sin pociones: se sigue sin prisa");
 			if (has) kind = Supplies.Kind.POTION;
 		}
+		if (Decisions.on()) note(now);
 		return kind != null || starving;
+	}
+
+	/** Para la grabación: comer va antes que beber. */
+	private void note(Supplies.Status now) {
+		Decisions.Builder decision = Decisions.of("consumir", "comida-antes-que-pocion@1").en("situacion", now.situation())
+			.en("comida", now.food()).en("herido", now.hurt()).en("haste", now.hasteTicks()).en("viajePendiente", now.tripPending())
+			.en("sinComidaGrave", starving);
+		for (Supplies.Kind each : List.of(Supplies.Kind.FOOD, Supplies.Kind.POTION)) {
+			int held = count(mc.player, each);
+			Decisions.Candidate candidate = decision.candidate().id("que", each).with("llevadas", held)
+				.score(each == Supplies.Kind.FOOD ? 0 : 1);
+			if (each == kind) decision.chose(candidate);
+			else if (!active[each.ordinal()]) candidate.discard("sin suministro");
+			else if (held == 0) candidate.discard("no quedan");
+			else if (ticks < retryAt[each.ordinal()]) candidate.discard("reintento pendiente");
+			else candidate.discard("no hace falta");
+		}
+		if (kind == null) decision.none(starving ? "hambre sin comida" : "no hace falta");
+		decision.commit();
 	}
 
 	private void warn(Supplies.Kind about, boolean missing, String text) {

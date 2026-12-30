@@ -81,8 +81,24 @@ public final class PickSwap {
 	 */
 	public static int spare(List<Pick> chest, Pick worn) {
 		double least = worn.durability() <= REPLACE ? REPLACE : ROUTINE;
-		return chest.stream().filter(pick -> Type.of(pick) == Type.of(worn) && pick.durability() > least)
+		int slot = chest.stream().filter(pick -> Type.of(pick) == Type.of(worn) && pick.durability() > least)
 			.max(Comparator.comparingInt(Pick::fortune).thenComparingDouble(Pick::durability)).map(Pick::slot).orElse(-1);
+		if (Decisions.on()) {
+			Decisions.Builder decision = Decisions.of("pico", "recambio-mejor-fortuna@1").slot("recambio")
+				.en("gastado", worn.slot()).en("tipo", Type.of(worn)).en("minimo", least);
+			for (int i = 0; i < chest.size(); i++) {
+				Pick pick = chest.get(i);
+				// A igualdad, `max` se queda con el primero.
+				Decisions.Candidate candidate = decision.candidate().id("casilla", pick.slot()).id("fortuna", pick.fortune())
+					.with("durabilidad", pick.durability()).score(-pick.fortune(), -pick.durability(), i);
+				if (Type.of(pick) != Type.of(worn)) candidate.discard("otro tipo");
+				else if (pick.durability() <= least) candidate.discard("demasiado gastado");
+				if (pick.slot() == slot) decision.chose(candidate);
+			}
+			if (slot < 0) decision.none("sin recambio");
+			decision.commit();
+		}
+		return slot;
 	}
 
 	/** Cambios que el servidor ya confirmó. */

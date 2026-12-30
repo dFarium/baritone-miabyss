@@ -1,6 +1,7 @@
 package dev.benchclient.mixin;
 
 import dev.benchclient.BenchClient;
+import dev.benchclient.Recording;
 import io.netty.channel.ChannelFutureListener;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.Packet;
@@ -18,6 +19,8 @@ abstract class ConnectionMixin {
 
 	@Inject(method = "sendPacket", at = @At("HEAD"))
 	private void bench$count(Packet<?> packet, ChannelFutureListener listener, boolean flush, CallbackInfo ci) {
-		if (receiving == PacketFlow.CLIENTBOUND) BenchClient.SENT.incrementAndGet();
+		if (receiving != PacketFlow.CLIENTBOUND) return;
+		BenchClient.SENT.incrementAndGet();
+		Recording.sent(packet);
 	}
 }
