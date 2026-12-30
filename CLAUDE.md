@@ -71,5 +71,5 @@ Una función nueva no está terminada si no deja registro de lo que decide.
 | `14`, `15`, `17` | Picos y compactado; pociones y comida; mochilas |
 | `16` | Seguridad: mobs, retirada, cuarto seguro y muerte |
 | `19` | Traza: estados del worker en cada tick |
-| `20`, `21` | Grabación completa de cada corrida; simulador para optimizar sin abrir el juego |
+| `20`, `21`, `22` | Grabación completa de cada corrida; simulador para optimizar sin abrir el juego; reglas del juego que reproduce |
 | `resultados/` | Mediciones y sesiones analizadas |

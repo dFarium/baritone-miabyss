@@ -440,7 +440,7 @@ public final class Recording {
 		Map<String, Integer> enchantments = new LinkedHashMap<>();
 		stack.getEnchantments().entrySet().forEach(entry -> enchantments.put(entry.getKey().getRegisteredName(), entry.getIntValue()));
 		Lines.item(into, stack.isEmpty() ? null : stack.typeHolder().getRegisteredName(), stack.getCount(),
-			stack.isDamageableItem() ? stack.getMaxDamage() - stack.getDamageValue() : null, enchantments);
+			Lines.durability(stack.getMaxDamage(), stack.getDamageValue()), enchantments);
 	}
 
 	private void container(Minecraft mc) {

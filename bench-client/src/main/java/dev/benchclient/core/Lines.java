@@ -48,6 +48,14 @@ public final class Lines {
 		return line;
 	}
 
+	/**
+	 * Lo que le queda a un objeto que se desgasta, o null si no es de esos. Cuenta aunque esté intacto o sea irrompible,
+	 * como los picos del banco: el servidor lo apunta igual y las dos grabaciones tienen que coincidir.
+	 */
+	public static Integer durability(int maxDamage, int damage) {
+		return maxDamage > 0 ? maxDamage - damage : null;
+	}
+
 	/** Un montón; vacío si `item` es null. */
 	public static JsonObject item(JsonObject into, String item, int count, Integer durability, Map<String, Integer> enchantments) {
 		if (item == null) {

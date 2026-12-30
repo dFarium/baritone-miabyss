@@ -82,7 +82,7 @@ Meta de la jornada: que el simulador haga **todas** las actividades del worker c
 
 | Actividad | Corre | Tiempo a menos del 10 % |
 |---|---|---|
-| Mover, saltar, chocar | [ ] | [ ] |
+| Mover, saltar, chocar | [x] | [x] salvo saltos, sin datos ([docs/22](22-reglas-del-juego.md)) |
 | Picar carriles y cambiar de carril | [ ] | [ ] |
 | Recoger: al paso, a fin de carril y al final | [ ] | [ ] |
 | Paredes: mineral, parche y revisión | [ ] | [ ] |

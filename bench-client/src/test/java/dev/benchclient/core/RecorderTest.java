@@ -18,6 +18,14 @@ class RecorderTest {
 	@TempDir
 	Path folder;
 
+	@Test
+	void loQueSeDesgastaLlevaDurabilidadAunqueEsteIntacto() {
+		assertEquals(2031, Lines.durability(2031, 0));
+		assertEquals(2000, Lines.durability(2031, 31));
+		// Sin máximo no se desgasta: el campo se omite.
+		assertEquals(null, Lines.durability(0, 0));
+	}
+
 	private static List<JsonObject> read(Path file) throws IOException {
 		return Files.readAllLines(file).stream().map(line -> JsonParser.parseString(line).getAsJsonObject()).toList();
 	}

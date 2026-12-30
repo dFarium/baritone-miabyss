@@ -66,3 +66,11 @@ tasks.register('simClasspath') {
 		output.get().asFile.text = classpath.files.findAll { it.isDirectory() || it.name.startsWith('gson-') }.join(File.pathSeparator)
 	}
 }
+
+// Valida el motor del simulador contra una corrida grabada (docs/22).
+tasks.register('simValida', JavaExec) {
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = 'dev.benchclient.sim.tool.Validate'
+	args = [findProperty('corrida') ?: '', findProperty('worker')].findAll { it != null }
+	systemProperty 'fallos', findProperty('fallos') ?: '0'
+}
