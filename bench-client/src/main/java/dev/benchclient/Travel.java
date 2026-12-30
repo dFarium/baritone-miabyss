@@ -3,16 +3,10 @@ package dev.benchclient;
 import dev.benchclient.core.Diffs;
 import dev.benchclient.core.Decisions;
 import com.google.gson.JsonArray;
-import baritone.api.BaritoneAPI;
-import baritone.api.IBaritone;
-import baritone.api.Settings;
-import baritone.api.pathing.goals.GoalBlock;
 import dev.benchclient.core.Trace;
 import dev.benchclient.core.Unstick;
 import java.util.Locale;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.KeyboardInput;
-import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 
 /**
@@ -60,8 +54,8 @@ final class Travel {
 	}
 
 	/** Un tick de camino; devuelve true al llegar, ya sin teclas pulsadas. El ajuste final en X pasa por `safeX`, si hay excavación. */
-	boolean tick(Minecraft mc, LaneController lanes) {
-		LocalPlayer player = mc.player;
+	boolean tick(Game mc, LaneController lanes) {
+		Game.Body player = mc.player();
 		Walker.stop(mc);
 		Trace.goal(x, y, z);
 		if (limit == 0) limit = MAX_TICKS + TICKS_PER_LEVEL * (int) Math.abs(y - player.getY());
@@ -71,21 +65,20 @@ final class Travel {
 		}
 		double distance = Math.hypot(x - player.getX(), z - player.getZ());
 		if (ticks == 1 && Decisions.on()) note(player, distance);
-		if (asked && Recording.on()) path();
+		if (asked && !adjusting) mc.route().follow();
+		if (asked && Recording.on()) path(mc);
 		if (!adjusting) {
 			// Cerca en horizontal no basta: el destino puede estar justo encima o debajo.
 			if (distance < NEAR && player.onGround() && Math.abs(y - player.getY()) < LEVEL) {
 				adjusting = halt(mc);
 			} else if (!asked) {
-				configure();
-				if (maxFall != null) BaritoneAPI.getSettings().maxFallHeightNoWater.value = maxFall;
-				baritone().getCustomGoalProcess().setGoalAndPath(new GoalBlock(Mth.floor(x), Mth.floor(y + 0.01), Mth.floor(z)));
+				mc.route().go(new BlockPos(Mth.floor(x), Mth.floor(y + 0.01), Mth.floor(z)), maxFall);
 				asked = true;
 				Recording.nav("destino", line -> {
 					line.add("a", Diffs.point(x, y, z));
 					line.add("desde", Diffs.point(player.getX(), player.getY(), player.getZ()));
 				});
-			} else if (player.onGround() && !baritone().getCustomGoalProcess().isActive() && !baritone().getPathingBehavior().isPathing()) {
+			} else if (player.onGround() && !mc.route().active()) {
 				result("sin camino", Decisions.End.IMPOSIBLE);
 				throw new IllegalStateException("Baritone no encontró camino a " + describe(player));
 			}
@@ -104,7 +97,7 @@ final class Travel {
 
 	/** Cancela lo que Baritone tenga en marcha. Devuelve true cuando ya no está en ruta y devolvió las teclas. */
 	/** Para la grabación: andar derecho si ya se está al lado, y si no Baritone. */
-	private void note(LocalPlayer player, double distance) {
+	private void note(Game.Body player, double distance) {
 		boolean near = distance < NEAR && player.onGround() && Math.abs(y - player.getY()) < LEVEL;
 		Decisions.Builder decision = Decisions.of("ruta", "recta-al-lado@1").from(player.getX(), player.getY(), player.getZ())
 			.en("destino", new double[] {x, y, z}).en("distancia", distance).en("desnivel", y - player.getY())
@@ -122,15 +115,15 @@ final class Travel {
 	}
 
 	/** El camino calculado, cada vez que Baritone pone otro. */
-	private void path() {
-		var found = baritone().getPathingBehavior().getPath().orElse(null);
+	private void path(Game mc) {
+		Object found = mc.route().path();
 		if (found == null || found == path) return;
 		path = found;
 		int number = ++paths;
 		Recording.nav("camino", line -> {
 			line.addProperty("calculo", number);
 			JsonArray positions = new JsonArray();
-			found.positions().forEach(p -> positions.add(Diffs.array(p.getX(), p.getY(), p.getZ())));
+			mc.route().positions(found).forEach(p -> positions.add(Diffs.array(p.getX(), p.getY(), p.getZ())));
 			line.add("puntos", positions);
 		});
 	}
@@ -144,38 +137,17 @@ final class Travel {
 		});
 	}
 
-	static boolean halt(Minecraft mc) {
-		boolean idle = !baritone().getCustomGoalProcess().isActive() && !baritone().getPathingBehavior().isPathing()
-			&& mc.player.input instanceof KeyboardInput;
+	static boolean halt(Game mc) {
+		boolean idle = mc.route().idle();
 		// A mitad de un movimiento puede negarse: se insiste en cada tick.
 		if (!idle) {
 			Recording.nav("cancelado", line -> {});
-			baritone().getPathingBehavior().cancelEverything();
+			mc.route().cancel();
 		}
 		return idle;
 	}
 
-	/** Baritone tiene una ruta en marcha; solo lectura, para la traza. */
-	static boolean pathing() {
-		return baritone().getPathingBehavior().isPathing();
-	}
-
-	private String describe(LocalPlayer player) {
+	private String describe(Game.Body player) {
 		return String.format(Locale.ROOT, "%.2f %.2f %.2f desde %.2f %.2f %.2f", x, y, z, player.getX(), player.getY(), player.getZ());
-	}
-
-	private static void configure() {
-		Settings settings = BaritoneAPI.getSettings();
-		settings.allSettings.forEach(Settings.Setting::reset);
-		settings.allowBreak.value = false;
-		settings.allowPlace.value = false;
-		settings.allowInventory.value = false;
-		settings.allowParkour.value = false;
-		settings.chatControl.value = false;
-		settings.logger.value = message -> {};
-	}
-
-	private static IBaritone baritone() {
-		return BaritoneAPI.getProvider().getPrimaryBaritone();
 	}
 }

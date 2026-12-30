@@ -10,11 +10,8 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
@@ -41,7 +38,7 @@ final class SafetyTask implements Task {
 	record Context(Supplier<DepositTask.Depot> spot, Predicate<DepositTask.Depot> onFoot, BooleanSupplier dead,
 		BooleanSupplier idle, BooleanSupplier paused, BooleanSupplier others, BooleanSupplier hungry, BooleanSupplier working, Consumer<String> alert) {}
 
-	private final Minecraft mc;
+	private final Game mc;
 	private final Context context;
 	private final ThreatMonitor monitor;
 	private final Threats.Alarm alarm = new Threats.Alarm();
@@ -59,7 +56,7 @@ final class SafetyTask implements Task {
 	private boolean strandedSaid;
 	private JsonObject note;
 
-	SafetyTask(Minecraft mc, Context context) {
+	SafetyTask(Game mc, Context context) {
 		this.mc = mc;
 		this.context = context;
 		monitor = new ThreatMonitor(mc);
@@ -71,7 +68,7 @@ final class SafetyTask implements Task {
 
 	/** Quieta, sin nada a medias: se puede confirmar una orden o soltar un sector. */
 	boolean standing() {
-		return travel == null && mc.player.onGround();
+		return travel == null && mc.player().onGround();
 	}
 
 	/** Lo que hay que anotar en el tick, una sola vez. */
@@ -98,10 +95,10 @@ final class SafetyTask implements Task {
 	@Override
 	public void observe() {
 		ticks++;
-		LocalPlayer player = mc.player;
+		Game.Body player = mc.player();
 		boolean dead = context.dead().getAsBoolean();
 		idleTicks = context.idle().getAsBoolean() ? idleTicks + 1 : 0;
-		int hurtBy = BenchClient.takeHurtBy();
+		int hurtBy = mc.takeHurtBy();
 		if (!dead) watch(player, hurtBy);
 		boolean wanted = dead || alarm.active() || idleTicks >= STANDBY_TICKS;
 		if (!wanted) {
@@ -123,7 +120,7 @@ final class SafetyTask implements Task {
 	}
 
 	/** Para la grabación: retirarse, esperar en el cuarto o seguir, con lo que se vio. */
-	private void note(LocalPlayer player, Threats.Sighting seen, boolean hit, int hurtBy, boolean persists) {
+	private void note(Game.Body player, Threats.Sighting seen, boolean hit, int hurtBy, boolean persists) {
 		DepositTask.Depot spot = context.spot().get();
 		boolean there = spot != null && there(spot);
 		String chosen = !alarm.active() ? "seguir" : there ? "esperar" : "retirarse";
@@ -141,10 +138,10 @@ final class SafetyTask implements Task {
 		decision.commit();
 	}
 
-	private void watch(LocalPlayer player, int hurtBy) {
+	private void watch(Game.Body player, int hurtBy) {
 		Threats.Sighting seen = monitor.look();
 		// El daño de un jugador no es un mob; un atacante que el cliente no conoce, sí.
-		boolean hit = hurtBy >= 0 && hurtBy != player.getId() && !(mc.level.getEntity(hurtBy) instanceof Player);
+		boolean hit = hurtBy >= 0 && hurtBy != player.getId() && !mc.level().isPlayer(hurtBy);
 		threatened = seen != null || hit;
 		boolean was = alarm.active();
 		boolean persists = alarm.tick(threatened, player.getHealth(), context.working().getAsBoolean());
@@ -182,7 +179,7 @@ final class SafetyTask implements Task {
 
 	@Override
 	public boolean canYield() {
-		return mc.player.onGround();
+		return mc.player().onGround();
 	}
 
 	@Override
@@ -210,7 +207,7 @@ final class SafetyTask implements Task {
 		if (travel == null) {
 			if (there(spot)) {
 				Trace.state(Trace.Do.ESPERA_CUARTO);
-				closeDoor(mc.player);
+				closeDoor(mc.player());
 				return;
 			}
 			travel = new Travel(spot.x(), spot.y(), spot.z());
@@ -230,26 +227,26 @@ final class SafetyTask implements Task {
 	 * Baritone abre las puertas de madera y no las cierra. La cierra uno solo, el más cercano: dos clics a la vez la
 	 * volverían a abrir. Con alguien en el hueco se espera.
 	 */
-	private void closeDoor(LocalPlayer player) {
+	private void closeDoor(Game.Body player) {
 		if (ticks < doorAt) return;
 		doorAt = ticks + DOOR_TICKS;
 		for (BlockPos pos : BlockPos.betweenClosed(player.blockPosition().offset(-4, 0, -4), player.blockPosition().offset(4, 0, 4))) {
-			BlockState state = mc.level.getBlockState(pos);
+			BlockState state = mc.level().getBlockState(pos);
 			if (!(state.getBlock() instanceof DoorBlock door) || !door.type().canOpenByHand() || !state.getValue(DoorBlock.OPEN)) continue;
 			Vec3 at = Vec3.atBottomCenterOf(pos);
 			double own = player.position().distanceTo(at);
-			boolean leave = mc.level.players().stream().anyMatch(other -> other != player && !other.isSpectator()
+			boolean leave = mc.level().players().stream().anyMatch(other -> !other.isSpectator()
 				&& (other.position().distanceTo(at) < 1.5 || other.position().distanceTo(at) < own));
 			BlockHitResult hit = leave ? null : Miner.aim(player, pos.immutable());
 			if (hit == null) continue;
 			Miner.look(player, hit.getLocation());
-			mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
+			mc.gameMode().useItemOn(player, InteractionHand.MAIN_HAND, hit);
 			return;
 		}
 	}
 
 	private boolean there(DepositTask.Depot spot) {
-		LocalPlayer player = mc.player;
+		Game.Body player = mc.player();
 		return player.onGround() && Math.hypot(spot.x() - player.getX(), spot.z() - player.getZ()) < THERE
 			&& Math.abs(spot.y() - player.getY()) < Travel.LEVEL;
 	}

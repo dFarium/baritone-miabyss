@@ -3,14 +3,13 @@ package dev.benchclient;
 import dev.benchclient.core.Task;
 import dev.benchclient.core.Trace;
 import dev.benchclient.core.Worker;
-import net.minecraft.client.Minecraft;
 
 /** La excavación como tarea: al soltarse recuerda dónde iba y al volver camina hasta allí antes de seguir. */
 final class MineTask implements Task {
 	/** El punto de trabajo se actualiza al alejarse esto del anterior: así el estado no se escribe en cada tick. */
 	private static final double MOVED = 0.4;
 
-	private final Minecraft mc;
+	private final Game mc;
 	private final LaneController lanes;
 	/** Punto de trabajo; NaN hasta el primer tick. */
 	private double x = Double.NaN;
@@ -25,7 +24,7 @@ final class MineTask implements Task {
 	/** Para la traza: ya estuvo en el sector, así que cualquier camino hasta él es una vuelta. */
 	private boolean arrived;
 
-	MineTask(Minecraft mc, LaneController lanes) {
+	MineTask(Game mc, LaneController lanes) {
 		this.mc = mc;
 		this.lanes = lanes;
 	}
@@ -66,8 +65,8 @@ final class MineTask implements Task {
 	@Override
 	public boolean canYield() {
 		// Sin pico se suelta aunque haya algo a medias: hay que poder ir a por otro.
-		if (noPick()) return mc.player.onGround() && !lanes.striking();
-		return travel != null ? mc.player.onGround() : lanes.canYield(mc);
+		if (noPick()) return mc.player().onGround() && !lanes.striking();
+		return travel != null ? mc.player().onGround() : lanes.canYield(mc);
 	}
 
 	@Override
@@ -106,20 +105,20 @@ final class MineTask implements Task {
 		arrived = true;
 		lanes.tick(mc);
 		// En el aire no: a un punto de trabajo sin suelo no se puede volver.
-		if (mc.player.onGround() && (Double.isNaN(x) || Math.hypot(mc.player.getX() - x, mc.player.getZ() - z) > MOVED
-			|| Math.abs(mc.player.getY() - y) >= Travel.LEVEL)) mark();
+		if (mc.player().onGround() && (Double.isNaN(x) || Math.hypot(mc.player().getX() - x, mc.player().getZ() - z) > MOVED
+			|| Math.abs(mc.player().getY() - y) >= Travel.LEVEL)) mark();
 	}
 
 	private boolean noPick() {
-		return !lanes.inspecting() && Miner.exhausted(mc.player);
+		return !lanes.inspecting() && Miner.exhausted(mc.player());
 	}
 
 	@Override
 	public void take() {
 		Walker.stop(mc);
 		stalled = false;
-		if (!Double.isNaN(x) && (Math.hypot(mc.player.getX() - x, mc.player.getZ() - z) >= Travel.ARRIVE
-			|| Math.abs(mc.player.getY() - y) >= Travel.LEVEL)) travel = new Travel(x, y, z, maxFall);
+		if (!Double.isNaN(x) && (Math.hypot(mc.player().getX() - x, mc.player().getZ() - z) >= Travel.ARRIVE
+			|| Math.abs(mc.player().getY() - y) >= Travel.LEVEL)) travel = new Travel(x, y, z, maxFall);
 		else lanes.rewatch();
 	}
 
@@ -127,7 +126,7 @@ final class MineTask implements Task {
 	public void release() {
 		// A medio volver se conserva el punto al que iba.
 		// Una emergencia lo suelta aunque esté cayendo: entonces vale el último punto pisado.
-		if (travel == null && mc.player.onGround()) mark();
+		if (travel == null && mc.player().onGround()) mark();
 		travel = null;
 		// Suelta las teclas y, ante una emergencia, también el bloque a medias.
 		lanes.stop(mc);
@@ -139,8 +138,8 @@ final class MineTask implements Task {
 	}
 
 	private void mark() {
-		x = mc.player.getX();
-		y = mc.player.getY();
-		z = mc.player.getZ();
+		x = mc.player().getX();
+		y = mc.player().getY();
+		z = mc.player().getZ();
 	}
 }

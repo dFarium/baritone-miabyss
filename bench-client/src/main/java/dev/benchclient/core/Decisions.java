@@ -25,44 +25,53 @@ public final class Decisions {
 
 	private record Open(int id, String signature, String ref) {}
 
-	private static Consumer<JsonObject> sink;
-	private static int tick;
-	private static int next;
-	/** Lo gastado reuniendo candidatos desde la última consulta, en nanosegundos. */
-	private static long spent;
-	/** La decisión vigente de cada hueco, y la última que hubo. */
-	private static final Map<String, Open> open = new HashMap<>();
-	private static final Map<String, Integer> previous = new HashMap<>();
+
+	/** Cada hilo lleva lo suyo: puede haber muchas simulaciones a la vez sin mezclar registros. */
+	private static final class Local {
+		Consumer<JsonObject> sink;
+		int tick;
+		int next;
+		long spent;
+		final Map<String, Open> open = new HashMap<>();
+		final Map<String, Integer> previous = new HashMap<>();
+	}
+
+	private static final ThreadLocal<Local> LOCAL = ThreadLocal.withInitial(Local::new);
 
 	private Decisions() {}
 
 	public static void enable(Consumer<JsonObject> lines) {
-		sink = lines;
-		tick = 0;
-		next = 1;
-		open.clear();
-		previous.clear();
+		Local here = LOCAL.get();
+		here.sink = lines;
+		here.tick = 0;
+		here.next = 1;
+		here.open.clear();
+		here.previous.clear();
 	}
 
 	/** Cierra como interrumpidas las que queden, para que ninguna se quede sin desenlace. */
 	public static void disable() {
-		if (sink == null) return;
-		List.copyOf(open.keySet()).forEach(slot -> end(slot, End.INTERRUMPIDO, "fin de la grabación"));
-		sink = null;
+		Local here = LOCAL.get();
+		if (here.sink == null) return;
+		List.copyOf(here.open.keySet()).forEach(slot -> end(slot, End.INTERRUMPIDO, "fin de la grabación"));
+		here.sink = null;
 	}
 
 	public static long takeSpent() {
-		long taken = spent;
-		spent = 0;
+		Local here = LOCAL.get();
+		long taken = here.spent;
+		here.spent = 0;
 		return taken;
 	}
 
 	public static boolean on() {
-		return sink != null;
+		Local here = LOCAL.get();
+		return here.sink != null;
 	}
 
 	public static void tick(int value) {
-		tick = value;
+		Local here = LOCAL.get();
+		here.tick = value;
 	}
 
 	/** `of`: el tipo de la tabla de docs/20; `h`: heurística y versión. */
@@ -72,22 +81,24 @@ public final class Decisions {
 
 	/** Desenlace de la decisión vigente del hueco (el tipo, o el tipo y `slot`); sin ninguna no hace nada. */
 	public static void end(String slot, End end, String reason) {
-		if (sink == null) return;
-		Open was = open.remove(slot);
+		Local here = LOCAL.get();
+		if (here.sink == null) return;
+		Open was = here.open.remove(slot);
 		if (was == null) return;
 		JsonObject line = new JsonObject();
 		line.addProperty("k", "df");
-		line.addProperty("t", tick);
+		line.addProperty("t", here.tick);
 		line.addProperty("id", was.id);
 		line.addProperty("fin", end.text);
 		if (reason != null) line.addProperty("motivo", reason);
-		sink.accept(line);
+		here.sink.accept(line);
 	}
 
 	/** Cierra las vigentes que apuntaban a eso: un bloque que ya cambió, un objeto que ya no está. */
 	public static void gone(String ref, End end, String reason) {
-		if (sink == null) return;
-		open.entrySet().stream().filter(entry -> ref.equals(entry.getValue().ref)).map(Map.Entry::getKey).toList()
+		Local here = LOCAL.get();
+		if (here.sink == null) return;
+		here.open.entrySet().stream().filter(entry -> ref.equals(entry.getValue().ref)).map(Map.Entry::getKey).toList()
 			.forEach(slot -> end(slot, end, reason));
 	}
 
@@ -186,23 +197,25 @@ public final class Decisions {
 
 		/** Se escribe solo si cambian el elegido, los candidatos o los descartes. */
 		public void commit() {
-			if (sink == null) return;
+			Local here = LOCAL.get();
+			if (here.sink == null) return;
 			write();
-			spent += System.nanoTime() - opened;
+			here.spent += System.nanoTime() - opened;
 		}
 
 		private void write() {
+			Local here = LOCAL.get();
 			List<String> ids = new ArrayList<>(candidates.size());
 			for (Candidate candidate : candidates) ids.add(candidate.identity.toString());
 			Collections.sort(ids);
 			String signature = (chosen == null ? "ninguno:" + none : chosen.identity.toString()) + "|" + String.join(",", ids);
-			Open was = open.get(slot);
+			Open was = here.open.get(slot);
 			if (was != null && was.signature.equals(signature)) return;
 			if (was != null) end(slot, End.CAMBIO, null);
-			int id = next++;
+			int id = here.next++;
 			JsonObject line = new JsonObject();
 			line.addProperty("k", "d");
-			line.addProperty("t", tick);
+			line.addProperty("t", here.tick);
 			line.addProperty("id", id);
 			line.addProperty("of", of);
 			line.addProperty("h", h);
@@ -217,10 +230,10 @@ public final class Decisions {
 			} else {
 				line.addProperty("a", candidates.indexOf(chosen));
 			}
-			Integer before = previous.put(slot, id);
+			Integer before = here.previous.put(slot, id);
 			if (before != null) line.addProperty("previa", before);
-			sink.accept(line);
-			open.put(slot, new Open(id, signature, ref));
+			here.sink.accept(line);
+			here.open.put(slot, new Open(id, signature, ref));
 			// Sin nada elegido no habrá desenlace que esperar.
 			if (chosen == null) end(slot, End.IMPOSIBLE, none);
 		}

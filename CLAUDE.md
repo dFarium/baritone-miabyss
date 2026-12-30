@@ -72,4 +72,5 @@ Una función nueva no está terminada si no deja registro de lo que decide.
 | `16` | Seguridad: mobs, retirada, cuarto seguro y muerte |
 | `19` | Traza: estados del worker en cada tick |
 | `20`, `21`, `22` | Grabación completa de cada corrida; simulador para optimizar sin abrir el juego; reglas del juego que reproduce |
+| `23` | Heurística por pesos: qué hacer en cada momento |
 | `resultados/` | Mediciones y sesiones analizadas |

@@ -115,6 +115,15 @@ Cada objeto parte de la posición y velocidad de su `o+`. Se separan 96 de 5.043
 
 Sobra frente a la meta deseable de `21` (60.000), pero falta el controlador, que es el encargo siguiente.
 
+## Cliente, servidor y vetas (`SimGame`)
+
+- Cliente y servidor tienen cada uno su mundo. Lo que sube tarda 2 ticks y lo que baja 4 (ida y vuelta 5).
+- Una casilla que el cliente cambió por su cuenta no acepta avisos del servidor hasta que llega la confirmación de su última acción; ahí se queda con lo que el servidor tenga (si era mineral, vuelve).
+- Metido en un bloque recién puesto, el objeto sale por el lado libre más cercano.
+- Botines: tablas del juego, con Toque de seda y Fortuna y azar por semilla y posición.
+- Vetas grabadas: el barrido del servidor las anota con atraso. La rotura que abrió cada una se deduce de lo que vio el worker. Y nadie puede romper como piedra una casilla que llegó a ser mineral: si el servidor recibe el golpe antes, el mineral aparece entonces.
+- Sin modelar en `SimGame` (fallan con «no simulado»): rutas, contenedores, comer, mobs, muerte. Los otros workers no se ven.
+
 ## No se modela
 
 Hambre, lava y agua (solo se sabe que no chocan), vetas, varios workers que se ven entre sí, lag variable, agacharse, usar objetos, escaleras, bloques que caen, mobs, empujones, objetos metidos en un bloque, inventario lleno al recoger.

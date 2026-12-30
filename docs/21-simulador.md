@@ -68,6 +68,24 @@ Así se distingue si una heurística es mejor o si le tocó mineral más fácil.
 - Conjuntos separados: uno para optimizar y otro, que no se toca, para confirmar.
 - Los peores mapas se guardan como casos fijos de prueba.
 
+## Parámetros sin recompilar (pedido por el usuario, 2026-12-30)
+
+Todo valor que decide el comportamiento del worker se cambia desde un archivo, sin recompilar, para poder probar muchas variantes de una actividad.
+
+| Tipo | Ejemplos | ¿Se cambia? |
+|---|---|---|
+| Ajuste del worker | Distancias, esperas, topes, pesos y criterio de cada heurística | Sí, con nombre, valor por defecto y rango válido |
+| Escenario | Lag, encantamientos, Haste, tamaño del sector, cantidad de workers | Sí |
+| Regla del juego | Gravedad, dureza, alcance | No: cambiarla da resultados falsos |
+| Límite del proyecto | Una rotura por tick, paquetes de un jugador normal | No |
+
+- Los valores por defecto son los actuales: sin archivo, el worker se comporta igual.
+- El mismo archivo sirve en el simulador y en el juego. Un nombre desconocido o fuera de rango es un error, no se ignora.
+- Cada resultado guarda todos los valores usados.
+- Se puede barrer uno o varios parámetros y pedir qué se maximiza (bloques por segundo, mineral por minuto) o minimiza (tiempo de recogida, objetos perdidos), siempre sobre las mismas semillas y confirmando con el conjunto reservado.
+
+**Punto de partida de la minería (medido):** un worker solo picando carriles llegó a 19,07 bloques/s, un 95 % del máximo de 20 (una rotura por tick). En la última comparación, 2 workers hicieron 21,5 entre ambos, cerca de la mitad del máximo cada uno. La mayor parte de lo que falta está en lo que se hace sin picar.
+
 ## Primera tanda grande (pedida por el usuario, 2026-12-30)
 
 Solo cuando la paridad esté completa y comprobada, y si la velocidad lo permite.
@@ -95,9 +113,9 @@ Meta de la jornada: que el simulador haga **todas** las actividades del worker c
 | Actividad | Corre | Tiempo a menos del 10 % |
 |---|---|---|
 | Mover, saltar, chocar | [x] | [x] salvo saltos, sin datos ([docs/22](22-reglas-del-juego.md)) |
-| Picar carriles y cambiar de carril | [ ] | [ ] |
-| Recoger: al paso, a fin de carril y al final | [ ] | [ ] |
-| Paredes: mineral, parche y revisión | [ ] | [ ] |
+| Picar carriles y cambiar de carril | [x] | [ ] |
+| Recoger: al paso, a fin de carril y al final | [x] | [ ] |
+| Paredes: mineral, parche y revisión | [x] | [ ] |
 | Inventario: espacio, montones y botar lo que sobra | [ ] | [ ] |
 | Mochilas: guardar y vaciar, con las reglas del plugin | [ ] | [ ] |
 | Cambio de pico | [ ] | [ ] |
@@ -112,6 +130,79 @@ Meta de la jornada: que el simulador haga **todas** las actividades del worker c
 **Mochilas (pedido del usuario):** las pone un plugin del servidor, así que el simulador reproduce sus reglas ([docs/17](17-mochilas.md)): la ventana de 27 casillas se abre un tick después del clic y tarda además el lag; el contenido se guarda un tick después de cada clic y al cerrar; dos mochilas iguales se bloquean si alguna está abierta; lo que no entró sigue en el inventario y se reintenta. Sirve para ver por qué hoy no ahorran viajes.
 
 Los mobs siguen fuera: la retirada se prueba provocándola. Lo que no aparezca en una grabación puede correr, pero no se da por calibrado.
+
+## Primer sector real contra simulado (2026-12-30)
+
+El código de carriles, recogida y paredes del worker corre sobre el juego simulado (`Game`, `SimGame`). Escenario: el primer sector de W1 y W2 de la corrida `2026-12-30-02-29-15`, con el mundo, el inventario y las vetas grabadas. Se repite con `./gradlew simSector -Pcorrida=<carpeta> [-Pworker=W1]`.
+
+Estado: bloques y minerales salen exactos y picar cumple (menos del 10 %). El total cumple en W2 y **no en W1**. No cumplen mover entre carriles ni recoger, así que en la tabla de paridad estas actividades solo se marcan en «Corre».
+
+### Sector W1 (ticks 75–1900, ida y vuelta 5)
+
+| medida | real | simulado | diferencia |
+|---|---|---|---|
+| ticks | 1826 | 2183 | +19.6 % |
+| bloques | 1281 | 1281 | +0.0 % |
+| minerales | 73 | 73 | +0.0 % |
+| `mina-piedra` * | 1227 | 1222 | -0.4 % |
+| `objeto-camino` * | 160 | 374 | +133.8 % |
+| `mina-mineral` * | 144 | 144 | +0.0 % |
+| `objeto-final-camino` * | 96 | 125 | +30.2 % |
+| `pared-camino` | 66 | 46 | -30.3 % |
+| `mueve-carril` * | 59 | 189 | +220.3 % |
+| `objeto-final-espera` | 28 | 32 | +14.3 % |
+| `mueve-baja` | 25 | 25 | +0.0 % |
+| `mina-servidor` | 5 | 5 | +0.0 % |
+| `objeto-espera` | 5 | 7 | +40.0 % |
+| `mina-busca` | 3 | 6 | +100.0 % |
+| `repaso-mira` | 3 | 3 | +0.0 % |
+| `pared-mina` | 2 | 2 | +0.0 % |
+| `pared-parcha` | 2 | 2 | +0.0 % |
+| `pared-busca` | 1 | 1 | +0.0 % |
+
+`*`: pesa más de un 5 % del total. Del simulado: {devueltos=15, minerales=73, puestos=1, recogidos=1281, rotos=1281, veta saltada=8}.
+
+Primera divergencia: bloque golpeado en t=118 (real mina-piedra|[448,40,0] [450.451, 38.0, 1.3], simulado mina-mineral|- [450.467, 38.000, 1.300]); posición (> 0,05) en t=130 (real mina-mineral|[450,38,0] [450.361, 38.0, 1.3], simulado mina-piedra|[451,38,0] [450.300, 38.000, 1.220]); estado en t=117 (real mina-piedra|[450,39,0] [450.467, 38.0, 1.3], simulado mina-mineral|[450,39,0] [450.467, 38.000, 1.300]); 
+
+20 semillas: ticks mínimo 1628, mediana 2042, máximo 3488; 38913 ticks/s en un hilo (20273 contando montar cada escenario).
+
+### Sector W2 (ticks 118–1963, ida y vuelta 5, sin los 43 ticks de viaje hasta el sector)
+
+| medida | real | simulado | diferencia |
+|---|---|---|---|
+| ticks | 1846 | 1818 | -1.5 % |
+| bloques | 1289 | 1289 | +0.0 % |
+| minerales | 122 | 122 | +0.0 % |
+| `mina-piedra` * | 1188 | 1174 | -1.2 % |
+| `mina-mineral` * | 233 | 226 | -3.0 % |
+| `objeto-final-camino` | 80 | 52 | -35.0 % |
+| `pared-camino` | 69 | 75 | +8.7 % |
+| `mueve-carril` * | 62 | 94 | +51.6 % |
+| `objeto-camino` | 44 | 49 | +11.4 % |
+| `objeto-espera` | 29 | 11 | -62.1 % |
+| `objeto-final-espera` | 27 | 25 | -7.4 % |
+| `mueve-baja` | 26 | 25 | -3.8 % |
+| `pared-recoge` | 19 | 27 | +42.1 % |
+| `pared-espera` | 18 | 19 | +5.6 % |
+| `pared-mina` | 18 | 18 | +0.0 % |
+| `mina-servidor` | 15 | 6 | -60.0 % |
+| `pared-parcha` | 12 | 12 | +0.0 % |
+| `pared-busca` | 3 | 3 | +0.0 % |
+| `repaso-mira` | 2 | 2 | +0.0 % |
+| `mina-busca` | 1 | 0 | -100.0 % |
+
+`*`: pesa más de un 5 % del total. Del simulado: {devueltos=16, minerales=122, puestos=9, recogidos=1289, rotos=1289, veta saltada=1}.
+
+Primera divergencia: bloque golpeado en t=125 (real mueve-baja|- [466.396, 42.0, 1.477], simulado mina-piedra|[466,41,1] [466.392, 41.922, 1.504]); posición (> 0,05) en t=118 (real mueve-baja|- [466.507, 43.0, 1.504], simulado mueve-baja|- [466.605, 43.000, 1.504]); estado en t=125 (real mueve-baja|- [466.396, 42.0, 1.477], simulado mina-piedra|[466,41,1] [466.392, 41.922, 1.504]); 
+
+20 semillas: ticks mínimo 1787, mediana 1868, máximo 2049; 44124 ticks/s en un hilo (20670 contando montar cada escenario).
+
+Qué separa a W1 (medido salvo donde se dice):
+- La primera divergencia es de un tick: el aviso de un mineral llega al simulador antes que en la grabación. La ida y vuelta real varía entre 4 y 6 ticks y el simulador la usa fija en 5; la veta se reconstruye (ver docs/22).
+- El sobrante está en `objeto-camino`: tres episodios de unos 90 a 130 ticks en los que el worker camina contra un mineral sin picar para llegar a un objeto del otro lado, hasta agotar el tope de recogida. La grabación real tiene uno igual (103 ticks, t 1433). Es comportamiento del worker, no del motor; no se corrigió.
+- El resultado de W1 depende mucho del azar de la suelta: entre 20 semillas el total va de 1628 a 3488 ticks (W2, de 1787 a 2049). Una sola corrida real no basta para validar ese estado.
+
+Velocidad medida: 36.000 a 44.000 ticks/s en un hilo dentro del bucle (18.000 a 20.000 contando montar cada escenario), bajo la meta de 60.000. Muestreo corto (24 muestras, solo orientativo): choques de bloques 25 %, objetos y sus fusiones 30 %, `Miner.picks` 8 %.
 
 ## Qué existe ya (revisado el 2026-12-29)
 

@@ -296,7 +296,7 @@ public final class Recording {
 	}
 
 	/** Al terminar el tick, con lo que dejó. `task`: la que tiene el control. */
-	static void afterTick(Minecraft mc, Controller controller) {
+	static void afterTick(Minecraft mc, Game game, Controller controller) {
 		with(recording -> {
 			// Sin `beforeTick` (el tick en que arranca el modo normal) no hay tick que cerrar.
 			if (mc.player == null || mc.level == null || recording.began == 0) return;
@@ -306,13 +306,13 @@ public final class Recording {
 			recording.entities(mc);
 			recording.inventory(mc.player);
 			recording.container(mc);
-			recording.tickLine(mc, controller, from);
+			recording.tickLine(mc, game, controller, from);
 		});
 		Recording recording = current;
 		if (recording != null) recording.spent = 0;
 	}
 
-	private void tickLine(Minecraft mc, Controller controller, long from) {
+	private void tickLine(Minecraft mc, Game game, Controller controller, long from) {
 		LocalPlayer player = mc.player;
 		JsonObject now = new JsonObject();
 		var motion = player.getDeltaMovement();
@@ -363,7 +363,7 @@ public final class Recording {
 		if (controller != null) {
 			String task = controller.task();
 			now.addProperty("tarea", task == null ? "ninguna" : task);
-			now.addProperty("activity", controller.activity(mc));
+			now.addProperty("activity", controller.activity(game));
 			String state = controller.state();
 			if (state != null) now.addProperty("state", state);
 		}
