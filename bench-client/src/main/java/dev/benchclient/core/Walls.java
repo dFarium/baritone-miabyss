@@ -10,11 +10,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
- * El mineral de las paredes de un sector y su parche (docs/11-paredes.md): qué picar, qué tapar y en qué orden. No
- * mueve a nadie: quien lo usa hace cada paso, avisa de lo que hizo y vuelve a preguntar cuando el servidor ya contestó.
- * No guarda nada entre corridas: todo hueco a la vista es trabajo pendiente.
+ * El mineral de las paredes de un sector y su parche (docs/11-paredes.md): qué picar, qué tapar y en qué orden, hueco
+ * por hueco. No mueve a nadie: quien lo usa hace cada paso, avisa de lo que hizo y vuelve a preguntar sin esperar al
+ * servidor: lo que este deshaga reaparece como pendiente. No guarda nada entre corridas: todo hueco a la vista es
+ * trabajo pendiente.
  */
 public final class Walls {
 	public record Pos(int x, int y, int z) {}
@@ -57,7 +59,7 @@ public final class Walls {
 	static final int CAP = 64;
 	/** Más lejos del área que esto no se llega ni con la vista. */
 	static final int DEPTH = 6;
-	/** Veces que el servidor puede deshacer lo hecho en una casilla. */
+	/** Veces que se pide lo mismo en una casilla, contando las que el servidor deshaga. */
 	static final int TRIES = 3;
 
 	private static final int[][] SIDES = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
@@ -75,9 +77,11 @@ public final class Walls {
 	/** Huecos que dieron a un fluido: lo de detrás se deja. */
 	private final Set<Pos> flooded = new HashSet<>();
 	private final Set<Pos> givenUp = new HashSet<>();
-	private final Map<Pos, Integer> rejected = new HashMap<>();
-	private Pos broke;
-	private Pos placed;
+	/** Veces que se pidió romper mineral, y poner piedra, en cada casilla. */
+	private final Map<Pos, Integer> breaks = new HashMap<>();
+	private final Map<Pos, Integer> places = new HashMap<>();
+	/** Las casillas del hueco en curso: se recuerdan así porque al picar y tapar cambia de forma. */
+	private final Set<Pos> group = new HashSet<>();
 	private boolean toCollect;
 	private boolean capped;
 
@@ -134,9 +138,9 @@ public final class Walls {
 		return capped;
 	}
 
-	/** Se empezó a romper ese bloque. */
-	public void broke(Pos p) {
-		broke = p;
+	/** Se empezó a romper ese bloque. `ore`: era mineral; la grava que vuelve a caer no cuenta como intento. */
+	public void broke(Pos p, boolean ore) {
+		if (ore) breaks.merge(p, 1, Integer::sum);
 		mined.add(p);
 		opened.add(p);
 		toCollect = true;
@@ -144,7 +148,12 @@ public final class Walls {
 
 	/** Se pidió poner piedra ahí. */
 	public void placed(Pos p) {
-		placed = p;
+		places.merge(p, 1, Integer::sum);
+	}
+
+	/** Ya se puso piedra ahí y vuelve a hacer falta. */
+	public boolean undone(Pos p) {
+		return places.containsKey(p);
 	}
 
 	/** No hay desde dónde hacerlo sin salir del área. */
@@ -152,8 +161,10 @@ public final class Walls {
 		givenUp.add(p);
 	}
 
+	/** Se recogió lo que había: el hueco en curso queda cerrado. */
 	public void collected() {
 		toCollect = false;
+		group.clear();
 	}
 
 	/** Como el siguiente, sin preferencia por lo cercano. */
@@ -161,9 +172,76 @@ public final class Walls {
 		return next(world, stone, new Pos(area.minX, area.minY, area.minZ));
 	}
 
-	/** El siguiente paso, con el mundo como está; `stone`: hay piedra para poner; `from`: a igual hondura, lo más cercano a aquí. */
+	/** El siguiente paso, con el mundo como está; `stone`: hay piedra para poner; `from`: dónde está quien lo hace. */
 	public Step next(World world, boolean stone, Pos from) {
-		confirm(world);
+		Scan scan = scan(world);
+		// El fluido antes que nada.
+		Pos fluid = deepest(scan.fluids, scan.depths, from);
+		if (fluid != null) return stone ? fill(fluid, scan.fluids, from) : new Step.NeedStone();
+		// Un hueco del suelo no se deja abierto: al cruzar el sector se caería en él.
+		List<Pos> pits = scan.holes.stream().filter(p -> p.y < area.minY).toList();
+		Pos pit = deepest(pits, scan.depths, from);
+		if (pit != null && stone) return fill(pit, pits, from);
+		grow(scan.cells);
+		Step step = inGroup(scan, stone, from);
+		if (step != null) return step;
+		// El hueco está hecho: se recoge antes de pasar a otro.
+		if (toCollect) return new Step.Collect();
+		group.clear();
+		Set<Pos> waiting = new LinkedHashSet<>(scan.ores);
+		if (stone) waiting.addAll(scan.holes);
+		Pos near = waiting.stream().filter(p -> !givenUp.contains(p)).min(Comparator.comparingInt(p -> apart(p, from))).orElse(null);
+		if (near != null) {
+			group.add(near);
+			grow(scan.cells);
+			return inGroup(scan, stone, from);
+		}
+		return scan.holes.stream().allMatch(givenUp::contains) ? new Step.Done() : new Step.NeedStone();
+	}
+
+	/** Queda algo que picar o tapar; no decide nada. */
+	public boolean work(World world) {
+		Scan scan = scan(world);
+		return !scan.fluids.isEmpty() || Stream.concat(scan.ores.stream(), scan.holes.stream()).anyMatch(p -> !givenUp.contains(p));
+	}
+
+	/** El paso que toca dentro del hueco en curso, mineral antes que piedra, o null. */
+	private Step inGroup(Scan scan, boolean stone, Pos from) {
+		Pos ore = scan.ores.stream().filter(p -> group.contains(p) && !givenUp.contains(p))
+			.min(Comparator.<Pos>comparingInt(area::distance).thenComparingInt(p -> apart(p, from))).orElse(null);
+		if (ore != null) {
+			note("pared", ore, scan.ores, from);
+			return new Step.Mine(ore);
+		}
+		// De dentro afuera.
+		Pos hole = stone ? deepest(scan.holes.stream().filter(group::contains).toList(), scan.depths, from) : null;
+		return hole == null ? null : fill(hole, scan.holes, from);
+	}
+
+	private Step fill(Pos p, Collection<Pos> candidates, Pos from) {
+		if (places.getOrDefault(p, 0) >= TRIES) {
+			throw new IllegalStateException("El servidor no acepta la piedra en " + p.x + " " + p.y + " " + p.z);
+		}
+		note("parche", p, candidates, from);
+		return new Step.Fill(p);
+	}
+
+	/** Extiende el hueco en curso a todo lo pegado a sus casillas, de seis en seis caras. */
+	private void grow(Set<Pos> cells) {
+		ArrayDeque<Pos> queue = new ArrayDeque<>(group.stream().filter(cells::contains).toList());
+		while (!queue.isEmpty()) {
+			Pos at = queue.removeFirst();
+			for (int[] side : SIDES) {
+				Pos next = new Pos(at.x + side[0], at.y + side[1], at.z + side[2]);
+				if (cells.contains(next) && group.add(next)) queue.add(next);
+			}
+		}
+	}
+
+	/** Lo que se ve ahora. `holes`: lo que hay que tapar; `cells`: todo lo que forma parte de algún hueco. */
+	private record Scan(Set<Pos> ores, Set<Pos> fluids, List<Pos> holes, Set<Pos> cells, Map<Pos, Integer> depths) {}
+
+	private Scan scan(World world) {
 		Set<Pos> mine = new LinkedHashSet<>();
 		Set<Pos> fluids = new LinkedHashSet<>();
 		Set<Pos> holes = new LinkedHashSet<>();
@@ -174,29 +252,15 @@ public final class Walls {
 			if (cell == Cell.SOLID || cell == Cell.ORE || cell == Cell.LOOSE && !opened.contains(start) || !seen.add(start)) continue;
 			explore(world, start, seen, mine, fluids, holes);
 		}
+		// Lo que volvió a aparecer las veces del tope se deja.
+		for (Pos p : mine) if (breaks.getOrDefault(p, 0) >= TRIES && world.cell(p) == Cell.ORE) givenUp.add(p);
+		mine.removeIf(givenUp::contains);
+		// De una cueva que ya estaba solo se tapa la superficie.
+		List<Pos> open = holes.stream().filter(p -> !givenUp.contains(p) && (mined.contains(p) || area.distance(p) == 1)).toList();
 		Map<Pos, Integer> depths = depths(seen);
-		// El fluido antes que nada.
-		Pos fluid = deepest(fluids, depths, from);
-		if (fluid != null && stone) note("parche", fluid, fluids, from);
-		if (fluid != null) return stone ? new Step.Fill(fluid) : new Step.NeedStone();
-		// Un hueco del suelo no se deja abierto: al cruzar el sector se caería en él.
-		List<Pos> open = holes.stream().filter(p -> mined.contains(p) || area.distance(p) == 1).toList();
-		Pos pit = deepest(open.stream().filter(p -> p.y < area.minY).toList(), depths, from);
-		if (pit != null && stone) {
-			note("parche", pit, open.stream().filter(p -> p.y < area.minY).toList(), from);
-			return new Step.Fill(pit);
-		}
-		Pos ore = mine.stream().filter(p -> !givenUp.contains(p)).min(Comparator.<Pos>comparingInt(area::distance).thenComparingInt(p -> apart(p, from))).orElse(null);
-		if (ore != null) {
-			note("pared", ore, mine, from);
-			return new Step.Mine(ore);
-		}
-		if (toCollect) return new Step.Collect();
-		// De dentro afuera. De una cueva que ya estaba solo se tapa la superficie.
-		Pos hole = deepest(open, depths, from);
-		if (hole != null && stone) note("parche", hole, open, from);
-		if (hole != null) return stone ? new Step.Fill(hole) : new Step.NeedStone();
-		return new Step.Done();
+		Set<Pos> cells = new HashSet<>(seen);
+		cells.addAll(mine);
+		return new Scan(mine, fluids, open, cells, depths);
 	}
 
 	/** Para la traza: qué se eligió y entre qué. Solo lee. */
@@ -288,20 +352,4 @@ public final class Walls {
 		return Math.abs(a.x - b.x) + Math.abs(a.y - b.y) + Math.abs(a.z - b.z);
 	}
 
-	/** El servidor ya contestó a lo último que se hizo: se mira si lo aceptó. */
-	private void confirm(World world) {
-		if (broke != null) {
-			Cell cell = world.cell(broke);
-			// Si ahora hay grava es que cayó: el bloque sí se rompió.
-			if (cell == Cell.ORE && rejected.merge(broke, 1, Integer::sum) >= TRIES) givenUp.add(broke);
-			broke = null;
-		}
-		if (placed != null) {
-			Cell cell = world.cell(placed);
-			if ((cell == Cell.HOLE || cell == Cell.FLUID) && rejected.merge(placed, 1, Integer::sum) >= TRIES) {
-				throw new IllegalStateException("El servidor no acepta la piedra en " + placed.x + " " + placed.y + " " + placed.z);
-			}
-			placed = null;
-		}
-	}
 }

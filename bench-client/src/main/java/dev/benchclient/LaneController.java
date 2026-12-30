@@ -1,5 +1,6 @@
 package dev.benchclient;
 
+import dev.benchclient.core.Ores;
 import dev.benchclient.core.Trace;
 import dev.benchclient.core.Walls;
 import java.util.ArrayDeque;
@@ -12,6 +13,7 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -19,6 +21,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -83,6 +86,12 @@ final class LaneController implements Controller {
 	private static final int MAX_WAIT_TICKS = 12_000;
 	/** Lo que puede tardar la respuesta a una rotura, para la traza: ida y vuelta de unos 250 ms, y margen. */
 	private static final int CONFIRM_TICKS = 10;
+	/** Sin tocar la pared este tiempo antes de cerrar el sector: grava, fluidos y rechazos ya se ven (1 s). */
+	private static final int SETTLED_WALL_TICKS = 20;
+	/** Veces que la revisión final puede volver a la pared. */
+	private static final int WALL_RETRIES = 3;
+	/** Rayos por tick para picar de camino. */
+	private static final int PASSING_RAYS = 10;
 	/** Tope de rayos de cada muestra de `reach`. */
 	private static final int REACH_RAYS = 40;
 
@@ -157,6 +166,11 @@ final class LaneController implements Controller {
 	/** La pared ya se hizo, o se está haciendo. */
 	private boolean repairing;
 	private boolean repaired;
+	/** Último tick en que se picó o se puso algo en la pared, y veces que la revisión final volvió a ella. */
+	private int wallActed;
+	private int wallRetries;
+	/** En este tick se picó de camino: el giro está ocupado y no se puede correr. */
+	private boolean passed;
 
 	LaneController(Area area, int width, int height) {
 		this(area, LanePlan.of(area, width, height), area, 1, 0, index -> {}, index -> {}, index -> {});
@@ -351,6 +365,7 @@ final class LaneController implements Controller {
 		acted = tick;
 		lastActivity = activity;
 		activity = "sin objetivo";
+		passed = false;
 		Walker.stop(mc);
 		if (Trace.on()) Trace.state(baseState(player));
 		if (grounded < GROUNDED_TICKS) return;
@@ -364,7 +379,10 @@ final class LaneController implements Controller {
 
 		if (miner.busy()) {
 			activity = "pica";
-			if (repairing) Trace.wall();
+			if (repairing) {
+				Trace.wall();
+				wallActed = tick;
+			}
 			miner.resume(mc);
 			return;
 		}
@@ -596,8 +614,9 @@ final class LaneController implements Controller {
 	/** Algo que se rompió hace poco y vuelve a estar: el servidor lo rechazó o puso un mineral. */
 	private BlockPos returned(Minecraft mc) {
 		Vec3 eye = mc.player.getEyePosition();
-		// El agua o la lava que entra desde la pared no es un rechazo.
-		return recent.stream().map(Broken::pos).filter(pos -> !mc.level.getBlockState(pos).isAir() && !mc.level.getBlockState(pos).liquid())
+		// El agua o la lava que entra desde la pared no es un rechazo. Lo picado de camino en un tramo que aún falta se
+		// rehace al llegar a él: ir ahora en línea recta chocaría con lo que hay en medio.
+		return recent.stream().map(Broken::pos).filter(pos -> !mc.level.getBlockState(pos).isAir() && !mc.level.getBlockState(pos).liquid() && !later(pos))
 			.min(Comparator.comparingDouble(pos -> Vec3.atCenterOf(pos).distanceToSqr(eye))).orElse(null);
 	}
 
@@ -647,7 +666,8 @@ final class LaneController implements Controller {
 			}
 			// Sin este estado, retroceder a por un objeto contaría como no haber llegado y volvería a avanzar.
 			cleaning = true;
-			// El repaso completo es el del último carril; antes solo lo cercano y lo que está por desaparecer.
+			// El repaso completo es el del último carril; antes solo lo cercano y lo que está por desaparecer. Lo que
+			// está en los tramos que faltan se recoge al pasar.
 			if (segment == slices.get(slice).segments().size() - 1) {
 				if (slices.get(slice).sector() != null) {
 					sectorEnd = tick;
@@ -658,13 +678,14 @@ final class LaneController implements Controller {
 				}
 				return;
 			}
+			passing(mc);
 			ItemMemory.Item left = nearest(mc, item -> tick - item.firstSeen >= SETTLE_TICKS
-				&& (distance(player, item) < LANE_END_REACH || tick - item.firstSeen >= OLD_ITEM_TICKS));
+				&& (distance(player, item) < LANE_END_REACH || tick - item.firstSeen >= OLD_ITEM_TICKS) && !ahead(item));
 			if (left != null) {
 				fetch(mc, left);
 				return;
 			}
-			if (settling(mc, LANE_END_REACH)) {
+			if (settling(mc, LANE_END_REACH, item -> !ahead(item))) {
 				chasing();
 				Trace.state(objectWait());
 				return;
@@ -678,6 +699,7 @@ final class LaneController implements Controller {
 			return;
 		}
 		if (miner.busy()) return;
+		if (!struck) passing(mc);
 		// Romper deja tiempo de sobra para caminar: se aprovecha para acercarse a los objetos.
 		ItemMemory.Item near = struck ? nearest(mc, item -> item.collected < MAX_COLLECT_TICKS
 			&& outOfPickup(player, item) && besides(lane, item, limit)) : null;
@@ -699,6 +721,64 @@ final class LaneController implements Controller {
 			requireFloor(mc, lane, Math.signum(missing));
 			walk(mc, x, z);
 		}
+	}
+
+	/**
+	 * Sin nada propio al alcance, pica de camino lo que se rompa de un golpe en los tramos que faltan. Va antes de fijar
+	 * las teclas, porque apuntar mueve el giro.
+	 */
+	private void passing(Minecraft mc) {
+		if (inspect || repairing || sectorEnd >= 0 || climbing() || miner.busy()) return;
+		LocalPlayer player = mc.player;
+		Vec3 eye = player.getEyePosition();
+		double range = player.blockInteractionRange();
+		List<LanePlan.Segment> segments = slices.get(slice).segments();
+		List<BlockPos> near = segments.subList(segment, segments.size()).stream()
+			.flatMap(lane -> within(lane.box(), eye, range))
+			.distinct()
+			.filter(pos -> new AABB(pos).distanceToSqr(eye) <= range * range && instant(mc, pos) && exposed(mc, eye, pos))
+			.sorted(Comparator.comparingDouble(pos -> Vec3.atCenterOf(pos).distanceToSqr(eye)))
+			.toList();
+		int[] rays = {PASSING_RAYS};
+		for (BlockPos pos : near) {
+			BlockHitResult hit = Miner.aimFrom(player, eye, pos, null, () -> rays[0]-- > 0);
+			if (hit != null) {
+				strike(mc, hit);
+				return;
+			}
+			if (rays[0] < 0) return;
+		}
+	}
+
+	/** Las casillas de la caja que quedan a `range` de los ojos por cada eje. La caja nunca baja del suelo de la pasada. */
+	private static Stream<BlockPos> within(Area box, Vec3 eye, double range) {
+		BlockPos from = BlockPos.containing(Math.max(box.minX(), eye.x - range - 1), Math.max(box.minY(), eye.y - range - 1),
+			Math.max(box.minZ(), eye.z - range - 1));
+		BlockPos to = BlockPos.containing(Math.min(box.maxX(), eye.x + range + 1), Math.min(box.maxY(), eye.y + range + 1),
+			Math.min(box.maxZ(), eye.z + range + 1));
+		// Con extremos cruzados `betweenClosed` devolvería bloques de fuera de la caja.
+		if (from.getX() > to.getX() || from.getY() > to.getY() || from.getZ() > to.getZ()) return Stream.empty();
+		return StreamSupport.stream(BlockPos.betweenClosed(from, to).spliterator(), false).map(BlockPos::immutable);
+	}
+
+	/** Piedra corriente que cae de un golpe con lo que se lleva en la mano: ni mineral, ni grava, ni arena. */
+	private static boolean instant(Minecraft mc, BlockPos pos) {
+		BlockState state = mc.level.getBlockState(pos);
+		if (state.isAir() || state.liquid()) return false;
+		String name = state.typeHolder().getRegisteredName();
+		return !Ores.ore(name) && !Ores.loose(name) && state.getDestroyProgress(mc.player, mc.level, pos) >= 1;
+	}
+
+	/** El objeto está en un tramo que aún falta: se recogerá al pasar, salvo que esté por desaparecer. */
+	private boolean ahead(ItemMemory.Item item) {
+		return tick - item.firstSeen < OLD_ITEM_TICKS && later(BlockPos.containing(item.x, item.y + 0.1, item.z));
+	}
+
+	/** La casilla es de un tramo de esta slice que aún no se ha empezado. */
+	private boolean later(BlockPos pos) {
+		if (segment < 0 || slice >= slices.size() || sectorEnd >= 0) return false;
+		List<LanePlan.Segment> segments = slices.get(slice).segments();
+		return segments.subList(segment + 1, segments.size()).stream().anyMatch(lane -> lane.box().contains(pos));
 	}
 
 	/** Actualiza la memoria con lo que se ve al nivel del suelo de la pasada. */
@@ -814,7 +894,9 @@ final class LaneController implements Controller {
 	private void finishSector(Minecraft mc, Area sector) {
 		if (repairing) {
 			activity = "pared";
-			if (!repair.tick(mc)) return;
+			boolean done = repair.tick(mc);
+			if (repair.takeActed()) wallActed = tick;
+			if (!done) return;
 			repairing = false;
 			repaired = true;
 			// Lo que haya salido de la pared se repasa con un tope nuevo.
@@ -842,7 +924,23 @@ final class LaneController implements Controller {
 			repairing = true;
 			return;
 		}
-		if (repaired) report(mc, sector);
+		if (repaired) {
+			// Revisión final, sin caminar: el interior y los objetos ya se miraron arriba en este mismo tick.
+			if (tick - wallActed < SETTLED_WALL_TICKS) {
+				Trace.state(Trace.Do.PARED_ESPERA);
+				return;
+			}
+			if (repair.work(mc)) {
+				if (wallRetries < WALL_RETRIES) {
+					wallRetries++;
+					repairing = true;
+					return;
+				}
+				BenchClient.LOGGER.warn("La pared del sector {} sigue cambiando tras {} vueltas más", slice, WALL_RETRIES);
+			}
+			repair.verify(mc);
+			report(mc, sector);
+		}
 		sectorEnd = -1;
 		cleaning = false;
 		onSectorEnd.run();
@@ -991,13 +1089,13 @@ final class LaneController implements Controller {
 		x = safeX(mc, x, z);
 		requireFloorTowards(mc, x, z);
 		if (activity.equals("sin objetivo")) activity = "avanza";
-		if (Math.hypot(x - player.getX(), z - player.getZ()) > 1.5) Walker.sprintTowards(mc, x, z);
+		if (!passed && Math.hypot(x - player.getX(), z - player.getZ()) > 1.5) Walker.sprintTowards(mc, x, z);
 		else Walker.towards(mc, x, z);
 	}
 
 	/** Queda a menos de `reach` algo que cae o que aún no se puede recoger. */
-	private boolean settling(Minecraft mc, double reach) {
-		return items.all().stream().anyMatch(item -> {
+	private boolean settling(Minecraft mc, double reach, Predicate<ItemMemory.Item> scope) {
+		return items.all().stream().filter(scope).anyMatch(item -> {
 			int age = tick - item.firstSeen;
 			boolean waits = !item.abandoned && distance(mc.player, item) < reach && (age < SETTLE_TICKS || !item.grounded && age < MAX_FALL_TICKS)
 				&& reachable(mc, item);
@@ -1016,7 +1114,7 @@ final class LaneController implements Controller {
 		boolean close = left == null;
 		if (left == null) left = nearest(mc, item -> true);
 		if (left == null) {
-			if (!settling(mc, Double.POSITIVE_INFINITY)) return items.retry();
+			if (!settling(mc, Double.POSITIVE_INFINITY, item -> true)) return items.retry();
 			chasing();
 			Trace.state(objectWait());
 			return true;
@@ -1084,7 +1182,7 @@ final class LaneController implements Controller {
 			return;
 		}
 		requireFloorTowards(mc, x, z);
-		if (outOfPickup(mc.player, item)) Walker.sprintTowards(mc, x, z);
+		if (!passed && outOfPickup(mc.player, item)) Walker.sprintTowards(mc, x, z);
 		else Walker.towards(mc, x, z);
 	}
 
@@ -1111,7 +1209,7 @@ final class LaneController implements Controller {
 		double z = lane.alongX() ? lane.axisCenter() : end;
 		double x = safeX(mc, lane.alongX() ? end : lane.axisCenter(), z);
 		requireFloorTowards(mc, x, z);
-		if (Math.hypot(x - mc.player.getX(), z - mc.player.getZ()) > 1.5) {
+		if (!passed && Math.hypot(x - mc.player.getX(), z - mc.player.getZ()) > 1.5) {
 			if (activity.equals("sin objetivo")) activity = "avanza";
 			Walker.sprintTowards(mc, x, z);
 		} else {
@@ -1175,6 +1273,7 @@ final class LaneController implements Controller {
 			return;
 		}
 		miner.start(mc, hit);
+		passed = true;
 		recent.add(new Broken(hit.getBlockPos().immutable(), tick));
 	}
 

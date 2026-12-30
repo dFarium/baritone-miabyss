@@ -36,7 +36,7 @@ Se añaden a los actuales; `activity` no cambia. Los que no vienen al caso se om
 | Paredes | `pared-busca` | Decide qué toca, sin moverse |
 | | `pared-camino` | Se acerca a un punto de la pared |
 | | `pared-mina`, `pared-parcha`, `pared-recoge` | Saca mineral, pone piedra, recoge lo caído |
-| | `pared-espera` | Espera tras romper o poner |
+| | `pared-espera` | Entre dos bloques puestos, hasta que el tope deja romper, o asentándose antes de cerrar el sector |
 | Depósito | `depo-cofre`, `depo-mesa`, `depo-lava`, `depo-mochila`, `depo-picos`, `depo-comida`, `depo-pociones` | Parado usando cada cosa |
 | | `depo-cola` | Espera a que otro deje el sitio, o sin sitio donde guardar |
 | Consumir | `come`, `bebe` | |

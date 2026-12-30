@@ -32,12 +32,15 @@ import net.minecraft.world.phys.Vec3;
  * cosa por tick. Corre dentro del repaso final del sector, con el área ya vacía.
  */
 final class WallRepair {
-	/** Lo que tarda en caer la grava, asomar un fluido y llegar un rechazo. La lava tarda 30 ticks en avanzar. */
-	private static final int AFTER_BREAK_TICKS = 10;
-	/** Ida y vuelta de sobra: el cliente predice el bloque puesto. */
-	private static final int AFTER_PLACE_TICKS = 20;
-	/** 1,5 s por objeto desde que se está al lado, o parado sin poder acercarse; lo que no se deje, lo recoge el repaso. */
-	private static final int COLLECT_TICKS = 30;
+	/** Entre dos bloques puestos, el ritmo del clic mantenido de un jugador: no se mandan más paquetes que él. */
+	private static final int PLACE_TICKS = 4;
+	/** Antes de repetir una casilla que el servidor deshizo: da tiempo a que se aparte lo que la ocupaba. */
+	private static final int RETRY_TICKS = 20;
+	/** Medio segundo por objeto parado a su lado, o sin poder acercarse; lo que no se deje, lo recoge el repaso. */
+	private static final int COLLECT_TICKS = 10;
+	/** Solo se va a por lo que ya se puede recoger y está a mano: lo recién soltado no se espera. */
+	private static final int PICKABLE_AGE = 10;
+	private static final double COLLECT_REACH = 4;
 	/** Tope de toda una recogida. */
 	private static final int COLLECT_LIMIT = 600;
 	/** Desde el borde del sector, lo más lejos que se recoge, y lo más alto sobre el suelo. */
@@ -62,8 +65,11 @@ final class WallRepair {
 	private Vec3 stand;
 	private Travel travel;
 	private int walking;
-	private int wait;
-	private boolean striking;
+	/** Ticks trabajando en la pared, y en cuál se puso el último bloque. */
+	private int ticks;
+	private int placedAt = -PLACE_TICKS;
+	/** En este tick se picó o se puso algo. */
+	private boolean acted;
 	private int collecting;
 	/** Objetos que no se dejaron coger, y ticks intentando el actual. */
 	private final Set<Integer> skipped = new HashSet<>();
@@ -96,43 +102,44 @@ final class WallRepair {
 		travel = null;
 		stands.clear();
 		stand = null;
-		striking = false;
 		collecting = 0;
 		if (mc.player != null && tool >= 0) mc.player.getInventory().setSelectedSlot(tool);
 		tool = -1;
 	}
 
-	/** Un tick; devuelve true cuando la pared del sector queda hecha. */
+	/** Desde la última consulta se picó o se puso algo. */
+	boolean takeActed() {
+		boolean taken = acted;
+		acted = false;
+		return taken;
+	}
+
+	/** Queda algo que picar o tapar en la pared del sector. */
+	boolean work(Minecraft mc) {
+		return walls.work(p -> cell(mc, p));
+	}
+
+	/** Se llama con la pared dada por hecha: ahí no puede quedar nada a la vista. */
+	void verify(Minecraft mc) {
+		Pos left = Walls.pending(p -> cell(mc, p), walls.surface());
+		if (left != null) throw new IllegalStateException("No se pudo dejar bien la pared en " + left.x() + " " + left.y() + " " + left.z());
+	}
+
+	/** Un tick; devuelve true cuando no queda nada por hacer en la pared del sector. */
 	boolean tick(Minecraft mc) {
 		LocalPlayer player = mc.player;
+		ticks++;
 		Trace.wall();
-		Trace.state(Trace.Do.PARED_ESPERA);
-		if (striking) {
-			// El bloque a medias lo sigue la excavación; aquí ya terminó.
-			striking = false;
-			wait = AFTER_BREAK_TICKS;
-		}
-		if (wait > 0) {
-			wait--;
-			return false;
-		}
 		Trace.state(Trace.Do.PARED_BUSCA);
-		if (step == null) {
-			step = walls.next(p -> cell(mc, p), stoneSlot(player) >= 0, pos(player.blockPosition()));
-			stands.clear();
-			stand = null;
-			travel = null;
-			walking = 0;
-			if (walls.capped() && !warned) {
-				warned = true;
-				BenchClient.LOGGER.warn("Un hueco de la pared llegó a 64 bloques: se deja el resto");
-			}
-		}
+		if (step == null) decide(mc);
+		// Sin nada que recoger no se gasta el tick: se sigue con lo que venga.
+		if (step instanceof Walls.Step.Collect && !collect(mc)) decide(mc);
 		needsStone = step instanceof Walls.Step.NeedStone;
 		switch (step) {
 			case Walls.Step.Mine(Pos p) -> mine(mc, p);
 			case Walls.Step.Fill(Pos p) -> fill(mc, p);
-			case Walls.Step.Collect collect -> collect(mc);
+			// Ya se atendió arriba.
+			case Walls.Step.Collect collect -> {}
 			// Se vuelve a preguntar: la piedra puede llegar.
 			case Walls.Step.NeedStone need -> {
 				step = null;
@@ -141,13 +148,23 @@ final class WallRepair {
 			}
 			case Walls.Step.Done done -> {
 				step = null;
-				if (restore(player)) return false;
-				Pos left = Walls.pending(p -> cell(mc, p), walls.surface());
-				if (left != null) throw new IllegalStateException("No se pudo dejar bien la pared en " + left.x() + " " + left.y() + " " + left.z());
-				return true;
+				return !restore(player);
 			}
 		}
 		return false;
+	}
+
+	private void decide(Minecraft mc) {
+		LocalPlayer player = mc.player;
+		step = walls.next(p -> cell(mc, p), stoneSlot(player) >= 0, pos(player.blockPosition()));
+		stands.clear();
+		stand = null;
+		travel = null;
+		walking = 0;
+		if (walls.capped() && !warned) {
+			warned = true;
+			BenchClient.LOGGER.warn("Un hueco de la pared llegó a 64 bloques: se deja el resto");
+		}
 	}
 
 	private void mine(Minecraft mc, Pos p) {
@@ -172,9 +189,12 @@ final class WallRepair {
 			return;
 		}
 		miner.permit(pos);
-		walls.broke(p);
-		miner.start(mc, hit);
-		striking = true;
+		boolean broken = miner.start(mc, hit);
+		// Sin pico no se empieza, y eso no cuenta como intento.
+		if (broken || miner.busy()) {
+			walls.broke(p, cell == Walls.Cell.ORE);
+			acted = true;
+		}
 		step = null;
 	}
 
@@ -207,11 +227,16 @@ final class WallRepair {
 			return;
 		}
 		if (!arrived(mc)) return;
+		if (ticks - placedAt < (walls.undone(p) ? RETRY_TICKS : PLACE_TICKS)) {
+			Trace.state(Trace.Do.PARED_ESPERA);
+			return;
+		}
 		Miner.look(player, hit.getLocation());
 		mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
 		player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
 		walls.placed(p);
-		wait = AFTER_PLACE_TICKS;
+		placedAt = ticks;
+		acted = true;
 		step = null;
 	}
 
@@ -340,32 +365,29 @@ final class WallRepair {
 	}
 
 	/**
-	 * Va a por lo caído en el sector y en la boca de los huecos, sin salir del sector. Lo que quede hondo, alto o en un
-	 * hueco del suelo sale al taparlo, y lo recoge el repaso.
+	 * Va a por lo caído a mano en el sector y en la boca de los huecos, sin salir del sector. Lo que quede lejos, hondo,
+	 * alto o en un hueco del suelo lo recoge el repaso. Devuelve false, con la recogida cerrada, si no hay nada.
 	 */
-	private void collect(Minecraft mc) {
+	private boolean collect(Minecraft mc) {
 		LocalPlayer player = mc.player;
-		Trace.state(Trace.Do.PARED_RECOGE);
 		AABB zone = new AABB(sector.minX() - 6, sector.minY() - 3, sector.minZ() - 6, sector.maxX() + 7, sector.maxY() + 1,
 			sector.maxZ() + 7);
 		ItemEntity near = mc.level.getEntitiesOfClass(ItemEntity.class, zone).stream()
-			.filter(item -> sector.contains(item.blockPosition()) || walls.opened(pos(item.blockPosition())))
-			.filter(item -> !skipped.contains(item.getId()) && grabbable(item))
+			.filter(item -> pickable(player, item))
 			.min(Comparator.comparingDouble(player::distanceToSqr)).orElse(null);
 		if (near == null || ++collecting > COLLECT_LIMIT) {
 			walls.collected();
 			collecting = 0;
 			grabbing = 0;
-			skipped.clear();
 			step = null;
-			return;
+			return false;
 		}
+		Trace.state(Trace.Do.PARED_RECOGE);
 		Trace.item(near.getId());
 		if (Trace.chooses("objeto", near.getId())) {
 			Trace.choice("objeto", new double[] {near.getX(), near.getY(), near.getZ()},
 				mc.level.getEntitiesOfClass(ItemEntity.class, zone).stream()
-					.filter(item -> sector.contains(item.blockPosition()) || walls.opened(pos(item.blockPosition())))
-					.filter(item -> item != near && !skipped.contains(item.getId()) && grabbable(item))
+					.filter(item -> item != near && pickable(player, item))
 					.map(item -> new double[] {item.getX(), item.getY(), item.getZ()}).toList(),
 				player.getX(), player.getY(), player.getZ());
 		}
@@ -375,12 +397,18 @@ final class WallRepair {
 		if (Math.hypot(x - player.getX(), z - player.getZ()) > ARRIVED && straight(mc, new Vec3(x, 0, z))) {
 			Walker.towards(mc, x, z);
 			grabbing = 0;
-			return;
+			return true;
 		}
 		if (++grabbing > COLLECT_TICKS) {
 			skipped.add(near.getId());
 			grabbing = 0;
 		}
+		return true;
+	}
+
+	private boolean pickable(LocalPlayer player, ItemEntity item) {
+		return item.tickCount >= PICKABLE_AGE && player.distanceTo(item) <= COLLECT_REACH && !skipped.contains(item.getId())
+			&& (sector.contains(item.blockPosition()) || walls.opened(pos(item.blockPosition()))) && grabbable(item);
 	}
 
 	private boolean grabbable(ItemEntity item) {

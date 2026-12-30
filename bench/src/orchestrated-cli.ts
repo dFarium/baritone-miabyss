@@ -307,7 +307,11 @@ async function startWatcher(): Promise<void> {
   let closed = false;
   void watcher.exited.then(() => { closed = true; });
   for (const deadline = performance.now() + 300_000; ; await sleep(500)) {
-    if (/Mirador/.test(await rcon(`gamemode spectator ${WATCHER}`))) break;
+    // `gamemode` no contesta nada si ya era espectador: se pregunta por el jugador y el modo se pone después.
+    if (/has the following entity data/.test(await rcon(`data get entity ${WATCHER} Pos`))) {
+      await rcon(`gamemode spectator ${WATCHER}`);
+      break;
+    }
     if (closed || performance.now() > deadline) throw new Error(`el espectador no llegó a entrar; ver ${join(gameDir, "console.log")}`);
   }
   console.log("Espectador listo");

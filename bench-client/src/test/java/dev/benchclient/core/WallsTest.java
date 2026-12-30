@@ -1,6 +1,7 @@
 package dev.benchclient.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -29,6 +30,10 @@ class WallsTest {
 		boolean accepts = true;
 		int collects;
 		int needs;
+		/** Lo hecho en orden: `r` romper, `p` poner, `c` recoger. */
+		final StringBuilder order = new StringBuilder();
+		/** Casillas cuya rotura deshace el servidor, y cuántas veces. */
+		final Map<Pos, Integer> restores = new HashMap<>();
 
 		public Cell cell(Pos p) {
 			return cells.getOrDefault(p, AREA.contains(p) ? Cell.HOLE : Cell.SOLID);
@@ -40,19 +45,25 @@ class WallsTest {
 					case Walls.Step.Mine(Pos p) -> {
 						if (AREA.distance(p) > reach) walls.unreachable(p);
 						else {
-							walls.broke(p);
+							Cell was = cell(p);
+							walls.broke(p, was == Cell.ORE);
 							mined.add(p);
-							cells.put(p, Cell.HOLE);
-							fall(p);
+							order.append('r');
+							if (restores.merge(p, -1, Integer::sum) < 0) {
+								cells.put(p, Cell.HOLE);
+								fall(p);
+							}
 						}
 					}
 					case Walls.Step.Fill(Pos p) -> {
 						walls.placed(p);
 						filled.add(p);
+						order.append('p');
 						if (accepts) cells.put(p, Cell.SOLID);
 					}
 					case Walls.Step.Collect collect -> {
 						collects++;
+						order.append('c');
 						walls.collected();
 					}
 					case Walls.Step.NeedStone need -> {
@@ -102,7 +113,7 @@ class WallsTest {
 		rock.cells.put(second, Cell.ORE);
 		Walls walls = walls();
 		assertEquals(new Walls.Step.Mine(first), walls.next(rock, true));
-		walls.broke(first);
+		walls.broke(first, true);
 		rock.cells.put(first, Cell.HOLE);
 		assertEquals(new Walls.Step.Fill(first), walls.next(rock, true));
 	}
@@ -195,6 +206,84 @@ class WallsTest {
 		rock.stone = true;
 		rock.run(walls);
 		assertEquals(1, rock.filled.size());
+	}
+
+	@Test
+	void cadaHuecoSeTerminaAntesDePasarAlSiguiente() {
+		Pos west = new Pos(-1, 11, 8);
+		Pos westDeep = new Pos(-2, 11, 8);
+		Pos east = new Pos(16, 11, 8);
+		for (Pos p : List.of(west, westDeep, east)) rock.cells.put(p, Cell.ORE);
+		rock.run(walls());
+		// Romper, parchar, recoger; y el siguiente.
+		assertEquals("rrppcrpc", rock.order.toString());
+		assertEquals(List.of(west, westDeep, east), rock.mined);
+		assertEquals(List.of(westDeep, west, east), rock.filled);
+	}
+
+	@Test
+	void empiezaPorElHuecoMasCercano() {
+		Pos west = new Pos(-1, 11, 8);
+		Pos east = new Pos(16, 11, 8);
+		rock.cells.put(west, Cell.ORE);
+		rock.cells.put(east, Cell.ORE);
+		assertEquals(new Walls.Step.Mine(east), walls().next(rock, true, new Pos(14, 10, 8)));
+	}
+
+	@Test
+	void unaRoturaRechazadaSeRehace() {
+		Pos ore = new Pos(-1, 11, 8);
+		rock.cells.put(ore, Cell.ORE);
+		rock.restores.put(ore, 2);
+		rock.run(walls());
+		assertEquals(List.of(ore, ore, ore), rock.mined);
+		assertEquals(Cell.SOLID, rock.cell(ore));
+	}
+
+	@Test
+	void alCuartoIntentoDeRomperSeDaPorImposible() {
+		Pos ore = new Pos(-1, 11, 8);
+		rock.cells.put(ore, Cell.ORE);
+		rock.restores.put(ore, 100);
+		Walls walls = walls();
+		rock.run(walls);
+		assertEquals(Walls.TRIES, rock.mined.size());
+		assertEquals(Cell.ORE, rock.cell(ore));
+		assertFalse(walls.work(rock));
+	}
+
+	@Test
+	void laGravaQueCaeVariasVecesEnLaMismaCasillaNoCuentaComoIntento() {
+		Pos ore = new Pos(-1, 10, 12);
+		rock.cells.put(ore, Cell.ORE);
+		for (int y = 11; y <= 14; y++) rock.cells.put(new Pos(-1, y, 12), Cell.LOOSE);
+		rock.run(walls());
+		assertEquals(5, rock.mined.size());
+		assertNull(Walls.pending(rock, walls().surface()));
+	}
+
+	@Test
+	void unParcheRechazadoSeRehace() {
+		Pos ore = new Pos(-1, 11, 8);
+		rock.cells.put(ore, Cell.ORE);
+		Walls walls = walls();
+		rock.run(walls);
+		// El servidor deshace la piedra después de darlo por hecho.
+		rock.cells.put(ore, Cell.HOLE);
+		assertTrue(walls.work(rock));
+		assertEquals(new Walls.Step.Fill(ore), walls.next(rock, true));
+	}
+
+	@Test
+	void unMineralNuevoTrasTerminarVuelveASerTrabajo() {
+		rock.cells.put(new Pos(-1, 11, 8), Cell.ORE);
+		Walls walls = walls();
+		rock.run(walls);
+		assertFalse(walls.work(rock));
+		Pos vein = new Pos(16, 12, 3);
+		rock.cells.put(vein, Cell.ORE);
+		assertTrue(walls.work(rock));
+		assertEquals(new Walls.Step.Mine(vein), walls.next(rock, true));
 	}
 
 	@Test

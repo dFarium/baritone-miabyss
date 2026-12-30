@@ -55,6 +55,8 @@ La fase B lo contrasta con 1, 5 y 7. 128 no es múltiplo de 3, así que quedará
 
 El suelo del carril nunca es candidato: pertenece a la pasada siguiente.
 
+**Picar de camino** (2026-12-29, sin probar en el juego). Cuando camina sin ningún bloque propio al alcance (a por un objeto, de vuelta al eje, cambiando de carril o esperando a que algo se pose), pica bloques de los tramos que faltan de la misma pasada: solo piedra corriente que caiga de un golpe, el más cercano primero, con 10 rayos como mucho por tick y uno por tick. Apuntar mueve el giro, así que en esos ticks no corre. Lo que suelta se recoge al pasar por su tramo, salvo que esté por desaparecer.
+
 ## 4. Casos especiales
 
 | Caso | Qué pasa | Respuesta |

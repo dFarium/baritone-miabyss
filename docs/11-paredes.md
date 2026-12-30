@@ -18,8 +18,8 @@ Al terminar cada sector que toque el contorno, **antes de ir al depósito**: el 
 2. **Sacar:** se pica el mineral y se mira qué queda a la vista detrás. Si hay más, se sigue la veta.
 3. **Límite:** solo lo que se alcance **sin salir del área**. Lo más hondo se deja. El worker nunca entra en el hueco.
 4. **Recoger** lo que haya caído, también dentro del hueco si se alcanza.
-5. **Rellenar** con piedra del inventario, de lo más hondo a la superficie. Los huecos del **suelo** se tapan nada más abrirlos, para no caer en ellos al cruzar el sector; lo que quede dentro sale al taparlos. Se hace para no dejar huecos oscuros donde aparezcan mobs.
-6. **Verificar:** cada bloque colocado cuenta cuando el servidor lo confirma. El sector no termina con huecos en la pared.
+5. **Rellenar** con piedra del inventario, de lo más hondo a la superficie. Los huecos del **suelo** se tapan nada más abrirlos, para no caer en ellos al cruzar el sector; lo que quede dentro sale al taparlos. Se hace para no dejar huecos oscuros donde aparezcan mobs. Entre dos bloques puestos pasan al menos 4 ticks, el ritmo del clic mantenido de un jugador.
+6. **Sin esperar al servidor** (decisión del usuario, 2026-12-29): se da por hecho lo pedido y, si el servidor lo deshace, la casilla reaparece como pendiente y se rehace. El sector no termina con huecos a la vista en la pared.
 
 ## Casos raros
 
@@ -30,7 +30,8 @@ Al terminar cada sector que toque el contorno, **antes de ir al depósito**: el 
 | Aparece agua o lava | Se tapa enseguida, antes que nada; el mineral de detrás se deja |
 | Falta piedra | Se espera a tenerla del propio sector; si no hay, se avisa |
 | Lo recogido no cabe | Primero se parcha, después se va al depósito |
-| El servidor rechaza el bloque colocado | Se reintenta; a la tercera vez se avisa |
+| El servidor rechaza el bloque colocado | Se rehace, 1 s después de la última puesta; al pedirlo por 4.ª vez la corrida falla |
+| El servidor deshace la rotura de un mineral | Se rehace; al pedirlo por 4.ª vez se da por imposible. La grava que vuelve a caer no cuenta |
 | El juego se cierra con un hueco abierto | No se guarda nada: quien retome el sector vuelve a mirar la pared y tapa todo hueco en su superficie |
 | Al tapar, la piedra empuja un objeto y queda enganchado en el canto de la pared, a más de 2 bloques del suelo | Se deja: no se alcanza ni saltando. En las pruebas se cuenta aparte (`enRepisa`) y se admiten 2 por corrida |
 | Ya había un hueco o una cueva en la pared | Se tapa solo la superficie |
@@ -48,8 +49,9 @@ Implementado el 2026-12-24, solo en el controlador `orquestado`. **Probado en el
 
 - **Activación:** `repairWalls` (por defecto `true` en la API) y `openings` (cajas), guardados en `projects.repair_walls` y `project_openings` (migración `Paredes`, solo añade) y enviados en la configuración. Los proyectos que ya existían quedan sin paredes.
 - **Decisión** (`core/Walls.java`, con pruebas): qué picar, qué tapar y en qué orden. La lista de minerales está en `core/Ores.java`.
-- **En el juego** (`WallRepair.java`): corre al final del sector, antes de entregarlo y del depósito. Se acerca sin salir del sector, a puntos desde los que ya se ve la casilla (como mucho 4 intentos); sin ninguno, la da por inalcanzable. Espera 10 ticks tras romper y 20 tras poner. Con un hueco a medias no cede el control (tampoco a una pausa), salvo que falte piedra.
-- **Orden:** fluido, mineral (y grava caída), recoger lo alcanzable (1,5 s por objeto), rellenar de lo más hondo a lo más cercano, contado por dentro del hueco, y recoger otra vez. Los huecos del suelo se tapan al momento, para no caer en ellos.
+- **En el juego** (`WallRepair.java`): corre al final del sector, antes de entregarlo y del depósito. Se acerca sin salir del sector, a puntos desde los que ya se ve la casilla (como mucho 4 intentos); sin ninguno, la da por inalcanzable. No espera tras romper ni tras poner. Con un hueco a medias no cede el control (tampoco a una pausa), salvo que falte piedra.
+- **Orden, hueco por hueco** (2026-12-29, **sin probar en el juego**): un hueco es lo conectado cara a cara entre mineral de la superficie, casillas abiertas y el mineral o grava que las rodea. Primero cualquier fluido y luego cualquier hueco del suelo; después, en el hueco en curso, sacar el mineral, tapar de lo más hondo a lo más cercano y recoger, y se pasa al hueco más cercano. La recogida solo va a lo que ya se puede coger (10 ticks) y está a 4 bloques, medio segundo por objeto; lo demás lo recoge el repaso.
+- **Revisión final:** con el sector limpio de objetos y bloques se vuelve a mirar la pared, no antes de 20 ticks desde la última rotura o puesta (grava, fluidos y rechazos). Si hay algo se vuelve a ella, como mucho 3 veces; solo entonces falla la corrida si queda algo a la vista.
 - **Repaso:** con un hueco, fluido o mineral en la pared de su sector, `clean=false`.
 - **Migraciones:** con dos, dos orquestadores que arrancan a la vez podían chocar (EF suelta el bloqueo entre una y otra); `Database.Migrate` ahora repite.
 
@@ -59,6 +61,7 @@ Límites conocidos:
 - Una veta se sigue como mucho 1 bloque por encima del sector. Lo de más arriba queda a la vista en la pared del piso ya cerrado.
 - Si la veta dobla, puede quedar un hueco de 1 bloque detrás de la pared ya entera: se alcanza a picar, pero no a tapar. Se anota en el registro.
 - La lava de detrás de un mineral puede quemar lo que este suelta.
+- Sin esperas, un rechazo de una casilla honda puede llegar con la de delante ya tapada: queda un hueco detrás de la pared entera, que no se ve ni se alcanza.
 - Un bloque no entero que no se puede sustituir (losa, antorcha) no se toca ni se tapa.
 - Un mineral que se ve tras un fluido se deja, salvo el que ya daba al área.
 - La grava de una pared que no ha caído se deja puesta.
