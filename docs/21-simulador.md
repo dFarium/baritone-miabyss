@@ -230,6 +230,8 @@ La corrida acaba cuando el área está verificada y todos llevan 220 ticks segui
 
 ### Paridad: 24 semillas contra W1+W2 de la corrida real
 
+**Comparación más reciente, con 190 semillas y cuatro corridas reales:** [resultado](resultados/2026-12-30-corrida-completa-simulada.md). La de abajo usa una sola corrida.
+
 Ticks por estado sumados entre los dos workers. **!** marca más de un 10 % en la mediana.
 
 | medida | real | mediana | mín | máx | diferencia |

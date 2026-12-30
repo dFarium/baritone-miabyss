@@ -1,6 +1,6 @@
 # Cómo retomar el simulador
 
-Pausa del 2026-12-30 por límite de cuota de IA. **No hay paridad completa.** Borrar este documento cuando todo esté unido.
+Al 2026-12-30: ramas unidas y corrida completa simulada. **No hay paridad completa.** Borrar este documento cuando la haya.
 
 ## Lo que pidió el usuario para el cierre
 
@@ -12,34 +12,22 @@ Si una actividad no llega al 10 %, se le dice cuál y no se lanza la hora comple
 
 ## Dónde está cada cosa
 
-Todo está subido a GitHub. Las carpetas de las ramas están en `.claude/worktrees/`, solo en este PC.
-
-| Rama | Carpeta | Contenido | Estado |
-|---|---|---|---|
-| `main` | raíz | Física, capa `Game`, carriles, recogida, paredes, cuerpo y rutas propias | Compila; la capa `Game` está probada en el juego |
-| `sim-integra` | `integra` | `main` de entonces más contenedores, depósito y mochilas | 229 pruebas, 0 fallos. Mezcla **sin revisar**; falta repetir `simSector` y `simDeposito` |
-| `sim-parametros` | `parametros` | Parámetros sin recompilar (`core/Params.java`), `simSector` con varias semillas | 185 pruebas, 0 fallos. **Sin informe del agente ni revisión** |
-| `worktree-agent-a4df5e0292bf1730d` | `agent-a4df5e0292bf1730d` | Vetas por semilla, tandas, reparto (terminados) y `FullSim` con varios workers (a medias) | 190 pruebas, 0 fallos. En `FullSim`, W1 se queda clavado en x = 16,3 contra el bloque de x = 15, borde de su sector: se estaba investigando |
-
-Las demás ramas `worktree-agent-*` ya están dentro de `sim-integra`.
+Todo está unido en `main`: física, contenedores, cuerpo, parámetros, reparto y corrida completa. Se puede lanzar con `./gradlew simCompleta -Psemillas=24 -Psim.panInicial=32`.
 
 ## Pasos
 
-1. Arreglar los atascos de las rutas propias al subir la rampa (abajo). No bloquea lo demás: Baritone sigue por defecto.
-2. Unir `sim-integra` a `main`. Comprobar: pruebas, `simSector` (en `02-29-15` debe dar W1 2183 y W2 1818) y `simDeposito`.
-3. Revisar y unir `sim-parametros`. Toca casi todos los controladores: sin archivo, los valores deben ser los de siempre.
-4. Revisar y unir la rama de vetas, tandas y reparto. Cambia `OrchestratedController`, `Link` y `SimGame`. Quitar `Substitutes` y usar rutas, depósito y cuerpo reales.
-5. Resolver el atasco de `FullSim`. Puede ser el mismo fallo del worker real ([atasco](resultados/2026-12-30-atasco-volver-al-carril.md)): hipótesis, sin comprobar.
-6. Arreglar ese atasco en el worker y confirmarlo en el juego.
-7. Comparar corridas completas, simuladas contra grabadas, por estado. Meta: menos de un 10 %.
-8. Prueba de 1 minuto de la tanda, aviso, push y la hora de simulación.
-9. Después: heurística por pesos con el Haste primero ([docs/23](23-heuristica.md)).
+1. ~~Unir las tres ramas~~ (hecho).
+2. ~~Corrida completa con varios workers, sin sustitutos~~ (hecho: 190 de 192 semillas con 2 workers).
+3. ~~Atasco del worker contra mineral de veta~~ (hecho y confirmado en el juego, [detalle](resultados/2026-12-30-atasco-volver-al-carril.md)).
+4. Explicar por qué el simulador trabaja más en las paredes, y los fallos de las semillas 19 y 95 y de 8 workers ([resultado](resultados/2026-12-30-corrida-completa-simulada.md)).
+5. Comparar otra vez, por estado. Meta: menos de un 10 %.
+6. Prueba de 1 minuto de la tanda, aviso, push y la hora de simulación.
+7. Atascos de las rutas propias al subir la rampa (abajo). No bloquea lo demás.
+8. Después: heurística por pesos con el Haste primero ([docs/23](23-heuristica.md)).
 
 ## Lo que no cuadra todavía
 
-- **Primer sector de W1:** +19,6 % de ticks. Con 20 semillas de botín va de 1.628 a 3.488, así que una sola corrida real no basta para juzgarlo: hay que ver si la real cae dentro de lo simulado, y sumar muchos sectores. No cambiar la regla de vetas para acercarlo.
-- **`mueve-carril`:** +52 % en W2.
-- **`depo-cola`:** 91 y 70 ticks reales, 16 y 0 simulados con ruta recta. Repetir con las rutas propias.
+- Actividades que pasan del 10 %: en [el resultado](resultados/2026-12-30-corrida-completa-simulada.md).
 - **Sin datos para comprobar:** rechazos al colocar, muerte, fuego, regeneración, maldición y reparto con 8 workers.
 - **`Toss.pitch`** no encuentra inclinación con un bloque de 1 delante y la lava a la altura del suelo, pero en el juego sí tira. Sin explicar.
 

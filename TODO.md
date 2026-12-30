@@ -10,7 +10,7 @@ Mapa de ruta del proyecto. Se actualiza sobre la marcha; «Ahora» es lo que est
 
 Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/resultados/2026-12-29-tiempos-del-worker.md). El orden es una propuesta; lo decide el usuario.
 
-**En pausa desde el 2026-12-30 (límite de cuota de IA).** Para seguir, leer [docs/24](docs/24-retomar-simulador.md): ramas, pasos y lo que no cuadra.
+**Simulador, al 2026-12-30:** la corrida completa ya se simula; falta la paridad de paredes y viajes. Pasos en [docs/24](docs/24-retomar-simulador.md), números en [el resultado](docs/resultados/2026-12-30-corrida-completa-simulada.md).
 
 | Prioridad | Tarea | Estado | Pasos o dato |
 |---|---|---|---|
@@ -18,10 +18,13 @@ Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/re
 | — | Paredes sin pausas, hueco por hueco | [x] | 44 → 19 s por worker |
 | 0 | Grabación completa ([docs/20](docs/20-grabacion.md)) | [~] | Probada: 5 de 6 comprobaciones, 0,16 ms por tick. Falta anotar la durabilidad de los picos sin usar |
 | 0 | Simulador fuera del juego ([docs/21](docs/21-simulador.md)) | [~] | 1. Mover, recoger y picar (recogida final), a menos de un 10 % de lo real · 2. Paredes y carriles con muchas semillas · 3. Lag variable · 4. Hambre y depósito · 5. Varios workers. Meta: 5 s o menos por corrida |
-| 0 | Parámetros del worker desde un archivo, sin recompilar | [~] | Pedido del usuario. Mismo archivo en el simulador y en el juego ([docs/21](docs/21-simulador.md)) |
+| 0 | Parámetros del worker desde un archivo, sin recompilar | [x] | Pedido del usuario. Mismo archivo en el simulador y en el juego ([docs/21](docs/21-simulador.md)) |
 | 1 | Heurística por pesos, con el Haste primero ([docs/23](docs/23-heuristica.md)) | [ ] | Pedido del usuario. Picar mientras dure la poción; limpiar, recoger y depositar cuando se acabe |
 | 1 | Recogida final de objetos | [ ] | Con el simulador. Subió de 11 a 22 s por worker. Mejorar el orden, medir con 2 workers y 4 sectores |
-| 0 | Atasco al volver al carril ([detalle](docs/resultados/2026-12-30-atasco-volver-al-carril.md)) | [ ] | 119 s perdidos en una corrida: camina contra un mineral sin picar y nada lo detecta. Picar lo que estorba y límite sin avance |
+| 0 | Atasco al volver al carril ([detalle](docs/resultados/2026-12-30-atasco-volver-al-carril.md)) | [x] | Pica lo que estorba y avisa si no avanza. Cuatro corridas en el juego sin atascos |
+| 0 | Paredes en el simulador: trabaja más que en el juego | [ ] | `pared-recoge` +81 %, `pared-camino` +28 %. Averiguar la causa |
+| 0 | Paradas raras: paredes (2 de 192 semillas) y caída con 8 workers (1 de 8) | [ ] | Paran al worker. Averiguar si pasa en el juego |
+| 4 | El banco falla a veces al medir el ping | [ ] | Dos veces; al repetir arranca. Causa sin averiguar |
 | 1 | Objetos bloqueados a fin de carril | [ ] | Hasta 5 s por objeto; un atasco de 18 s. No ir si el camino recto está bloqueado |
 | 2 | Picar al cambiar de carril | [~] | Programado, pero `mueve-carril` no bajó (4,6 → 6 s). Averiguar la causa |
 | 3 | Estación de lava con 8 workers | [ ] | `depo-lava`: hasta 103 s en un worker. Averiguar la causa |

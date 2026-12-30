@@ -52,3 +52,7 @@ Dos corridas estándar con 2 workers y 4 sectores. Las grabaciones están comple
 | Avisos «Sin avanzar» | 0 | 0 |
 
 El banco descarta las dos porque no hay adoquín en los cofres: es la cuota que no cuenta lo de las mochilas, ya anotada en `TODO.md`. La segunda además no quemó nada, como corresponde si no se llega a llenar la cuota de adoquín (hipótesis, sin comprobar).
+
+## Una variante más
+
+Con 96 semillas de la corrida completa apareció otro caso (semilla 83): retrocediendo dentro del carril, en `advance`. Se cubrió igual y ya no se clava ninguna de 192. Después se hicieron otras dos corridas en el juego, `14-36-36` y `14-43-55`, sin avisos ni atascos; ese caso concreto no se sabe si llegó a darse en ellas.
