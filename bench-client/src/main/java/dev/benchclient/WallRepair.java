@@ -15,13 +15,10 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.Items;
@@ -104,13 +101,13 @@ final class WallRepair {
 	}
 
 	/** Al soltar el control: lo que se estaba haciendo se vuelve a decidir al retomar. */
-	void release(Minecraft mc) {
+	void release(Game mc) {
 		step = null;
 		travel = null;
 		stands.clear();
 		stand = null;
 		collecting = 0;
-		if (mc.player != null && tool >= 0) mc.player.getInventory().setSelectedSlot(tool);
+		if (mc.player() != null && tool >= 0) mc.player().getInventory().setSelectedSlot(tool);
 		tool = -1;
 	}
 
@@ -122,19 +119,19 @@ final class WallRepair {
 	}
 
 	/** Queda algo que picar o tapar en la pared del sector. */
-	boolean work(Minecraft mc) {
+	boolean work(Game mc) {
 		return walls.work(p -> cell(mc, p));
 	}
 
 	/** Se llama con la pared dada por hecha: ahí no puede quedar nada a la vista. */
-	void verify(Minecraft mc) {
+	void verify(Game mc) {
 		Pos left = Walls.pending(p -> cell(mc, p), walls.surface());
 		if (left != null) throw new IllegalStateException("No se pudo dejar bien la pared en " + left.x() + " " + left.y() + " " + left.z());
 	}
 
 	/** Un tick; devuelve true cuando no queda nada por hacer en la pared del sector. */
-	boolean tick(Minecraft mc) {
-		LocalPlayer player = mc.player;
+	boolean tick(Game mc) {
+		Game.Body player = mc.player();
 		ticks++;
 		Trace.wall();
 		Trace.state(Trace.Do.PARED_BUSCA);
@@ -161,8 +158,8 @@ final class WallRepair {
 		return false;
 	}
 
-	private void decide(Minecraft mc) {
-		LocalPlayer player = mc.player;
+	private void decide(Game mc) {
+		Game.Body player = mc.player();
 		step = walls.next(p -> cell(mc, p), stoneSlot(player) >= 0, pos(player.blockPosition()));
 		stands.clear();
 		stand = null;
@@ -174,8 +171,8 @@ final class WallRepair {
 		}
 	}
 
-	private void mine(Minecraft mc, Pos p) {
-		LocalPlayer player = mc.player;
+	private void mine(Game mc, Pos p) {
+		Game.Body player = mc.player();
 		// Con la piedra en la mano se picaría a mano.
 		if (restore(player)) return;
 		BlockPos pos = block(p);
@@ -205,8 +202,8 @@ final class WallRepair {
 		step = null;
 	}
 
-	private void fill(Minecraft mc, Pos p) {
-		LocalPlayer player = mc.player;
+	private void fill(Game mc, Pos p) {
+		Game.Body player = mc.player();
 		int slot = stoneSlot(player);
 		Walls.Cell cell = cell(mc, p);
 		if (slot < 0 || cell != Walls.Cell.HOLE && cell != Walls.Cell.FLUID) {
@@ -220,7 +217,7 @@ final class WallRepair {
 			// Un clic: se intercambia con una casilla de la barra que no tenga herramienta.
 			int free = spare(inventory);
 			if (free < 0) step = null;
-			else mc.gameMode.handleContainerInput(player.inventoryMenu.containerId, slot, free, ContainerInput.SWAP, player);
+			else mc.gameMode().handleContainerInput(player.inventoryId(), slot, free, ContainerInput.SWAP, player);
 			return;
 		}
 		if (inventory.getSelectedSlot() != slot) {
@@ -239,7 +236,7 @@ final class WallRepair {
 			return;
 		}
 		Miner.look(player, hit.getLocation());
-		mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
+		mc.gameMode().useItemOn(player, InteractionHand.MAIN_HAND, hit);
 		player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
 		walls.placed(p);
 		placedAt = ticks;
@@ -248,20 +245,20 @@ final class WallRepair {
 	}
 
 	/** La cara de un bloque vecino que, al pulsarla, pone el nuevo en `pos`; null si no se ve ninguna. */
-	static BlockHitResult against(Minecraft mc, Vec3 eye, BlockPos pos) {
+	static BlockHitResult against(Game mc, Vec3 eye, BlockPos pos) {
 		for (Direction side : Direction.values()) {
 			BlockPos neighbor = pos.relative(side);
-			BlockState state = mc.level.getBlockState(neighbor);
+			BlockState state = mc.level().getBlockState(neighbor);
 			// Sobre un cofre se abriría en vez de poner.
-			if (state.hasBlockEntity() || state.getCollisionShape(mc.level, neighbor).isEmpty()) continue;
-			BlockHitResult hit = Miner.aimFrom(mc.player, eye, neighbor, side.getOpposite());
+			if (state.hasBlockEntity() || state.getCollisionShape(mc.level().blocks(), neighbor).isEmpty()) continue;
+			BlockHitResult hit = Miner.aimFrom(mc.player(), eye, neighbor, side.getOpposite());
 			if (hit != null) return hit;
 		}
 		return null;
 	}
 
 	/** Ya se puede actuar desde aquí: se suelta a Baritone, si estaba llevando al jugador. */
-	private boolean arrived(Minecraft mc) {
+	private boolean arrived(Game mc) {
 		if (travel == null) return true;
 		if (!Travel.halt(mc)) return false;
 		travel = null;
@@ -269,8 +266,8 @@ final class WallRepair {
 	}
 
 	/** Camina hacia el siguiente punto desde el que `sees` dice que se llega; sin ninguno, se da por imposible. */
-	private void approach(Minecraft mc, Pos target, Predicate<Vec3> sees) {
-		LocalPlayer player = mc.player;
+	private void approach(Game mc, Pos target, Predicate<Vec3> sees) {
+		Game.Body player = mc.player();
 		Trace.state(Trace.Do.PARED_CAMINO);
 		Trace.block(target.x(), target.y(), target.z());
 		if (stand != null) {
@@ -328,7 +325,7 @@ final class WallRepair {
 	}
 
 	/** Para la grabación: los puntos en el orden en que se prueban. */
-	private void noteStands(LocalPlayer player, Pos target, Vec3 chosen) {
+	private void noteStands(Game.Body player, Pos target, Vec3 chosen) {
 		Decisions.Builder decision = Decisions.of("punto", "cercano-que-ve@1").from(player.getX(), player.getY(), player.getZ())
 			.en("objetivo", new int[] {target.x(), target.y(), target.z()});
 		int order = 0;
@@ -349,7 +346,7 @@ final class WallRepair {
 	}
 
 	/** En línea recta si no se cruza un hueco; si no, Baritone. */
-	private void noteRoute(LocalPlayer player, Vec3 to, boolean straight) {
+	private void noteRoute(Game.Body player, Vec3 to, boolean straight) {
 		Decisions.Builder decision = Decisions.of("ruta", "recta-si-hay-suelo@1").slot("pared")
 			.from(player.getX(), player.getY(), player.getZ()).en("destino", new double[] {to.x, sector.minY(), to.z});
 		Decisions.Candidate line = decision.candidate().id("ruta", "recta").score(0);
@@ -365,14 +362,14 @@ final class WallRepair {
 	}
 
 	/** Para la traza: el punto elegido y los que quedan por probar. */
-	private void notePoint(LocalPlayer player) {
+	private void notePoint(Game.Body player) {
 		if (!Trace.chooses("punto", stand)) return;
 		Trace.choice("punto", new double[] {stand.x, sector.minY(), stand.z},
 			stands.stream().map(v -> new double[] {v.x, sector.minY(), v.z}).toList(), player.getX(), player.getY(), player.getZ());
 	}
 
 	/** Puntos del sector, con suelo, desde los que puede verse la casilla; los más cercanos primero. */
-	private List<Vec3> stands(Minecraft mc, Pos p) {
+	private List<Vec3> stands(Game mc, Pos p) {
 		double minX = sector.minX() + INSET;
 		double maxX = sector.maxX() + 1 - INSET;
 		double minZ = sector.minZ() + INSET;
@@ -398,7 +395,7 @@ final class WallRepair {
 				}
 			}
 		}
-		Vec3 from = mc.player.position();
+		Vec3 from = mc.player().position();
 		return found.stream().map(v -> new Vec3(Math.clamp(v.x, minX, maxX), 0, Math.clamp(v.z, minZ, maxZ))).distinct()
 			.filter(v -> {
 				boolean floor = floored(mc, v.x, v.z);
@@ -410,8 +407,8 @@ final class WallRepair {
 	}
 
 	/** En línea recta no se cruza ningún hueco del suelo. */
-	private boolean straight(Minecraft mc, Vec3 to) {
-		Vec3 from = mc.player.position();
+	private boolean straight(Game mc, Vec3 to) {
+		Vec3 from = mc.player().position();
 		int steps = (int) Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / 0.25);
 		for (int i = 1; i <= steps; i++) {
 			if (!floored(mc, from.x + (to.x - from.x) * i / steps, from.z + (to.z - from.z) * i / steps)) return false;
@@ -419,12 +416,12 @@ final class WallRepair {
 		return true;
 	}
 
-	private boolean floored(Minecraft mc, double x, double z) {
+	private boolean floored(Game mc, double x, double z) {
 		BlockPos below = BlockPos.containing(x, sector.minY() - 1, z);
-		return !mc.level.getBlockState(below).getCollisionShape(mc.level, below).isEmpty();
+		return !mc.level().getBlockState(below).getCollisionShape(mc.level().blocks(), below).isEmpty();
 	}
 
-	private boolean overPit(LocalPlayer player, Pos p) {
+	private boolean overPit(Game.Body player, Pos p) {
 		return p.y() < sector.minY() && Math.hypot(p.x() + 0.5 - player.getX(), p.z() + 0.5 - player.getZ()) < CLEAR_OF_PIT;
 	}
 
@@ -432,11 +429,11 @@ final class WallRepair {
 	 * Va a por lo caído a mano en el sector y en la boca de los huecos, sin salir del sector. Lo que quede lejos, hondo,
 	 * alto o en un hueco del suelo lo recoge el repaso. Devuelve false, con la recogida cerrada, si no hay nada.
 	 */
-	private boolean collect(Minecraft mc) {
-		LocalPlayer player = mc.player;
+	private boolean collect(Game mc) {
+		Game.Body player = mc.player();
 		AABB zone = new AABB(sector.minX() - 6, sector.minY() - 3, sector.minZ() - 6, sector.maxX() + 7, sector.maxY() + 1,
 			sector.maxZ() + 7);
-		ItemEntity near = mc.level.getEntitiesOfClass(ItemEntity.class, zone).stream()
+		Game.Drop near = mc.level().drops(zone).stream()
 			.filter(item -> pickable(player, item))
 			.min(Comparator.comparingDouble(player::distanceToSqr)).orElse(null);
 		if (Decisions.on()) noteCollect(mc, zone, near);
@@ -451,8 +448,8 @@ final class WallRepair {
 		Trace.item(near.getId());
 		if (Trace.chooses("objeto", near.getId())) {
 			Trace.choice("objeto", new double[] {near.getX(), near.getY(), near.getZ()},
-				mc.level.getEntitiesOfClass(ItemEntity.class, zone).stream()
-					.filter(item -> item != near && pickable(player, item))
+				mc.level().drops(zone).stream()
+					.filter(item -> !item.equals(near) && pickable(player, item))
 					.map(item -> new double[] {item.getX(), item.getY(), item.getZ()}).toList(),
 				player.getX(), player.getY(), player.getZ());
 		}
@@ -472,18 +469,18 @@ final class WallRepair {
 		return true;
 	}
 
-	private void noteCollect(Minecraft mc, AABB zone, ItemEntity near) {
-		LocalPlayer player = mc.player;
-		List<ItemEntity> all = mc.level.getEntitiesOfClass(ItemEntity.class, zone);
+	private void noteCollect(Game mc, AABB zone, Game.Drop near) {
+		Game.Body player = mc.player();
+		List<Game.Drop> all = mc.level().drops(zone);
 		if (all.isEmpty()) return;
 		Decisions.Builder decision = Decisions.of("objeto", "mas-cercano@1").slot("pared")
 			.from(player.getX(), player.getY(), player.getZ()).en("para", "pared").en("ticksRecogiendo", collecting);
-		for (ItemEntity item : all) {
+		for (Game.Drop item : all) {
 			Decisions.Candidate candidate = decision.candidate().id("id", item.getId())
-				.with("p", new double[] {item.getX(), item.getY(), item.getZ()}).with("edad", item.tickCount)
+				.with("p", new double[] {item.getX(), item.getY(), item.getZ()}).with("edad", item.tickCount())
 				.score(player.distanceToSqr(item));
-			if (item == near) decision.chose(candidate).ref("objeto:" + item.getId());
-			else if (item.tickCount < PICKABLE_AGE) candidate.discard("recién caído");
+			if (item.equals(near)) decision.chose(candidate).ref("objeto:" + item.getId());
+			else if (item.tickCount() < PICKABLE_AGE) candidate.discard("recién caído");
 			else if (player.distanceTo(item) > COLLECT_REACH) candidate.discard("lejos");
 			else if (skipped.contains(item.getId())) candidate.discard("no se dejó coger");
 			else if (!pickable(player, item)) candidate.discard("fuera del sector o sin alcance");
@@ -492,12 +489,12 @@ final class WallRepair {
 		decision.commit();
 	}
 
-	private boolean pickable(LocalPlayer player, ItemEntity item) {
-		return item.tickCount >= PICKABLE_AGE && player.distanceTo(item) <= COLLECT_REACH && !skipped.contains(item.getId())
+	private boolean pickable(Game.Body player, Game.Drop item) {
+		return item.tickCount() >= PICKABLE_AGE && player.distanceTo(item) <= COLLECT_REACH && !skipped.contains(item.getId())
 			&& (sector.contains(item.blockPosition()) || walls.opened(pos(item.blockPosition()))) && grabbable(item);
 	}
 
-	private boolean grabbable(ItemEntity item) {
+	private boolean grabbable(Game.Drop item) {
 		double x = Math.clamp(item.getX(), sector.minX() + INSET, sector.maxX() + 1 - INSET);
 		double z = Math.clamp(item.getZ(), sector.minZ() + INSET, sector.maxZ() + 1 - INSET);
 		return item.getY() > sector.minY() - 0.4 && item.getY() < sector.minY() + GRAB_HEIGHT
@@ -505,7 +502,7 @@ final class WallRepair {
 	}
 
 	/** Vuelve al pico; true si este tick se gastó en eso. */
-	private boolean restore(LocalPlayer player) {
+	private boolean restore(Game.Body player) {
 		if (tool < 0) return false;
 		player.getInventory().setSelectedSlot(tool);
 		tool = -1;
@@ -513,7 +510,7 @@ final class WallRepair {
 	}
 
 	/** Dónde hay piedra: casilla del inventario del jugador (la barra es 0..8), o −1. */
-	static int stoneSlot(LocalPlayer player) {
+	static int stoneSlot(Game.Body player) {
 		var items = player.getInventory().getNonEquipmentItems();
 		for (int slot = 0; slot < items.size(); slot++) {
 			if (items.get(slot).is(Items.COBBLESTONE) || items.get(slot).is(Items.STONE)) return slot;
@@ -532,9 +529,9 @@ final class WallRepair {
 		return -1;
 	}
 
-	static Walls.Cell cell(Minecraft mc, Pos p) {
+	static Walls.Cell cell(Game mc, Pos p) {
 		BlockPos pos = block(p);
-		BlockState state = mc.level.getBlockState(pos);
+		BlockState state = mc.level().getBlockState(pos);
 		if (state.liquid()) return Walls.Cell.FLUID;
 		String name = state.typeHolder().getRegisteredName();
 		if (Ores.ore(name)) return Walls.Cell.ORE;
