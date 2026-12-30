@@ -442,6 +442,8 @@ async function runOnce(name: string): Promise<boolean> {
         ...bread === null ? [`effect give ${w.name} minecraft:saturation infinite 0 true`] : [],
         ...potions === null ? [`effect give ${w.name} minecraft:haste ${seconds + 600} 1`] : [],
         ...potions ? [`item replace entity ${w.name} hotbar.2 with ${HASTE_POTION}`] : [],
+        // Sin pan al empezar, el primer viaje es obligatorio y las mochilas no pueden ahorrarlo.
+        ...bread !== null && packs ? [`item replace entity ${w.name} hotbar.8 with minecraft:bread 32`] : [],
       ]) await rcon(command);
       for (const command of backpackCommands(w.name, packs)) {
         const reply = await rcon(command);
