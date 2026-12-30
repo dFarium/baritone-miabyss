@@ -373,7 +373,7 @@ final class WallRepair {
 			baritone.discard("sin evaluar");
 		} else {
 			decision.chose(baritone);
-			line.discard("cruza un hueco del suelo");
+			line.discard("cruza un hueco del suelo o un bloque");
 		}
 		decision.commit();
 	}
@@ -423,12 +423,18 @@ final class WallRepair {
 			.sorted(Comparator.comparingDouble(v -> Math.hypot(v.x - from.x, v.z - from.z))).toList();
 	}
 
-	/** En línea recta no se cruza ningún hueco del suelo. */
+	/**
+	 * En línea recta no se cruza ningún hueco del suelo ni hay un bloque en medio. Lo segundo pasa al volver de recoger
+	 * fuera del sector: sin mirarlo se empujaba contra la roca hasta dar la casilla de la pared por inalcanzable.
+	 */
 	private boolean straight(Game mc, Vec3 to) {
 		Vec3 from = mc.player().position();
 		int steps = (int) Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / 0.25);
 		for (int i = 1; i <= steps; i++) {
-			if (!floored(mc, from.x + (to.x - from.x) * i / steps, from.z + (to.z - from.z) * i / steps)) return false;
+			double x = from.x + (to.x - from.x) * i / steps, z = from.z + (to.z - from.z) * i / steps;
+			if (!floored(mc, x, z) || !mc.level().noBlockCollision(new AABB(x - 0.3, from.y + 0.01, z - 0.3, x + 0.3, from.y + 1.8, z + 0.3))) {
+				return false;
+			}
 		}
 		return true;
 	}
