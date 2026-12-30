@@ -4,14 +4,6 @@ import dev.benchclient.core.Decisions;
 import dev.benchclient.core.Threats;
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.world.entity.Display;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.monster.Enemy;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -23,37 +15,33 @@ final class ThreatMonitor {
 	/** Un `item_display` no tiene tamaño: se mira también medio bloque por encima de su punto. */
 	private static final double DISPLAY_HEIGHT = 0.5;
 
-	private final Minecraft mc;
+	private final Game mc;
 	private int ticks;
 	/** La amenaza más cercana de la última mirada, o null. */
 	private Threats.Sighting threat;
 	private List<Threats.Sighting> seenAll;
 
-	ThreatMonitor(Minecraft mc) {
+	ThreatMonitor(Game mc) {
 		this.mc = mc;
 	}
 
 	/** Una vez por tick. */
 	Threats.Sighting look() {
 		if (ticks++ % EVERY != 0) return threat;
-		LocalPlayer player = mc.player;
+		Game.Body player = mc.player();
 		List<Threats.Piece> pieces = new ArrayList<>();
 		threat = null;
 		seenAll = Decisions.on() ? new ArrayList<>() : null;
-		for (Entity entity : mc.level.entitiesForRendering()) {
-			if (entity instanceof Player) continue;
-			double distance = player.distanceTo(entity);
+		for (Game.Seen entity : mc.level().threats()) {
+			double distance = entity.distance();
 			if (distance > Threats.SIGHT) continue;
-			if (entity instanceof Display.ItemDisplay display) {
-				var state = display.itemRenderState();
-				if (state == null) continue;
-				var model = state.itemStack().get(DataComponents.ITEM_MODEL);
-				String mob = model == null ? null : Threats.mob(model.toString()).orElse(null);
+			Vec3 at = entity.position();
+			if (entity.model() != null) {
+				String mob = Threats.mob(entity.model()).orElse(null);
 				if (mob == null || !Threats.dangerous(mob)) continue;
-				pieces.add(new Threats.Piece(mob, entity.getVehicle() == null ? -1 : entity.getVehicle().getId(),
-					entity.getX(), entity.getY(), entity.getZ(), distance, visible(player, entity.position(), DISPLAY_HEIGHT)));
-			} else if (entity instanceof Enemy && !(entity instanceof LivingEntity living && living.isDeadOrDying())) {
-				keep(new Threats.Sighting(entity.getType().toShortString(), distance, visible(player, entity.position(), entity.getBbHeight() * 0.8)));
+				pieces.add(new Threats.Piece(mob, entity.vehicle(), at.x, at.y, at.z, distance, visible(player, at, DISPLAY_HEIGHT)));
+			} else {
+				keep(new Threats.Sighting(entity.type(), distance, visible(player, at, entity.height() * 0.8)));
 			}
 		}
 		Threats.group(pieces).forEach(this::keep);
@@ -82,12 +70,12 @@ final class ThreatMonitor {
 	}
 
 	/** Rayo libre entre los ojos y el punto, o algo por encima de él. */
-	private boolean visible(LocalPlayer player, Vec3 at, double height) {
+	private boolean visible(Game.Body player, Vec3 at, double height) {
 		return clear(player, at.add(0, height, 0)) || clear(player, at.add(0, 0.1, 0));
 	}
 
-	private boolean clear(LocalPlayer player, Vec3 point) {
-		return mc.level.clip(new ClipContext(player.getEyePosition(), point, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player))
+	private boolean clear(Game.Body player, Vec3 point) {
+		return player.clip(player.getEyePosition(), point, ClipContext.Block.COLLIDER)
 			.getType() == HitResult.Type.MISS;
 	}
 }

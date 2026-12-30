@@ -4,7 +4,6 @@ import baritone.api.BaritoneAPI;
 import baritone.api.IBaritone;
 import baritone.api.Settings;
 import baritone.api.utils.input.Input;
-import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 
 /** `clearArea` de Baritone, con los ajustes por defecto o con los que mejor deberían rendir sin escribir código. */
@@ -18,7 +17,7 @@ final class BaritoneController implements Controller {
 	}
 
 	@Override
-	public void start(Minecraft mc) {
+	public void start(Game mc) {
 		Settings settings = BaritoneAPI.getSettings();
 		settings.allSettings.forEach(Settings.Setting::reset);
 		if (tuned) {
@@ -33,10 +32,10 @@ final class BaritoneController implements Controller {
 
 	/** Baritone actúa por su cuenta dentro del tick. */
 	@Override
-	public void tick(Minecraft mc) {}
+	public void tick(Game mc) {}
 
 	@Override
-	public String activity(Minecraft mc) {
+	public String activity(Game mc) {
 		if (!baritone().getBuilderProcess().isActive()) return "inactivo";
 		if (baritone().getBuilderProcess().isPaused()) return "pausado";
 		// Baritone oculta al juego que está picando, así que se mira el clic que ordena.
@@ -45,7 +44,7 @@ final class BaritoneController implements Controller {
 	}
 
 	@Override
-	public void stop(Minecraft mc) {
+	public void stop(Game mc) {
 		baritone().getPathingBehavior().cancelEverything();
 	}
 

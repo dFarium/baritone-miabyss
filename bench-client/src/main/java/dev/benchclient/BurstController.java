@@ -4,8 +4,6 @@ import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
@@ -41,18 +39,18 @@ final class BurstController implements Controller {
 	}
 
 	@Override
-	public void start(Minecraft mc) {}
+	public void start(Game mc) {}
 
 	@Override
-	public void tick(Minecraft mc) {
-		LocalPlayer player = mc.player;
+	public void tick(Game mc) {
+		Game.Body player = mc.player();
 		if (moving) {
 			boolean arrived = player.onGround() && player.position().distanceToSqr(Vec3.atBottomCenterOf(stands.get(stand))) < 0.01;
 			settled = arrived ? settled + 1 : 0;
 			if (settled < SETTLED_TICKS) return;
 			moving = false;
 		}
-		BlockHitResult target = findTarget(player);
+		BlockHitResult target = findTarget(mc, player);
 		if (target == null) {
 			if (stand + 1 >= stands.size()) throw new IllegalStateException("Se acabó el terreno antes que la ventana");
 			moving = true;
@@ -66,18 +64,18 @@ final class BurstController implements Controller {
 			return;
 		}
 		look(player, target.getLocation());
-		mc.gameMode.startDestroyBlock(target.getBlockPos(), target.getDirection());
+		mc.gameMode().startDestroyBlock(target.getBlockPos(), target.getDirection());
 		player.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
 	}
 
 	/** Primero los más altos: así los de abajo quedan a la vista. */
-	private BlockHitResult findTarget(LocalPlayer player) {
+	private BlockHitResult findTarget(Game mc, Game.Body player) {
 		Vec3 eye = player.getEyePosition();
 		int reach = Mth.ceil(player.blockInteractionRange());
 		BlockPos center = BlockPos.containing(eye);
 		List<BlockPos> candidates = new ArrayList<>();
 		for (BlockPos pos : BlockPos.betweenClosed(center.offset(-reach, -reach - 1, -reach), center.offset(reach, 0, reach))) {
-			if (area.contains(pos) && !isSupport(pos) && !player.level().getBlockState(pos).isAir()) candidates.add(pos.immutable());
+			if (area.contains(pos) && !isSupport(pos) && !mc.level().getBlockState(pos).isAir()) candidates.add(pos.immutable());
 		}
 		candidates.sort(Comparator.<BlockPos>comparingInt(pos -> -pos.getY())
 			.thenComparingDouble(pos -> Vec3.atCenterOf(pos).distanceToSqr(eye)));
@@ -89,13 +87,12 @@ final class BurstController implements Controller {
 	}
 
 	/** Lanza el mismo rayo que usa el juego para apuntar; null si algo tapa el bloque o está demasiado lejos. */
-	private static BlockHitResult visibleFace(LocalPlayer player, Vec3 eye, BlockPos pos) {
+	private static BlockHitResult visibleFace(Game.Body player, Vec3 eye, BlockPos pos) {
 		for (Direction face : Direction.values()) {
 			Vec3 point = Vec3.atCenterOf(pos).relative(face, 0.5);
 			if (eye.subtract(point).dot(face.getUnitVec3()) <= 0) continue;
 			Vec3 direction = point.subtract(eye).normalize();
-			BlockHitResult hit = player.level().clip(new ClipContext(eye, eye.add(direction.scale(player.blockInteractionRange())),
-				ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+			BlockHitResult hit = player.clip(eye, eye.add(direction.scale(player.blockInteractionRange())), ClipContext.Block.OUTLINE);
 			if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(pos)) return hit;
 		}
 		return null;
@@ -106,19 +103,19 @@ final class BurstController implements Controller {
 		return (pos.getX() - area.minX() - MARGIN) % SPACING == 0 && (pos.getZ() - area.minZ() - MARGIN) % SPACING == 0;
 	}
 
-	private static void look(LocalPlayer player, Vec3 point) {
+	private static void look(Game.Body player, Vec3 point) {
 		Vec3 d = point.subtract(player.getEyePosition());
 		player.setYRot((float) Math.toDegrees(Math.atan2(-d.x, d.z)));
 		player.setXRot((float) -Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z))));
 	}
 
 	@Override
-	public String activity(Minecraft mc) {
+	public String activity(Game mc) {
 		return moving ? "traslada" : "apunta";
 	}
 
 	@Override
-	public void stop(Minecraft mc) {
-		mc.gameMode.stopDestroyBlock();
+	public void stop(Game mc) {
+		mc.gameMode().stopDestroyBlock();
 	}
 }

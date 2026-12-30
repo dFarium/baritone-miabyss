@@ -19,10 +19,10 @@ import java.util.List;
 import java.util.zip.GZIPInputStream;
 
 /** Lectura de una grabación (docs/20). */
-final class Recorded {
+public final class Recorded {
 	private Recorded() {}
 
-	static List<JsonObject> lines(Path file) {
+	public static List<JsonObject> lines(Path file) {
 		try (BufferedReader in = new BufferedReader(new InputStreamReader(new GZIPInputStream(Files.newInputStream(file)), StandardCharsets.UTF_8))) {
 			List<JsonObject> lines = new ArrayList<>();
 			for (String line = in.readLine(); line != null; line = in.readLine()) {
@@ -34,27 +34,27 @@ final class Recorded {
 		}
 	}
 
-	static double[] vector(JsonElement element) {
+	public static double[] vector(JsonElement element) {
 		JsonArray list = element.getAsJsonArray();
 		double[] values = new double[list.size()];
 		for (int i = 0; i < values.length; i++) values[i] = list.get(i).getAsDouble();
 		return values;
 	}
 
-	static Keys keys(JsonElement element) {
+	public static Keys keys(JsonElement element) {
 		List<String> down = new ArrayList<>();
 		if (element != null) element.getAsJsonArray().forEach(key -> down.add(key.getAsString()));
 		return new Keys(down.contains("adelante"), down.contains("atras"), down.contains("izquierda"), down.contains("derecha"),
 			down.contains("saltar"), down.contains("correr"));
 	}
 
-	static int[] block(JsonElement element) {
+	public static int[] block(JsonElement element) {
 		JsonArray list = element.getAsJsonArray();
 		return new int[] {list.get(0).getAsInt(), list.get(1).getAsInt(), list.get(2).getAsInt()};
 	}
 
 	/** Vuelca una región en el mundo, en orden y, z, x. Lo no cargado no borra lo que ya se sabía. */
-	static void region(BlockWorld world, JsonObject line) {
+	public static void region(BlockWorld world, JsonObject line) {
 		int[] min = block(line.get("min")), max = block(line.get("max"));
 		JsonArray palette = line.getAsJsonArray("pal");
 		int x = min[0], y = min[1], z = min[2];
@@ -75,7 +75,7 @@ final class Recorded {
 	}
 
 	/** Un mundo que cubre todas las regiones de la grabación, todavía vacío. */
-	static BlockWorld emptyWorld(List<JsonObject> lines) {
+	public static BlockWorld emptyWorld(List<JsonObject> lines) {
 		int[] min = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE};
 		int[] max = {Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
 		for (JsonObject line : lines) {
