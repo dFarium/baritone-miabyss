@@ -50,6 +50,8 @@ final class WallRepair {
 	private final double GRAB_HEIGHT;
 	/** Tope para llegar a un punto desde el que intentarlo. */
 	private final int WALK_TICKS;
+	/** Ticks apartándose del hueco que se va a tapar; con tope, por si algo no lo deja. */
+	private int leaving;
 	private final double ARRIVED;
 	/** El jugador no se acerca a menos de esto del borde del sector. */
 	private final double INSET;
@@ -248,6 +250,13 @@ final class WallRepair {
 			return;
 		}
 		if (!arrived(mc)) return;
+		if (inside(player, p) && ++leaving < WALK_TICKS) {
+			// La inercia lo dejó asomado al hueco: el juego no pone un bloque donde hay un cuerpo.
+			Trace.state(Trace.Do.PARED_CAMINO);
+			Walker.towards(mc, Math.clamp(player.getX(), sector.minX() + INSET, sector.maxX() + 1 - INSET),
+				Math.clamp(player.getZ(), sector.minZ() + INSET, sector.maxZ() + 1 - INSET));
+			return;
+		}
 		if (ticks - placedAt < (walls.undone(p) ? RETRY_TICKS : PLACE_TICKS)) {
 			Trace.state(Trace.Do.PARED_ESPERA);
 			return;
@@ -257,8 +266,15 @@ final class WallRepair {
 		player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
 		walls.placed(p);
 		placedAt = ticks;
+		leaving = 0;
 		acted = true;
 		step = null;
+	}
+
+	/** El cuerpo del jugador ocupa parte de la casilla. */
+	private static boolean inside(Game.Body player, Pos p) {
+		double x = player.getX(), y = player.getY(), z = player.getZ();
+		return x + 0.3 > p.x() && x - 0.3 < p.x() + 1 && z + 0.3 > p.z() && z - 0.3 < p.z() + 1 && y + 1.8 > p.y() && y < p.y() + 1;
 	}
 
 	/** La cara de un bloque vecino que, al pulsarla, pone el nuevo en `pos`; null si no se ve ninguna. */

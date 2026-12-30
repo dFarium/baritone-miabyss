@@ -111,6 +111,9 @@ final class LaneController implements Controller {
 	/** Dónde estaba la última vez que avanzó un desplazamiento, y desde cuándo; `stuckAt` es el último tick que se pidió andar. */
 	private double stuckX, stuckZ;
 	private int stuckSince, stuckAt = -10;
+	/** Tope de espera ante un hueco en el suelo, desde cuándo se espera y el último tick que se vio. */
+	private final int GAP_TICKS;
+	private int gapSince, gapAt = -10;
 	private final Area area;
 	private int slice;
 	/** −1 mientras baja a la pasada. */
@@ -199,6 +202,7 @@ final class LaneController implements Controller {
 		BLOCKED_ITEM = params.text("LaneController.BLOCKED_ITEM");
 		WAY_AHEAD = params.real("LaneController.WAY_AHEAD");
 		STUCK_TICKS = params.integer("LaneController.STUCK_TICKS");
+		GAP_TICKS = params.integer("LaneController.GAP_TICKS");
 		GROUNDED_TICKS = params.integer("LaneController.GROUNDED_TICKS");
 		STANDOFF = params.real("LaneController.STANDOFF");
 		LOOK_BEHIND = params.integer("LaneController.LOOK_BEHIND");
@@ -811,7 +815,7 @@ final class LaneController implements Controller {
 		}
 		// Si se salió del carril a por un objeto y ya no alcanza nada, vuelve al eje.
 		if (!struck && !pending.isEmpty() && lateral(lane, player.getX(), player.getZ()) > halfWidth(lane)) {
-			requireFloor(mc, lane, Math.signum(missing));
+			if (gap(mc, lane, Math.signum(missing))) return;
 			double x = lane.alongX() ? player.getX() : lane.axisCenter(), z = lane.alongX() ? lane.axisCenter() : player.getZ();
 			clearWay(mc, x, z);
 			stuck(mc, x, z);
@@ -823,7 +827,7 @@ final class LaneController implements Controller {
 			double ahead = lane.dir() * (position + Math.signum(missing) * 1.5);
 			double x = lane.alongX() ? ahead : lane.axisCenter();
 			double z = lane.alongX() ? lane.axisCenter() : ahead;
-			requireFloor(mc, lane, Math.signum(missing));
+			if (gap(mc, lane, Math.signum(missing))) return;
 			if (!struck) {
 				// Hacia atrás se cruzan tramos ya hechos, donde una veta puede haber puesto mineral.
 				clearWay(mc, x, z);
@@ -1277,7 +1281,7 @@ final class LaneController implements Controller {
 		x = safeX(mc, x, z);
 		clearWay(mc, x, z);
 		stuck(mc, x, z);
-		requireFloorTowards(mc, x, z);
+		if (gapTowards(mc, x, z)) return;
 		if (activity.equals("sin objetivo")) activity = "avanza";
 		if (!passed && Math.hypot(x - player.getX(), z - player.getZ()) > 1.5) Walker.sprintTowards(mc, x, z);
 		else Walker.towards(mc, x, z);
@@ -1372,7 +1376,7 @@ final class LaneController implements Controller {
 			if (repaired && item.y - mc.player().getY() > STANDING_REACH && Math.hypot(x - mc.player().getX(), z - mc.player().getZ()) < 0.6) Walker.jump(mc);
 			return;
 		}
-		requireFloorTowards(mc, x, z);
+		if (gapTowards(mc, x, z)) return;
 		if (!passed && outOfPickup(mc.player(), item)) Walker.sprintTowards(mc, x, z);
 		else Walker.towards(mc, x, z);
 	}
@@ -1459,7 +1463,7 @@ final class LaneController implements Controller {
 			next();
 			return;
 		}
-		requireFloorTowards(mc, x, z);
+		if (gapTowards(mc, x, z)) return;
 		if (!passed && Math.hypot(x - mc.player().getX(), z - mc.player().getZ()) > 1.5) {
 			if (activity.equals("sin objetivo")) activity = "avanza";
 			Walker.sprintTowards(mc, x, z);
@@ -1486,25 +1490,35 @@ final class LaneController implements Controller {
 			.toList();
 	}
 
-	/** El suelo pertenece a la pasada siguiente y debe estar entero; si falta, parar es mejor que caer. */
-	private static void requireFloor(Game mc, LanePlan.Segment lane, double sense) {
+	/**
+	 * El suelo pertenece a la pasada siguiente y debe estar entero. Si falta se espera sin avanzar: suele ser un vecino que
+	 * sacó un mineral y lo va a tapar.
+	 */
+	private boolean gap(Game mc, LanePlan.Segment lane, double sense) {
 		double step = lane.dir() * sense * 0.8;
 		BlockPos below = BlockPos.containing(mc.player().getX() + (lane.alongX() ? step : 0), mc.player().getY() - 0.5,
 			mc.player().getZ() + (lane.alongX() ? 0 : step));
-		requireSolid(mc, below);
+		return gap(mc, below);
 	}
 
-	private static void requireFloorTowards(Game mc, double x, double z) {
+	private boolean gapTowards(Game mc, double x, double z) {
 		double dx = x - mc.player().getX();
 		double dz = z - mc.player().getZ();
 		double scale = Math.min(1, 0.8 / Math.max(Math.hypot(dx, dz), 1e-6));
-		requireSolid(mc, BlockPos.containing(mc.player().getX() + dx * scale, mc.player().getY() - 0.5, mc.player().getZ() + dz * scale));
+		return gap(mc, BlockPos.containing(mc.player().getX() + dx * scale, mc.player().getY() - 0.5, mc.player().getZ() + dz * scale));
 	}
 
-	private static void requireSolid(Game mc, BlockPos below) {
-		if (mc.level().getBlockState(below).getCollisionShape(mc.level().blocks(), below).isEmpty()) {
-			throw new IllegalStateException("Falta el suelo en " + below.toShortString());
+	private boolean gap(Game mc, BlockPos below) {
+		if (!mc.level().getBlockState(below).getCollisionShape(mc.level().blocks(), below).isEmpty()) return false;
+		if (tick - gapAt > 5) {
+			gapSince = tick;
+			BenchClient.LOGGER.info("Falta el suelo en {}, se espera a que lo tapen (sector {}, tramo {}, tick {})", below.toShortString(), slice, segment, tick);
 		}
+		gapAt = tick;
+		if (tick - gapSince >= GAP_TICKS) throw new IllegalStateException("Falta el suelo en " + below.toShortString());
+		Trace.state(Trace.Do.ESPERA_OTRO);
+		Walker.stop(mc);
+		return true;
 	}
 
 	private void next() {

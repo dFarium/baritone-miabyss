@@ -93,6 +93,9 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Dice si se llega andando a un cofre, o null si no se comprueba. */
 	private Predicate<Depot> onFoot;
 	private boolean blocked;
+	/** Viajes seguidos que no encontraron camino, y hasta cuándo no se vuelve a probar. */
+	private int lost, lostUntil;
+	private final int ROUTE_RETRY_TICKS, ROUTE_TRIES;
 	private int ticks;
 	private int checked;
 	/** Todos llenos y sin haber entregado nada desde entonces. */
@@ -174,6 +177,8 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		Params params = mc.params();
 		FULL = params.integer("DepositTask.FULL");
 		RETRY_TICKS = params.integer("DepositTask.RETRY_TICKS");
+		ROUTE_RETRY_TICKS = params.integer("DepositTask.ROUTE_RETRY_TICKS");
+		ROUTE_TRIES = params.integer("DepositTask.ROUTE_TRIES");
 		DRIFT = params.real("DepositTask.DRIFT");
 		STILL = params.real("DepositTask.STILL");
 		QUEUE = params.real("DepositTask.QUEUE");
@@ -288,6 +293,8 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		if (reason == null && swapPending()) request("picos");
 		else if (reason == null && deliverable && free() <= FULL) request("lleno");
 		else if (reason != null && !deliverable && !swapPending() && supplies.isEmpty() && !mustUnload()) finish();
+		if (ticks < lostUntil) return;
+		if (lost > 0 && onFoot == null) blocked = false;
 		if (reason != null && onFoot != null && ticks - checked >= CHECK_TICKS && mc.player().onGround()) {
 			checked = ticks;
 			blocked = !onFoot.test(swapPending() && (!toolsDone || depots.isEmpty()) ? tools.get(tool) : depots.get(choice.next(pendingKinds()).orElse(0)));
@@ -306,6 +313,16 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		packs = null;
 		atDepot = false;
 		toUnpack = false;
+	}
+
+	/** Sin camino ahora, por ejemplo en un pozo que otro aún está abriendo: queda pendiente y se vuelve a probar. */
+	private void noWay(IllegalStateException error) {
+		if (++lost >= ROUTE_TRIES) throw error;
+		if (lost == 1) BenchClient.LOGGER.warn("Sin camino al depósito, se reintenta: {}", error.getMessage());
+		Walker.stop(mc);
+		travel = null;
+		blocked = true;
+		lostUntil = ticks + ROUTE_RETRY_TICKS;
 	}
 
 	/** Empieza el viaje: es lo que se cuenta como tal. */
@@ -379,7 +396,10 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 				// Fuera del área no se recorta el objetivo a la franja propia.
 				if (!travel.tick(mc, lanes != null && lanes.inTeam(depot.x, depot.z) ? lanes : null)) return;
 			} catch (IllegalStateException error) {
-				if (!toTable && !toSupply) throw error;
+				if (!toTable && !toSupply) {
+					noWay(error);
+					return;
+				}
 				// Ni compactar ni reabastecer detienen el trabajo.
 				travel = null;
 				if (toSupply) giveUpSupply(error.getMessage());
@@ -387,6 +407,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 				return;
 			}
 			travel = null;
+			lost = 0;
 			atDepot = true;
 			if (toUnpack) {
 				toUnpack = false;

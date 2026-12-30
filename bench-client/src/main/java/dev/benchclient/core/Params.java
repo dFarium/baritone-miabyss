@@ -53,6 +53,7 @@ public final class Params {
 		add("LaneController.PASSING_RAYS", 10, 1, 200, false, "Rayos para elegir bloque de paso");
 		add("LaneController.REACH_RAYS", 40, 1, 400, false, "Rayos para comprobar que un bloque se alcanza");
 		add("LaneController.WAY_AHEAD", 1.2, 0, 4, false, "Lo que mira por delante para picar lo que corta el paso; 0, no pica");
+		add("LaneController.GAP_TICKS", 400, 20, 6000, false, "Espera ante un hueco en el suelo antes de parar");
 		add("LaneController.STUCK_TICKS", 100, 20, 2400, false, "Ticks andando sin moverse antes de cambiar de plan");
 		add("WallRepair.PLACE_TICKS", 4, 1, 40, false, "Espera entre colocar y volver a mirar");
 		add("WallRepair.RETRY_TICKS", 20, 1, 200, false, "Espera antes de reintentar una colocación");
@@ -72,6 +73,8 @@ public final class Params {
 		add("MineTask.MOVED", 0.4, 0.05, 2, false, "Desplazamiento que cuenta como haberse movido");
 		add("DepositTask.FULL", 3, 1, 36, false, "Casillas libres por debajo de las que va a depositar");
 		add("DepositTask.RETRY_TICKS", 300, 20, 6000, false, "Espera antes de reintentar un cofre");
+		add("DepositTask.ROUTE_RETRY_TICKS", 40, 1, 2400, false, "Espera antes de volver a buscar camino al depósito");
+		add("DepositTask.ROUTE_TRIES", 60, 1, 10000, false, "Búsquedas seguidas sin camino antes de parar");
 		add("DepositTask.DRIFT", 0.3, 0.05, 1, false, "Deriva tolerada en el sitio");
 		add("DepositTask.STILL", 0.003, 0.0001, 0.1, false, "Movimiento por debajo del que está quieto");
 		add("DepositTask.QUEUE", 3.5, 1, 16, false, "Distancia de la cola");
