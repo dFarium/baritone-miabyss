@@ -109,10 +109,12 @@ public final class BodyValidate {
 			if (kind(line).equals("t") && line.has("saturacion")) saturation = line.get("saturacion").getAsFloat();
 		}
 		for (long start : starts) {
-			ItemUse use = new ItemUse(rtt);
-			use.start(start, 0, 32);
+			ItemUse use = new ItemUse();
+			use.start(0, 32);
 			long t = start;
-			while (use.tick(t) != ItemUse.Event.COMPLETED) t++;
+			while (!use.tick()) t++;
+			// El último tick contado es el 32.º: a lo del servidor se le suman ida y vuelta.
+			t += rtt + 1;
 			long at = t;
 			System.out.printf("comer: empieza %d, previsto %d, observado %s%n", start, t,
 				changes.stream().filter(c -> c[0] > start).findFirst().map(c -> c[0] + " (error " + (at - c[0]) + ", comida " + c[1] + ")").orElse("-"));

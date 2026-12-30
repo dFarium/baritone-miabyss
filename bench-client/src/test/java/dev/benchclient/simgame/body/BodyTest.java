@@ -60,16 +60,15 @@ class BodyTest {
 	}
 
 	@Test
-	void useNeedsToBeHeld() {
-		ItemUse use = new ItemUse(5);
-		use.start(0, 3, 32);
-		use.release(31);
-		assertEquals(ItemUse.Event.CANCELLED, use.tick(32));
-		use.start(100, 3, 32);
-		use.select(132, 0);
+	void useCountsServerTicks() {
+		ItemUse use = new ItemUse();
+		use.start(3, 32);
+		for (int i = 0; i < 31; i++) assertFalse(use.tick());
+		assertTrue(use.tick());
+		use.start(3, 32);
+		use.release();
 		assertFalse(use.using());
-		assertEquals(ItemUse.Event.NONE, use.tick(136));
-		assertEquals(ItemUse.Event.COMPLETED, use.tick(137));
+		assertFalse(use.tick());
 	}
 
 	@Test
