@@ -167,6 +167,8 @@ const supplyFlag = (name: string, least: number, most: number): number | null =>
 };
 const potions = supplyFlag("pociones", 0, 20);
 const bread = supplyFlag("comida", 1, 640);
+/** Pan que lleva cada worker con mochilas al empezar. */
+const START_BREAD = 32;
 const supplied = potions !== null || bread !== null;
 // Se juzgan enteras con los ticks del cliente; en el relevo, además, el segundo no esperaría a que se le llame.
 if (startup && (supplied || sheltering || test === "relevo")) throw new Error("--arranque no admite --pociones, --comida, --seguro ni --prueba=relevo");
@@ -449,7 +451,7 @@ async function runOnce(name: string): Promise<boolean> {
         ...potions === null ? [`effect give ${w.name} minecraft:haste ${seconds + 600} 1`] : [],
         ...potions ? [`item replace entity ${w.name} hotbar.2 with ${HASTE_POTION}`] : [],
         // Sin pan al empezar, el primer viaje es obligatorio y las mochilas no pueden ahorrarlo.
-        ...bread !== null && packs ? [`item replace entity ${w.name} hotbar.8 with minecraft:bread 32`] : [],
+        ...bread !== null && packs ? [`item replace entity ${w.name} hotbar.8 with minecraft:bread ${START_BREAD}`] : [],
       ]) await rcon(command);
       for (const command of backpackCommands(w.name, packs)) {
         const reply = await rcon(command);
@@ -1074,7 +1076,7 @@ async function runOnce(name: string): Promise<boolean> {
               for (const command of countCommands(chest, item)) inChests[key] += parseTest(await rcon(command)) ?? 0;
             }
           }
-          supplyData = { potions: potions === null ? null : potions + (potions > 0 ? count : 0), food: bread, inHand, inChests };
+          supplyData = { potions: potions === null ? null : potions + (potions > 0 ? count : 0), food: bread === null ? null : bread + (packs ? START_BREAD * count : 0), inHand, inChests };
         }
         storage = { chests, registered, waited, ...compacting && { compacting }, ...station && { burned: plugin.burned ?? {} },
           ...stoneQuota !== null && { stoneQuota }, ...cobbleQuota !== null && { cobbleQuota } };
