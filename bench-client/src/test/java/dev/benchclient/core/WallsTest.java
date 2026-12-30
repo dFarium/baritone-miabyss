@@ -119,6 +119,21 @@ class WallsTest {
 	}
 
 	@Test
+	void unHuecoSinApoyoSeVuelveAProbarAlTaparElDeAlLado() {
+		Pos middle = new Pos(6, 12, 16);
+		Pos side = new Pos(7, 12, 16);
+		rock.cells.put(middle, Cell.HOLE);
+		rock.cells.put(side, Cell.HOLE);
+		Walls walls = walls();
+		walls.next(rock, true);
+		walls.unreachable(middle);
+		assertEquals(new Walls.Step.Fill(side), walls.next(rock, true));
+		walls.placed(side);
+		rock.cells.put(side, Cell.SOLID);
+		assertEquals(new Walls.Step.Fill(middle), walls.next(rock, true));
+	}
+
+	@Test
 	void enUnaVetaQueTuerceTapaPrimeroLoDeDetras() {
 		// Como la que dejó un hueco encerrado en el juego: la esquina y el fondo están a la misma distancia del área.
 		Pos mouth = new Pos(6, 12, 16);

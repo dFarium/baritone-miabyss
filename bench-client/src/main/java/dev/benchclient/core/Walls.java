@@ -149,6 +149,11 @@ public final class Walls {
 	/** Se pidió poner piedra ahí. */
 	public void placed(Pos p) {
 		places.merge(p, 1, Integer::sum);
+		// Un hueco sin vecinos donde apoyar la piedra se dio por imposible: ahora tiene uno.
+		for (int[] side : SIDES) {
+			Pos next = new Pos(p.x + side[0], p.y + side[1], p.z + side[2]);
+			if (opened.contains(next) && breaks.getOrDefault(next, 0) < TRIES) givenUp.remove(next);
+		}
 	}
 
 	/** Ya se puso piedra ahí y vuelve a hacer falta. */
