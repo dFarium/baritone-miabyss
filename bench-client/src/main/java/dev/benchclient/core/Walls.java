@@ -177,18 +177,37 @@ public final class Walls {
 		Map<Pos, Integer> depths = depths(seen);
 		// El fluido antes que nada.
 		Pos fluid = deepest(fluids, depths, from);
+		if (fluid != null && stone) note("parche", fluid, fluids, from);
 		if (fluid != null) return stone ? new Step.Fill(fluid) : new Step.NeedStone();
 		// Un hueco del suelo no se deja abierto: al cruzar el sector se caería en él.
 		List<Pos> open = holes.stream().filter(p -> mined.contains(p) || area.distance(p) == 1).toList();
 		Pos pit = deepest(open.stream().filter(p -> p.y < area.minY).toList(), depths, from);
-		if (pit != null && stone) return new Step.Fill(pit);
+		if (pit != null && stone) {
+			note("parche", pit, open.stream().filter(p -> p.y < area.minY).toList(), from);
+			return new Step.Fill(pit);
+		}
 		Pos ore = mine.stream().filter(p -> !givenUp.contains(p)).min(Comparator.<Pos>comparingInt(area::distance).thenComparingInt(p -> apart(p, from))).orElse(null);
-		if (ore != null) return new Step.Mine(ore);
+		if (ore != null) {
+			note("pared", ore, mine, from);
+			return new Step.Mine(ore);
+		}
 		if (toCollect) return new Step.Collect();
 		// De dentro afuera. De una cueva que ya estaba solo se tapa la superficie.
 		Pos hole = deepest(open, depths, from);
+		if (hole != null && stone) note("parche", hole, open, from);
 		if (hole != null) return stone ? new Step.Fill(hole) : new Step.NeedStone();
 		return new Step.Done();
+	}
+
+	/** Para la traza: qué se eligió y entre qué. Solo lee. */
+	private void note(String of, Pos to, Collection<Pos> candidates, Pos from) {
+		if (!Trace.chooses(of, to)) return;
+		Trace.choice(of, point(to), candidates.stream().filter(p -> !p.equals(to) && !givenUp.contains(p)).map(Walls::point).toList(),
+			from.x, from.y, from.z);
+	}
+
+	private static double[] point(Pos p) {
+		return new double[] {p.x, p.y, p.z};
 	}
 
 	/** Un hueco: lo abierto conectado a esa casilla, fuera del área, con lo que lo rodea. */

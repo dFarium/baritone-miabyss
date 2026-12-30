@@ -22,6 +22,8 @@ final class MineTask implements Task {
 	private Integer maxFall;
 	/** Parado por no quedar ningún pico servible. */
 	private boolean stalled;
+	/** Para la traza: ya estuvo en el sector, así que cualquier camino hasta él es una vuelta. */
+	private boolean arrived;
 
 	MineTask(Minecraft mc, LaneController lanes) {
 		this.mc = mc;
@@ -84,7 +86,7 @@ final class MineTask implements Task {
 	@Override
 	public void tick() {
 		if (travel != null) {
-			Trace.state(Trace.Do.MUEVE_SECTOR);
+			Trace.state(arrived ? Trace.Do.MUEVE_VUELTA : Trace.Do.MUEVE_SECTOR);
 			if (!travel.tick(mc, lanes)) return;
 			travel = null;
 			maxFall = null;
@@ -101,6 +103,7 @@ final class MineTask implements Task {
 			stalled = false;
 			lanes.rewatch();
 		}
+		arrived = true;
 		lanes.tick(mc);
 		// En el aire no: a un punto de trabajo sin suelo no se puede volver.
 		if (mc.player.onGround() && (Double.isNaN(x) || Math.hypot(mc.player.getX() - x, mc.player.getZ() - z) > MOVED

@@ -275,8 +275,16 @@ final class WallRepair {
 			return;
 		}
 		stand = stands.removeFirst();
+		if (Trace.on()) notePoint(player);
 		walking = 1;
 		if (!straight(mc, stand)) travel = new Travel(stand.x, sector.minY(), stand.z);
+	}
+
+	/** Para la traza: el punto elegido y los que quedan por probar. */
+	private void notePoint(LocalPlayer player) {
+		if (!Trace.chooses("punto", stand)) return;
+		Trace.choice("punto", new double[] {stand.x, sector.minY(), stand.z},
+			stands.stream().map(v -> new double[] {v.x, sector.minY(), v.z}).toList(), player.getX(), player.getY(), player.getZ());
 	}
 
 	/** Puntos del sector, con suelo, desde los que puede verse la casilla; los más cercanos primero. */
@@ -353,6 +361,14 @@ final class WallRepair {
 			return;
 		}
 		Trace.item(near.getId());
+		if (Trace.chooses("objeto", near.getId())) {
+			Trace.choice("objeto", new double[] {near.getX(), near.getY(), near.getZ()},
+				mc.level.getEntitiesOfClass(ItemEntity.class, zone).stream()
+					.filter(item -> sector.contains(item.blockPosition()) || walls.opened(pos(item.blockPosition())))
+					.filter(item -> item != near && !skipped.contains(item.getId()) && grabbable(item))
+					.map(item -> new double[] {item.getX(), item.getY(), item.getZ()}).toList(),
+				player.getX(), player.getY(), player.getZ());
+		}
 		double x = Math.clamp(near.getX(), sector.minX() + INSET, sector.maxX() + 1 - INSET);
 		double z = Math.clamp(near.getZ(), sector.minZ() + INSET, sector.maxZ() + 1 - INSET);
 		// Sin pisar un hueco del suelo: desde el borde, o nada.

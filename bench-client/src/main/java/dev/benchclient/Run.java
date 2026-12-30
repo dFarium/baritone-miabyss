@@ -209,12 +209,30 @@ final class Run {
 			tick.add("goal", at);
 		}
 		if (Trace.item() != null) tick.addProperty("item", Trace.item());
-		if (recorded++ % 5 == 0 && !state.mining()) {
+		if (recorded++ % 5 == 0 && !Trace.struck()) {
 			Boolean reach = controller.reach(mc);
 			if (reach != null) tick.addProperty("reach", reach);
 		}
+		Trace.Choice choice = Trace.takeChoice();
+		if (choice != null) {
+			JsonObject chosen = new JsonObject();
+			chosen.addProperty("of", choice.of());
+			chosen.add("to", point(choice.to()));
+			chosen.addProperty("n", choice.n());
+			JsonArray all = new JsonArray();
+			choice.all().forEach(p -> all.add(point(p)));
+			chosen.add("all", all);
+			tick.add("choice", chosen);
+		}
 		tick.addProperty("yaw", Math.round(Mth.wrapDegrees(mc.player.getYRot()) * 10) / 10.0);
 		tick.addProperty("pitch", Math.round(mc.player.getXRot() * 10) / 10.0);
+	}
+
+	/** Las casillas quedan sin decimales. */
+	private static JsonArray point(double[] p) {
+		JsonArray at = new JsonArray();
+		for (double c : p) at.add(c == Math.rint(c) ? (Number) (long) c : (Number) c);
+		return at;
 	}
 
 	private void record(String line) {

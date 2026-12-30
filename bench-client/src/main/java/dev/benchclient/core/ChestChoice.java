@@ -1,5 +1,6 @@
 package dev.benchclient.core;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
@@ -88,6 +89,19 @@ public final class ChestChoice {
 			}
 		}
 		return best < 0 ? OptionalInt.empty() : OptionalInt.of(best);
+	}
+
+	/** Para la traza: los que `next` tiene en cuenta con eso pendiente. Solo lee. */
+	public List<Integer> candidates(Set<Deposit.Kind> pending) {
+		boolean burnable = pending.stream().anyMatch(kind -> !burned.contains(kind) && burns(kind));
+		List<Integer> found = new ArrayList<>();
+		for (int i = 0; i < chests.size(); i++) {
+			int chest = i;
+			boolean lava = chests.get(i) == Category.LAVA;
+			if (tried[i] || (lava ? !burnable : pending.stream().noneMatch(kind -> accepts(chest, kind)))) continue;
+			found.add(i);
+		}
+		return found;
 	}
 
 	/** `wasFull`: algo de lo que se le llevó no le cupo; en la estación, no se pudo usar. */

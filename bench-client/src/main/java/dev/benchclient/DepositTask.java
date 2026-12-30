@@ -302,6 +302,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Empieza el viaje: es lo que se cuenta como tal. */
 	private void announce() {
 		announced = true;
+		Trace.forget("cofre");
 		failedPacks.clear();
 		choice.startTrip();
 		startTools();
@@ -312,7 +313,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	@Override
 	public void tick() {
-		Trace.state(Trace.Do.MUEVE_DEPOSITO);
+		Trace.state(atDepot ? Trace.Do.MUEVE_COFRES : Trace.Do.MUEVE_DEPOSITO);
 		if (retry > 0) {
 			// Sin sitio donde guardar, o sin pico de recambio.
 			Trace.state(full ? Trace.Do.DEPO_COLA : Trace.Do.ESPERA_OTRO);
@@ -958,6 +959,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 				continue;
 			}
 			toSupply = true;
+			note(supply.chest, supply.kind == Supplies.Kind.FOOD ? food : potions);
 			travel = new Travel(supply.chest.x, supply.chest.y, supply.chest.z);
 			queued = 0;
 			return true;
@@ -978,6 +980,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			if (blocked) return false;
 			toTools = true;
 			Depot chest = tools.get(tool);
+			note(chest, tools);
 			travel = new Travel(chest.x, chest.y, chest.z);
 			queued = 0;
 			return true;
@@ -999,6 +1002,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 				toUnpack = true;
 				target = choice.next(EnumSet.allOf(Deposit.Kind.class)).orElse(0);
 				Depot depot = depots.get(target);
+				if (Trace.on()) note(depot, choice.candidates(EnumSet.allOf(Deposit.Kind.class)).stream().map(depots::get).toList());
 				travel = new Travel(depot.x, depot.y, depot.z);
 				queued = 0;
 				return true;
@@ -1008,6 +1012,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		if (table != null && !compactDone && !Compact.ready(plain()).isEmpty() && !blocked) {
 			if (onFoot == null || onFoot.test(table)) {
 				toTable = true;
+				note(table, List.of(table));
 				travel = new Travel(table.x, table.y, table.z);
 				queued = 0;
 				return true;
@@ -1027,9 +1032,18 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		if (blocked) return false;
 		target = next.getAsInt();
 		Depot depot = depots.get(target);
+		if (Trace.on()) note(depot, choice.candidates(pending).stream().map(depots::get).toList());
 		travel = new Travel(depot.x, depot.y, depot.z);
 		queued = 0;
 		return true;
+	}
+
+	/** Para la traza: el sitio elegido entre los que sirven para lo que toca. */
+	private void note(Depot to, List<Depot> candidates) {
+		if (!Trace.chooses("cofre", to.chest)) return;
+		Trace.choice("cofre", new double[] {to.x, to.y, to.z},
+			candidates.stream().filter(depot -> !depot.equals(to)).map(depot -> new double[] {depot.x, depot.y, depot.z}).toList(),
+			mc.player.getX(), mc.player.getY(), mc.player.getZ());
 	}
 
 	private void finish() {

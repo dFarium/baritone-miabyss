@@ -62,6 +62,8 @@ final class RampTask implements Task {
 	private boolean waiting;
 	private boolean finished;
 	private boolean clean = true;
+	/** Para la traza: ya trabajó en la rampa, así que cualquier camino hasta ella es una vuelta. */
+	private boolean arrived;
 	/** Casilla de la barra que tenía el pico, o −1 si no se ha cambiado. */
 	private int tool = -1;
 
@@ -147,12 +149,12 @@ final class RampTask implements Task {
 		ticks++;
 		recent.values().removeIf(at -> ticks - at > WATCH_TICKS);
 		lean(false);
-		Trace.state(inspect ? Trace.Do.REPASO_MIRA : Trace.Do.MINA_PAUSA);
+		Trace.state(baseState());
 		if (travel != null) {
-			Trace.state(Trace.Do.MUEVE_SECTOR);
+			Trace.state(arrived ? Trace.Do.MUEVE_VUELTA : Trace.Do.MUEVE_SECTOR);
 			if (!travel.tick(mc, null)) return;
 			travel = null;
-			Trace.state(inspect ? Trace.Do.REPASO_MIRA : Trace.Do.MINA_PAUSA);
+			Trace.state(baseState());
 		}
 		Walker.stop(mc);
 		if (miner.busy()) {
@@ -187,6 +189,11 @@ final class RampTask implements Task {
 		if (waiting) Trace.state(Trace.Do.ESPERA_OTRO);
 	}
 
+	/** Para la traza: en qué está el tick si nada más concreto lo apunta después. */
+	private Trace.Do baseState() {
+		return inspect ? Trace.Do.REPASO_MIRA : recent.isEmpty() ? Trace.Do.MINA_BUSCA : Trace.Do.MINA_SERVIDOR;
+	}
+
 	/** El primer peldaño por hacer, y el camino hasta el anterior. El repaso empieza siempre por arriba. */
 	private void resume() {
 		next = 0;
@@ -198,6 +205,7 @@ final class RampTask implements Task {
 	}
 
 	private void work(LocalPlayer player) {
+		arrived = true;
 		BlockPos target = steps.get(next);
 		List<BlockPos> cells = new ArrayList<>();
 		// El peldaño donde se está (puede caerle grava) y el siguiente, cada uno de arriba abajo.
@@ -264,7 +272,10 @@ final class RampTask implements Task {
 			edge(player);
 			return;
 		}
-		if (!pace.getAsBoolean()) return;
+		if (!pace.getAsBoolean()) {
+			Trace.state(Trace.Do.MINA_RITMO);
+			return;
+		}
 		if (strikes.merge(pos, 1, Integer::sum) > STRIKES) {
 			waiting = true;
 			return;
