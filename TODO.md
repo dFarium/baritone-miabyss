@@ -17,7 +17,7 @@ Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/re
 | — | Traza fina, resumen por estado y medición de 2 y 8 workers | [x] | |
 | — | Paredes sin pausas, hueco por hueco | [x] | 44 → 19 s por worker |
 | 0 | Grabación completa ([docs/20](docs/20-grabacion.md)) | [~] | 1. Mod · 2. Servidor · 3. Reparto · 4. Comprobación automática · 5. Corrida de prueba con 2 workers y coste de grabar |
-| 0 | Simulador fuera del juego | [ ] | Empezar por la recogida final. Calibrar: menos de 10 % de diferencia con lo real |
+| 0 | Simulador fuera del juego ([docs/21](docs/21-simulador.md)) | [ ] | 1. Recogida final, calibrada a menos de un 10 % · 2. Vetas por posición y muchas semillas · 3. Paredes, carriles y reparto · 4. Vetas por posición en el servidor de pruebas |
 | 1 | Recogida final de objetos | [ ] | Con el simulador. Subió de 11 a 22 s por worker. Mejorar el orden, medir con 2 workers y 4 sectores |
 | 2 | Picar al cambiar de carril | [~] | Programado, pero `mueve-carril` no bajó (4,6 → 6 s). Averiguar la causa |
 | 3 | Estación de lava con 8 workers | [ ] | `depo-lava`: hasta 103 s en un worker. Averiguar la causa |

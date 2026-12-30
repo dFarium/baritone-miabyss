@@ -125,7 +125,7 @@ Un fallo marca la grabación como incompleta y dice qué falta. No invalida la c
 ## Qué permitirá
 
 1. **Repetir:** pasar la grabación por otra heurística y ver dónde habría elegido distinto.
-2. **Simular:** partir del estado inicial y avanzar con un modelo de caminar, picar y recoger, calibrado con las propias grabaciones. Antes de confiar en él debe reproducir los tiempos reales con menos de un 10 % de diferencia.
+2. **Simular** ([docs/21](21-simulador.md)): partir del estado inicial y avanzar con un modelo de caminar, picar y recoger, calibrado con las propias grabaciones. Antes de confiar en él debe reproducir los tiempos reales con menos de un 10 % de diferencia.
 3. **Confirmar en el juego** solo la mejor.
 
 ## Límites
