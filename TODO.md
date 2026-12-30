@@ -10,7 +10,7 @@ Mapa de ruta del proyecto. Se actualiza sobre la marcha; «Ahora» es lo que est
 
 Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/resultados/2026-12-29-tiempos-del-worker.md). El orden es una propuesta; lo decide el usuario.
 
-**En curso:** simulador ([docs/21](docs/21-simulador.md)), etapa de física: mover, recoger y picar. La grabación completa ya funciona ([prueba](docs/resultados/2026-12-30-prueba-de-la-grabacion.md)).
+**En pausa desde el 2026-12-30 (límite de cuota de IA).** Para seguir, leer [docs/24](docs/24-retomar-simulador.md): ramas, pasos y lo que no cuadra.
 
 | Prioridad | Tarea | Estado | Pasos o dato |
 |---|---|---|---|
@@ -18,13 +18,15 @@ Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/re
 | — | Paredes sin pausas, hueco por hueco | [x] | 44 → 19 s por worker |
 | 0 | Grabación completa ([docs/20](docs/20-grabacion.md)) | [~] | Probada: 5 de 6 comprobaciones, 0,16 ms por tick. Falta anotar la durabilidad de los picos sin usar |
 | 0 | Simulador fuera del juego ([docs/21](docs/21-simulador.md)) | [~] | 1. Mover, recoger y picar (recogida final), a menos de un 10 % de lo real · 2. Paredes y carriles con muchas semillas · 3. Lag variable · 4. Hambre y depósito · 5. Varios workers. Meta: 5 s o menos por corrida |
-| 0 | Parámetros del worker desde un archivo, sin recompilar | [ ] | Pedido del usuario. Mismo archivo en el simulador y en el juego ([docs/21](docs/21-simulador.md)) |
+| 0 | Parámetros del worker desde un archivo, sin recompilar | [~] | Pedido del usuario. Mismo archivo en el simulador y en el juego ([docs/21](docs/21-simulador.md)) |
 | 1 | Heurística por pesos, con el Haste primero ([docs/23](docs/23-heuristica.md)) | [ ] | Pedido del usuario. Picar mientras dure la poción; limpiar, recoger y depositar cuando se acabe |
 | 1 | Recogida final de objetos | [ ] | Con el simulador. Subió de 11 a 22 s por worker. Mejorar el orden, medir con 2 workers y 4 sectores |
+| 0 | Atasco al volver al carril ([detalle](docs/resultados/2026-12-30-atasco-volver-al-carril.md)) | [ ] | 119 s perdidos en una corrida: camina contra un mineral sin picar y nada lo detecta. Picar lo que estorba y límite sin avance |
 | 1 | Objetos bloqueados a fin de carril | [ ] | Hasta 5 s por objeto; un atasco de 18 s. No ir si el camino recto está bloqueado |
 | 2 | Picar al cambiar de carril | [~] | Programado, pero `mueve-carril` no bajó (4,6 → 6 s). Averiguar la causa |
 | 3 | Estación de lava con 8 workers | [ ] | `depo-lava`: hasta 103 s en un worker. Averiguar la causa |
-| 4 | Mochilas que no ahorran viajes | [~] | **Causa confirmada:** los workers empiezan sin pan y sin comida es obligatorio ir al depósito (2 viajes); los otros 2 son el vaciado final. Falta que la prueba les dé pan al empezar: quedarían 2 viajes para 4 sectores (cálculo) |
+| 4 | Mochilas que no ahorran viajes | [x] | Era la prueba: empezaban sin pan. Con pan, 3 viajes para 4 sectores en vez de 4 (medido, 1 corrida) |
+| 4 | La cuota no cuenta lo que va en las mochilas | [ ] | El worker sigue sacando piedra con Toque de seda hasta el primer depósito: 1.791 piedras a la lava y 343 de adoquín para una cuota de 1.500. Contar lo guardado en mochilas |
 | 5 | Entregas de repaso de más con 8 workers | [ ] | 7 de más y una excavación repetida |
 | 6 | Picar durante los viajes con Baritone | [ ] | `mueve-sector`: suele haber un bloque al alcance |
 | 6 | Buscador de caminos propio en lugar de Baritone | [~] | Aceptado por el usuario si funciona en todas las situaciones del worker. El mismo en el simulador y en el juego. Baritone sigue por defecto hasta probarlo |
