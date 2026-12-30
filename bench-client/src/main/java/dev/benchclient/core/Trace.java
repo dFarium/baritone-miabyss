@@ -36,96 +36,114 @@ public final class Trace {
 	/** Candidatos que se escriben como mucho. */
 	static final int CANDIDATES = 24;
 
-	/** Lo último elegido de cada tipo, y las elecciones por escribir: esto dura más que un tick. */
-	private static final Map<String, Object> chosen = new HashMap<>();
-	private static final ArrayDeque<Choice> choices = new ArrayDeque<>();
 
-	private static boolean on;
-	private static Do state = Do.OTRO;
-	private static boolean struck;
-	private static boolean wall;
-	private static boolean walk;
-	private static int[] block;
-	private static double[] goal;
-	private static Integer item;
+
+	/** Cada hilo lleva la suya: puede haber muchas simulaciones a la vez. */
+	private static final class Local {
+		final Map<String, Object> chosen = new HashMap<>();
+		final ArrayDeque<Choice> choices = new ArrayDeque<>();
+		boolean on;
+		Do state = Do.OTRO;
+		boolean struck;
+		boolean wall;
+		boolean walk;
+		int[] block;
+		double[] goal;
+		Integer item;
+	}
+
+	private static final ThreadLocal<Local> LOCAL = ThreadLocal.withInitial(Local::new);
 
 	private Trace() {}
 
 	public static void enable(boolean enabled) {
-		on = enabled;
-		chosen.clear();
-		choices.clear();
+		Local here = LOCAL.get();
+		here.on = enabled;
+		here.chosen.clear();
+		here.choices.clear();
 		begin();
 	}
 
 	public static boolean on() {
-		return on;
+		Local here = LOCAL.get();
+		return here.on;
 	}
 
 	/** Al empezar cada tick: nada se arrastra del anterior. */
 	public static void begin() {
-		state = Do.OTRO;
-		struck = false;
-		wall = false;
-		walk = false;
-		block = null;
-		goal = null;
-		item = null;
+		Local here = LOCAL.get();
+		here.state = Do.OTRO;
+		here.struck = false;
+		here.wall = false;
+		here.walk = false;
+		here.block = null;
+		here.goal = null;
+		here.item = null;
 	}
 
 	/** Manda el último apunte, salvo que ya se haya golpeado un bloque. */
 	public static void state(Do next) {
-		if (on && !struck) state = next;
+		Local here = LOCAL.get();
+		if (here.on && !here.struck) here.state = next;
 	}
 
 	/** Lo que se golpee en lo que queda del tick es de la pared. */
 	public static void wall() {
-		if (on) wall = true;
+		Local here = LOCAL.get();
+		if (here.on) here.wall = true;
 	}
 
 	public static void strike(int x, int y, int z, boolean ore) {
-		if (!on) return;
-		state = wall ? Do.PARED_MINA : ore ? Do.MINA_MINERAL : Do.MINA_PIEDRA;
-		struck = true;
-		block = new int[] {x, y, z};
+		Local here = LOCAL.get();
+		if (!here.on) return;
+		here.state = here.wall ? Do.PARED_MINA : ore ? Do.MINA_MINERAL : Do.MINA_PIEDRA;
+		here.struck = true;
+		here.block = new int[] {x, y, z};
 	}
 
 	/** El bloque al que se apunta o donde se pone; el golpeado tiene preferencia. */
 	public static void block(int x, int y, int z) {
-		if (on && !struck) block = new int[] {x, y, z};
+		Local here = LOCAL.get();
+		if (here.on && !here.struck) here.block = new int[] {x, y, z};
 	}
 
 	public static void goal(double x, double y, double z) {
-		if (on) goal = new double[] {x, y, z};
+		Local here = LOCAL.get();
+		if (here.on) here.goal = new double[] {x, y, z};
 	}
 
 	public static void item(int id) {
-		if (on) item = id;
+		Local here = LOCAL.get();
+		if (here.on) here.item = id;
 	}
 
 	/** Cambia el destino de ese tipo; solo entonces merece la pena reunir los candidatos. */
 	public static boolean chooses(String of, Object target) {
-		return on && !target.equals(chosen.put(of, target));
+		Local here = LOCAL.get();
+		return here.on && !target.equals(here.chosen.put(of, target));
 	}
 
 	/** Empieza otro viaje: repetir destino vuelve a ser una elección. */
 	public static void forget(String of) {
-		chosen.remove(of);
+		Local here = LOCAL.get();
+		here.chosen.remove(of);
 	}
 
 	/** `others`: los candidatos que no se eligieron; `x`, `y`, `z`: dónde está el jugador. */
 	public static void choice(String of, double[] to, List<double[]> others, double x, double y, double z) {
-		if (!on) return;
+		Local here = LOCAL.get();
+		if (!here.on) return;
 		List<double[]> near = new ArrayList<>(others);
 		near.sort(Comparator.comparingDouble(p -> (p[0] - x) * (p[0] - x) + (p[1] - y) * (p[1] - y) + (p[2] - z) * (p[2] - z)));
 		List<double[]> all = new ArrayList<>(near.subList(0, Math.min(near.size(), CANDIDATES - 1)));
 		all.addFirst(to);
-		choices.add(new Choice(of, rounded(to), others.size() + 1, all.stream().map(Trace::rounded).toList()));
+		here.choices.add(new Choice(of, rounded(to), others.size() + 1, all.stream().map(Trace::rounded).toList()));
 	}
 
 	/** La elección que toca escribir en este tick, o null: van de una en una. */
 	public static Choice takeChoice() {
-		return choices.poll();
+		Local here = LOCAL.get();
+		return here.choices.poll();
 	}
 
 	private static double[] rounded(double[] p) {
@@ -134,34 +152,41 @@ public final class Trace {
 
 	/** Al final del tick, ya sabiendo si se camina: lo que se definía por estar parado pasa a ser camino. */
 	public static void finish(boolean walking) {
-		if (!on) return;
-		walk = walking;
+		Local here = LOCAL.get();
+		if (!here.on) return;
+		here.walk = walking;
 		if (!walking) return;
-		if (state == Do.MINA_SERVIDOR || state == Do.MINA_RITMO || state == Do.MINA_BUSCA) state = Do.MUEVE_CARRIL;
-		else if (state == Do.REPASO_MIRA) state = Do.REPASO_CAMINO;
+		if (here.state == Do.MINA_SERVIDOR || here.state == Do.MINA_RITMO || here.state == Do.MINA_BUSCA) here.state = Do.MUEVE_CARRIL;
+		else if (here.state == Do.REPASO_MIRA) here.state = Do.REPASO_CAMINO;
 	}
 
 	public static Do current() {
-		return state;
+		Local here = LOCAL.get();
+		return here.state;
 	}
 
 	public static boolean struck() {
-		return struck;
+		Local here = LOCAL.get();
+		return here.struck;
 	}
 
 	public static boolean walk() {
-		return walk;
+		Local here = LOCAL.get();
+		return here.walk;
 	}
 
 	public static int[] block() {
-		return block;
+		Local here = LOCAL.get();
+		return here.block;
 	}
 
 	public static double[] goal() {
-		return goal;
+		Local here = LOCAL.get();
+		return here.goal;
 	}
 
 	public static Integer item() {
-		return item;
+		Local here = LOCAL.get();
+		return here.item;
 	}
 }

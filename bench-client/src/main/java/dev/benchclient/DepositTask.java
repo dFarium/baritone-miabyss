@@ -28,8 +28,6 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.tags.FluidTags;
@@ -43,7 +41,6 @@ import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.ShulkerBoxMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.SwingAnimation;
-import net.minecraft.world.item.crafting.display.SlotDisplayContext;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -85,7 +82,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Un cofre de consumibles por el que pasar en este viaje. */
 	private record Supply(Supplies.Kind kind, Depot chest, int target) {}
 
-	private final Minecraft mc;
+	private final Game mc;
 	/** La excavación en curso, o null: acota el último paso del camino. */
 	private LaneController lanes;
 	private final List<Depot> depots;
@@ -168,11 +165,11 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Anotación para el tick en curso, o null. */
 	private JsonObject note;
 
-	DepositTask(Minecraft mc, LaneController lanes, List<Depot> depots) {
+	DepositTask(Game mc, LaneController lanes, List<Depot> depots) {
 		this(mc, lanes, depots, kind -> false);
 	}
 
-	DepositTask(Minecraft mc, LaneController lanes, List<Depot> depots, Predicate<Deposit.Kind> quotaReached) {
+	DepositTask(Game mc, LaneController lanes, List<Depot> depots, Predicate<Deposit.Kind> quotaReached) {
 		this.mc = mc;
 		this.lanes = lanes;
 		this.depots = List.copyOf(depots);
@@ -259,7 +256,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	@Override
 	public boolean canYield() {
-		return mc.player.onGround();
+		return mc.player().onGround();
 	}
 
 	@Override
@@ -274,13 +271,13 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	public void observe() {
 		ticks++;
 		settle();
-		if (spareMissing && !Miner.exhausted(mc.player)) spareMissing = false;
+		if (spareMissing && !Miner.exhausted(mc.player())) spareMissing = false;
 		if (travel != null || transfer != null || burn != null || compact != null || swap != null || restock != null || packs != null) return;
 		boolean deliverable = !pendingKinds().isEmpty();
 		if (reason == null && swapPending()) request("picos");
 		else if (reason == null && deliverable && free() <= FULL) request("lleno");
 		else if (reason != null && !deliverable && !swapPending() && supplies.isEmpty() && !mustUnload()) finish();
-		if (reason != null && onFoot != null && ticks - checked >= CHECK_TICKS && mc.player.onGround()) {
+		if (reason != null && onFoot != null && ticks - checked >= CHECK_TICKS && mc.player().onGround()) {
 			checked = ticks;
 			blocked = !onFoot.test(swapPending() && (!toolsDone || depots.isEmpty()) ? tools.get(tool) : depots.get(choice.next(pendingKinds()).orElse(0)));
 		}
@@ -336,7 +333,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			} else {
 				Walker.stop(mc);
 				Trace.state(Trace.Do.DEPO_MOCHILA);
-				if (mc.player.onGround()) packs = new Packs(packBox(false));
+				if (mc.player().onGround()) packs = new Packs(packBox(false));
 				return;
 			}
 		}
@@ -444,7 +441,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		List<ItemStack> kinds = new ArrayList<>();
 		List<Deposit.Stack> carried = carried();
 		List<Integer> slots = Deposit.toDeliver(carried);
-		var items = mc.player.getInventory().getNonEquipmentItems();
+		var items = mc.player().getInventory().getNonEquipmentItems();
 		List<Packs.Load> loose = slots.stream().map(slot -> load(kinds, items.get(slot))).toList();
 		return !loose.isEmpty()
 			&& Packs.fitsAll(loose, usable.stream().map(pack -> pack.content.stream().map(item -> load(kinds, item)).toList()).toList());
@@ -456,7 +453,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	}
 
 	private boolean lacks(Supplies.Kind kind) {
-		return !dry.contains(kind) && ConsumeTask.count(mc.player, kind) == 0;
+		return !dry.contains(kind) && ConsumeTask.count(mc.player(), kind) == 0;
 	}
 
 	private static Packs.Load load(List<ItemStack> kinds, ItemStack item) {
@@ -468,7 +465,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	/** Cajas de shulker con un nombre que no se repite, sin las que fallaron. */
 	private List<Pack> usablePacks() {
-		var items = mc.player.getInventory().getNonEquipmentItems();
+		var items = mc.player().getInventory().getNonEquipmentItems();
 		Map<String, Integer> names = new LinkedHashMap<>();
 		for (ItemStack item : items) if (shulker(item) && item.has(DataComponents.CUSTOM_NAME)) names.merge(name(item), 1, Integer::sum);
 		List<Pack> found = new ArrayList<>();
@@ -537,11 +534,11 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Tras soltar a medias: la ventana puede llegar después, y el cursor solo se sabe cuando el servidor contesta. */
 	private void settle() {
 		if (strayAt == 0 || packs != null) return;
-		if (mc.player.containerMenu instanceof ShulkerBoxMenu) mc.player.closeContainer();
+		if (mc.player().containerMenu() instanceof ShulkerBoxMenu) mc.player().closeContainer();
 		if (ticks < strayAt) return;
 		strayAt = 0;
-		if (!shulker(mc.player.inventoryMenu.getCarried())) return;
-		var items = mc.player.getInventory().getNonEquipmentItems();
+		if (!shulker(mc.player().inventoryMenu().getCarried())) return;
+		var items = mc.player().getInventory().getNonEquipmentItems();
 		for (int slot = 0; slot < items.size(); slot++) {
 			if (items.get(slot).isEmpty()) {
 				pickup(slot, 0);
@@ -552,7 +549,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	/** Un clic en una casilla del inventario sin otra ventana abierta; botón 0, izquierdo; 1, derecho. */
 	private void pickup(int slot, int button) {
-		mc.gameMode.handleContainerInput(mc.player.inventoryMenu.containerId, menuSlot(slot), button, ContainerInput.PICKUP, mc.player);
+		mc.gameMode().handleContainerInput(mc.player().inventoryId(), menuSlot(slot), button, ContainerInput.PICKUP, mc.player());
 	}
 
 	private Packs.Box packBox(boolean unload) {
@@ -569,7 +566,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 				List<ItemStack> kinds = new ArrayList<>();
 				List<Deposit.Stack> carried = carried();
 				List<Integer> slots = Deposit.toDeliver(carried);
-				var items = mc.player.getInventory().getNonEquipmentItems();
+				var items = mc.player().getInventory().getNonEquipmentItems();
 				List<Packs.Load> loose = unload ? List.of() : slots.stream().map(slot -> load(kinds, items.get(slot))).toList();
 				for (Pack pack : usablePacks()) {
 					if (done.contains(pack.slot)) continue;
@@ -586,7 +583,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			@Override
 			public boolean open(int pack) {
 				close();
-				if (!mc.player.inventoryMenu.getCarried().isEmpty() || !shulker(mc.player.getInventory().getNonEquipmentItems().get(pack))) return false;
+				if (!mc.player().inventoryMenu().getCarried().isEmpty() || !shulker(mc.player().getInventory().getNonEquipmentItems().get(pack))) return false;
 				// El cliente supone que coge la caja; el servidor lo corrige y abre la ventana.
 				pickup(pack, 1);
 				return true;
@@ -594,19 +591,19 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 			@Override
 			public boolean isOpen() {
-				return mc.player.containerMenu instanceof ShulkerBoxMenu && mc.player.containerMenu.getCarried().isEmpty();
+				return mc.player().containerMenu() instanceof ShulkerBoxMenu && mc.player().containerMenu().getCarried().isEmpty();
 			}
 
 			@Override
 			public boolean putBack(int pack) {
-				if (mc.player.containerMenu != mc.player.inventoryMenu || mc.player.inventoryMenu.getCarried().isEmpty()) return false;
+				if (mc.player().containerMenu() != mc.player().inventoryMenu() || mc.player().inventoryMenu().getCarried().isEmpty()) return false;
 				pickup(pack, 0);
 				return true;
 			}
 
 			@Override
 			public List<Integer> source() {
-				var menu = mc.player.containerMenu;
+				var menu = mc.player().containerMenu();
 				if (unload) {
 					List<Integer> filled = new ArrayList<>();
 					for (int slot = 0; slot < Packs.SLOTS; slot++) if (!menu.getSlot(slot).getItem().isEmpty()) filled.add(slot);
@@ -624,7 +621,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			public List<Integer> movable(List<Integer> source) {
 				if (unload) return source.subList(0, Math.clamp(free() - SPARE, 0, source.size()));
 				List<ItemStack> kinds = new ArrayList<>();
-				var menu = mc.player.containerMenu;
+				var menu = mc.player().containerMenu();
 				List<Packs.Load> held = new ArrayList<>();
 				for (int slot = 0; slot < Packs.SLOTS; slot++) {
 					ItemStack item = menu.getSlot(slot).getItem();
@@ -645,7 +642,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 			@Override
 			public void failed(int pack, String why) {
-				ItemStack item = mc.player.getInventory().getNonEquipmentItems().get(pack);
+				ItemStack item = mc.player().getInventory().getNonEquipmentItems().get(pack);
 				if (shulker(item) && item.has(DataComponents.CUSTOM_NAME)) failPack(name(item), why);
 			}
 		};
@@ -664,10 +661,10 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	private void plan(Supplies.Kind kind, List<Depot> chests) {
 		if (chests.isEmpty()) return;
-		int target = Supplies.target(kind, ConsumeTask.count(mc.player, kind), !usablePacks().isEmpty());
+		int target = Supplies.target(kind, ConsumeTask.count(mc.player(), kind), !usablePacks().isEmpty());
 		if (Decisions.on()) {
 			Decisions.Builder decision = Decisions.of("reponer", "hasta-el-objetivo@1").slot("cuanto-" + kind).en("que", kind)
-				.en("llevadas", ConsumeTask.count(mc.player, kind)).en("objetivo", target).en("conMochilas", !usablePacks().isEmpty());
+				.en("llevadas", ConsumeTask.count(mc.player(), kind)).en("objetivo", target).en("conMochilas", !usablePacks().isEmpty());
 			for (int i = 0; i < chests.size(); i++) {
 				Depot chest = chests.get(i);
 				Decisions.Candidate candidate = decision.candidate().id("p", new double[] {chest.x, chest.y, chest.z}).score(i);
@@ -716,17 +713,17 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 			@Override
 			public boolean isOpen() {
-				return mc.player.containerMenu instanceof ChestMenu;
+				return mc.player().containerMenu() instanceof ChestMenu;
 			}
 
 			@Override
 			public int held() {
-				return ConsumeTask.count(mc.player, kind);
+				return ConsumeTask.count(mc.player(), kind);
 			}
 
 			@Override
 			public int find() {
-				ChestMenu menu = (ChestMenu) mc.player.containerMenu;
+				ChestMenu menu = (ChestMenu) mc.player().containerMenu();
 				for (int slot = 0; slot < menu.getRowCount() * 9; slot++) {
 					ItemStack item = menu.getSlot(slot).getItem();
 					if (!wanted.test(item)) continue;
@@ -743,7 +740,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 			/** Para la grabación: lo que hay en el cofre que sirva, en orden de casilla. */
 			private void noteSlots(int found) {
-				ChestMenu menu = (ChestMenu) mc.player.containerMenu;
+				ChestMenu menu = (ChestMenu) mc.player().containerMenu();
 				Decisions.Builder decision = Decisions.of("reponer", "primero-que-quepa@1").slot("casilla").en("que", kind);
 				for (int slot = 0; slot < menu.getRowCount() * 9; slot++) {
 					ItemStack item = menu.getSlot(slot).getItem();
@@ -771,7 +768,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	/** Cabe en el inventario, aunque sea en parte. */
 	private boolean room(ItemStack item) {
-		return mc.player.getInventory().getNonEquipmentItems().stream()
+		return mc.player().getInventory().getNonEquipmentItems().stream()
 			.anyMatch(held -> held.isEmpty() || ItemStack.isSameItemSameComponents(held, item) && held.getCount() < held.getMaxStackSize());
 	}
 
@@ -783,12 +780,12 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		if (tools.isEmpty()) return false;
 		Set<PickSwap.Type> wanted = wantedPicks();
 		if (wanted.isEmpty()) return false;
-		return Miner.exhausted(mc.player) || !toolsDone && !missing.containsAll(wanted);
+		return Miner.exhausted(mc.player()) || !toolsDone && !missing.containsAll(wanted);
 	}
 
 	/** En un viaje ya empezado se cambian también los que no llegarían al final del próximo sector. */
 	private Set<PickSwap.Type> wantedPicks() {
-		return PickSwap.types(Miner.picks(mc.player.getInventory()), announced ? PickSwap.ROUTINE : PickSwap.REPLACE);
+		return PickSwap.types(Miner.picks(mc.player().getInventory()), announced ? PickSwap.ROUTINE : PickSwap.REPLACE);
 	}
 
 	private void swapTick() {
@@ -811,7 +808,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			if (!wanted.isEmpty()) {
 				note.addProperty("noSpare", wanted.toString());
 				BenchClient.LOGGER.warn("Sin pico de recambio en los cofres tools: {}", wanted);
-				if (Miner.exhausted(mc.player)) spareMissing = true;
+				if (Miner.exhausted(mc.player())) spareMissing = true;
 			}
 		}
 		finishIfDone();
@@ -827,25 +824,25 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			@Override
 			public boolean isOpen() {
 				// Un cofre de picos puede ser sencillo.
-				return mc.player.containerMenu instanceof ChestMenu;
+				return mc.player().containerMenu() instanceof ChestMenu;
 			}
 
 			@Override
 			public List<PickChoice.Pick> chest() {
 				List<PickChoice.Pick> picks = new ArrayList<>();
-				ChestMenu menu = (ChestMenu) mc.player.containerMenu;
+				ChestMenu menu = (ChestMenu) mc.player().containerMenu();
 				for (int slot = 0; slot < menu.getRowCount() * 9; slot++) Miner.add(picks, slot, menu.getSlot(slot).getItem());
 				return picks;
 			}
 
 			@Override
 			public List<PickChoice.Pick> hotbar() {
-				return Miner.picks(mc.player.getInventory());
+				return Miner.picks(mc.player().getInventory());
 			}
 
 			@Override
 			public void swap(int chestSlot, int hotbarSlot) {
-				mc.gameMode.handleContainerInput(mc.player.containerMenu.containerId, chestSlot, hotbarSlot, ContainerInput.SWAP, mc.player);
+				mc.gameMode().handleContainerInput(mc.player().containerMenu().containerId, chestSlot, hotbarSlot, ContainerInput.SWAP, mc.player());
 			}
 
 			@Override
@@ -888,7 +885,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 			@Override
 			public boolean isOpen() {
-				return mc.player.containerMenu instanceof CraftingMenu;
+				return mc.player().containerMenu() instanceof CraftingMenu;
 			}
 
 			@Override
@@ -898,23 +895,12 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 			@Override
 			public boolean place(String material) {
-				var context = SlotDisplayContext.fromLevel(mc.level);
-				String block = Compact.BLOCKS.get(material);
-				// El libro solo tiene las recetas que el servidor desbloqueó, y solo esas deja colocar.
-				for (var collection : mc.player.getRecipeBook().getCollections()) {
-					for (var recipe : collection.getRecipes()) {
-						if (recipe.craftingRequirements().map(List::size).orElse(0) != Compact.PER_BLOCK) continue;
-						if (recipe.resultItems(context).stream().noneMatch(item -> item.typeHolder().getRegisteredName().equals(block))) continue;
-						mc.gameMode.handlePlaceRecipe(mc.player.containerMenu.containerId, recipe.id(), true);
-						return true;
-					}
-				}
-				return false;
+				return mc.placeRecipe(Compact.BLOCKS.get(material), Compact.PER_BLOCK);
 			}
 
 			@Override
 			public boolean result(String block) {
-				ItemStack item = mc.player.containerMenu.getSlot(CraftingMenu.RESULT_SLOT).getItem();
+				ItemStack item = mc.player().containerMenu().getSlot(CraftingMenu.RESULT_SLOT).getItem();
 				return !item.isEmpty() && item.typeHolder().getRegisteredName().equals(block);
 			}
 
@@ -933,7 +919,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Unidades sueltas por nombre, sin montones con nombre u otros datos: esos la receta no los toma. */
 	private Map<String, Integer> plain() {
 		Map<String, Integer> counts = new LinkedHashMap<>();
-		for (ItemStack item : mc.player.getInventory().getNonEquipmentItems()) {
+		for (ItemStack item : mc.player().getInventory().getNonEquipmentItems()) {
 			if (!item.isEmpty() && item.getComponentsPatch().isEmpty()) counts.merge(item.typeHolder().getRegisteredName(), item.getCount(), Integer::sum);
 		}
 		return counts;
@@ -943,12 +929,12 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	private boolean queueing(Depot depot) {
 		// La mesa la pueden abrir varios a la vez: solo se espera para no empujarse en la casilla.
 		if (!toTools && !toSupply && depot != table && depot.category != ChestChoice.Category.LAVA || queued >= QUEUE_TICKS) return false;
-		if (Math.abs(mc.player.getY() - depot.y) >= Travel.LEVEL || !mc.player.onGround()) return false;
-		double own = Math.hypot(mc.player.getX() - depot.x, mc.player.getZ() - depot.z);
+		if (Math.abs(mc.player().getY() - depot.y) >= Travel.LEVEL || !mc.player().onGround()) return false;
+		double own = Math.hypot(mc.player().getX() - depot.x, mc.player().getZ() - depot.z);
 		// Ya dentro de la casilla no se aparta: se resuelve apuntando otra vez.
 		if (own < OCCUPIED || own > QUEUE) return false;
-		boolean taken = mc.level.players().stream().anyMatch(other -> other != mc.player && !other.isSpectator()
-			&& Math.abs(other.getY() - depot.y) < 1 && Math.hypot(other.getX() - depot.x, other.getZ() - depot.z) < OCCUPIED);
+		boolean taken = mc.level().players().stream().anyMatch(other -> !other.isSpectator()
+			&& Math.abs(other.position().y - depot.y) < 1 && Math.hypot(other.position().x - depot.x, other.position().z - depot.z) < OCCUPIED);
 		if (!taken) return false;
 		queued++;
 		Trace.state(Trace.Do.DEPO_COLA);
@@ -981,14 +967,14 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	private IllegalStateException located(IllegalStateException error) {
 		return new IllegalStateException(error.getMessage() + " | depósito en " + depots.get(target).chest.toShortString() + ", jugador en "
-			+ mc.player.position() + ", inventario " + inventoryText(), error);
+			+ mc.player().position() + ", inventario " + inventoryText(), error);
 	}
 
 	/** Sale hacia el siguiente cofre de comida o pociones. Devuelve false sin ninguno pendiente o si aún no puede. */
 	private boolean headToSupply() {
 		while (!supplies.isEmpty()) {
 			Supply supply = supplies.getFirst();
-			if (ConsumeTask.count(mc.player, supply.kind) >= supply.target) {
+			if (ConsumeTask.count(mc.player(), supply.kind) >= supply.target) {
 				supplies.removeFirst();
 				continue;
 			}
@@ -1036,7 +1022,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 			} else if (!mustUnload()) {
 				finish();
 			} else if (atDepot) {
-				if (mc.player.onGround()) packs = new Packs(packBox(true));
+				if (mc.player().onGround()) packs = new Packs(packBox(true));
 			} else if (!blocked) {
 				// Hasta el depósito sin abrir ningún cofre.
 				toUnpack = true;
@@ -1083,7 +1069,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** Para la grabación: a qué sitio se va y para qué. */
 	private void noteSite(Depot to, List<Depot> candidates) {
 		Decisions.Builder decision = Decisions.of("deposito", "sitio-del-viaje@1")
-			.from(mc.player.getX(), mc.player.getY(), mc.player.getZ()).en("aPorPicos", toTools).en("aPorSuministro", toSupply)
+			.from(mc.player().getX(), mc.player().getY(), mc.player().getZ()).en("aPorPicos", toTools).en("aPorSuministro", toSupply)
 			.en("aLaMesa", toTable).en("aVaciarMochilas", toUnpack);
 		for (int i = 0; i < candidates.size(); i++) {
 			Depot depot = candidates.get(i);
@@ -1100,7 +1086,7 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		List<Deposit.Stack> carried = carried();
 		if (carried.isEmpty()) return;
 		List<Integer> deliver = Deposit.toDeliver(carried);
-		var items = mc.player.getInventory().getNonEquipmentItems();
+		var items = mc.player().getInventory().getNonEquipmentItems();
 		Decisions.Builder decision = Decisions.of("deposito", "reserva-lo-justo@1").slot("contenido");
 		boolean first = true;
 		for (Deposit.Stack stack : carried) {
@@ -1154,14 +1140,14 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		if (!Trace.chooses("cofre", to.chest)) return;
 		Trace.choice("cofre", new double[] {to.x, to.y, to.z},
 			candidates.stream().filter(depot -> !depot.equals(to)).map(depot -> new double[] {depot.x, depot.y, depot.z}).toList(),
-			mc.player.getX(), mc.player.getY(), mc.player.getZ());
+			mc.player().getX(), mc.player().getY(), mc.player().getZ());
 	}
 
 	private void finish() {
 		if (announced) {
 			dry.clear();
 			for (Supplies.Kind kind : Supplies.Kind.values()) {
-				if (ConsumeTask.count(mc.player, kind) == 0 && !unseen.contains(kind)) dry.add(kind);
+				if (ConsumeTask.count(mc.player(), kind) == 0 && !unseen.contains(kind)) dry.add(kind);
 			}
 		}
 		reason = null;
@@ -1230,25 +1216,25 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	/** Clic derecho en el bloque; devuelve false si no está a la vista o al alcance. */
 	private boolean use(BlockPos pos) {
-		BlockHitResult hit = Miner.aim(mc.player, pos);
+		BlockHitResult hit = Miner.aim(mc.player(), pos);
 		if (hit == null) return false;
 		Trace.block(pos.getX(), pos.getY(), pos.getZ());
-		Miner.look(mc.player, hit.getLocation());
-		mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
-		mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
+		Miner.look(mc.player(), hit.getLocation());
+		mc.gameMode().useItemOn(mc.player(), InteractionHand.MAIN_HAND, hit);
+		mc.player().swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
 		return true;
 	}
 
 	@Override
 	public boolean isOpen() {
-		return mc.player.containerMenu instanceof ChestMenu menu && menu.getRowCount() * 9 == CHEST_SLOTS;
+		return mc.player().containerMenu() instanceof ChestMenu menu && menu.getRowCount() * 9 == CHEST_SLOTS;
 	}
 
 	@Override
 	public List<Deposit.Stack> inventory() {
 		List<Deposit.Stack> stacks = new ArrayList<>();
-		for (int slot = CHEST_SLOTS; slot < mc.player.containerMenu.slots.size(); slot++) {
-			add(stacks, slot, mc.player.containerMenu.getSlot(slot).getItem());
+		for (int slot = CHEST_SLOTS; slot < mc.player().containerMenu().slots.size(); slot++) {
+			add(stacks, slot, mc.player().containerMenu().getSlot(slot).getItem());
 		}
 		// Solo lo que va en este cofre.
 		stacks.removeIf(stack -> stack.kind() != Deposit.Kind.KEEP && !choice.accepts(target, stack.kind()));
@@ -1257,9 +1243,9 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	@Override
 	public boolean fits(int slot) {
-		ItemStack item = mc.player.containerMenu.getSlot(slot).getItem();
+		ItemStack item = mc.player().containerMenu().getSlot(slot).getItem();
 		for (int i = 0; i < CHEST_SLOTS; i++) {
-			ItemStack held = mc.player.containerMenu.getSlot(i).getItem();
+			ItemStack held = mc.player().containerMenu().getSlot(i).getItem();
 			if (held.isEmpty() || ItemStack.isSameItemSameComponents(held, item) && held.getCount() < held.getMaxStackSize()) return true;
 		}
 		return false;
@@ -1267,17 +1253,17 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	@Override
 	public void click(int slot) {
-		mc.gameMode.handleContainerInput(mc.player.containerMenu.containerId, slot, 0, ContainerInput.QUICK_MOVE, mc.player);
+		mc.gameMode().handleContainerInput(mc.player().containerMenu().containerId, slot, 0, ContainerInput.QUICK_MOVE, mc.player());
 	}
 
 	@Override
 	public void close() {
-		if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
+		if (mc.player().containerMenu() != mc.player().inventoryMenu()) mc.player().closeContainer();
 	}
 
 	@Override
 	public boolean still() {
-		return mc.player.onGround() && mc.player.getDeltaMovement().horizontalDistance() < STILL;
+		return mc.player().onGround() && mc.player().getDeltaMovement().horizontalDistance() < STILL;
 	}
 
 	@Override
@@ -1285,41 +1271,41 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 		close();
 		BlockPos cell = depots.get(target).chest;
 		if (!lavaSource(cell)) return false;
-		Vec3 eye = mc.player.getEyePosition();
+		Vec3 eye = mc.player().getEyePosition();
 		OptionalDouble pitch = Toss.pitch(new Toss.World() {
 			@Override
 			public boolean collides(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
-				return !mc.level.noBlockCollision(null, new AABB(minX, minY, minZ, maxX, maxY, maxZ));
+				return !mc.level().noBlockCollision(new AABB(minX, minY, minZ, maxX, maxY, maxZ));
 			}
 
 			@Override
 			public boolean lava(int x, int y, int z) {
-				return mc.level.getFluidState(new BlockPos(x, y, z)).is(FluidTags.LAVA);
+				return mc.level().getFluidState(new BlockPos(x, y, z)).is(FluidTags.LAVA);
 			}
 
 			@Override
 			public double friction(int x, int y, int z) {
-				return mc.level.getBlockState(new BlockPos(x, y, z)).getBlock().getFriction();
+				return mc.level().getBlockState(new BlockPos(x, y, z)).getBlock().getFriction();
 			}
 		}, eye.x, eye.y, eye.z, cell.getX(), cell.getY(), cell.getZ());
 		if (pitch.isEmpty()) return false;
-		aimedFrom = mc.player.position();
+		aimedFrom = mc.player().position();
 		aimedYaw = Toss.yaw(eye.x, eye.z, cell.getX(), cell.getZ());
 		aimedPitch = (float) pitch.getAsDouble();
-		mc.player.setYRot(aimedYaw);
-		mc.player.setXRot(aimedPitch);
+		mc.player().setYRot(aimedYaw);
+		mc.player().setXRot(aimedPitch);
 		return true;
 	}
 
 	@Override
 	public boolean steady() {
 		// Con alguien empujando, el servidor puede verlo en otro sitio: no se tira hasta que pare.
-		return still() && mc.player.position().distanceTo(aimedFrom) <= DRIFT && mc.player.getYRot() == aimedYaw && mc.player.getXRot() == aimedPitch
+		return still() && mc.player().position().distanceTo(aimedFrom) <= DRIFT && mc.player().getYRot() == aimedYaw && mc.player().getXRot() == aimedPitch
 			&& lavaSource(depots.get(target).chest);
 	}
 
 	private boolean lavaSource(BlockPos cell) {
-		FluidState fluid = mc.level.getFluidState(cell);
+		FluidState fluid = mc.level().getFluidState(cell);
 		return fluid.is(FluidTags.LAVA) && fluid.isSource();
 	}
 
@@ -1343,18 +1329,18 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 
 	@Override
 	public boolean stone(int slot) {
-		return choice.burns(kindOf(mc.player.inventoryMenu.getSlot(menuSlot(slot)).getItem()));
+		return choice.burns(kindOf(mc.player().inventoryMenu().getSlot(menuSlot(slot)).getItem()));
 	}
 
 	@Override
 	public int stoneCount() {
-		return mc.player.getInventory().getNonEquipmentItems().stream().filter(item -> kindOf(item).rock()).mapToInt(ItemStack::getCount).sum();
+		return mc.player().getInventory().getNonEquipmentItems().stream().filter(item -> kindOf(item).rock()).mapToInt(ItemStack::getCount).sum();
 	}
 
 	@Override
 	public void toss(int slot) {
 		// Botón 1: el montón entero. Sin mover el brazo.
-		mc.gameMode.handleContainerInput(mc.player.inventoryMenu.containerId, menuSlot(slot), 1, ContainerInput.THROW, mc.player);
+		mc.gameMode().handleContainerInput(mc.player().inventoryId(), menuSlot(slot), 1, ContainerInput.THROW, mc.player());
 	}
 
 	/** En `inventoryMenu` la barra rápida (0 a 8 del inventario) va al final, desde la 36. */
@@ -1375,30 +1361,30 @@ final class DepositTask implements Task, Transfer.Chest, Burn.Station {
 	/** El inventario sin ventana abierta. */
 	private List<Deposit.Stack> carried() {
 		List<Deposit.Stack> stacks = new ArrayList<>();
-		var items = mc.player.getInventory().getNonEquipmentItems();
+		var items = mc.player().getInventory().getNonEquipmentItems();
 		for (int slot = 0; slot < items.size(); slot++) add(stacks, slot, items.get(slot));
 		return stacks;
 	}
 
 	private Map<String, Integer> counts() {
 		Map<String, Integer> counts = new LinkedHashMap<>();
-		for (ItemStack item : mc.player.getInventory().getNonEquipmentItems()) {
+		for (ItemStack item : mc.player().getInventory().getNonEquipmentItems()) {
 			if (!item.isEmpty()) counts.merge(item.typeHolder().getRegisteredName(), item.getCount(), Integer::sum);
 		}
 		return counts;
 	}
 
 	private int free() {
-		return free(mc.player);
+		return free(mc.player());
 	}
 
 	/** Casillas libres del inventario. */
-	static int free(LocalPlayer player) {
+	static int free(Game.Body player) {
 		return (int) player.getInventory().getNonEquipmentItems().stream().filter(ItemStack::isEmpty).count();
 	}
 
 	private String inventoryText() {
-		return mc.player.getInventory().getNonEquipmentItems().stream().filter(item -> !item.isEmpty())
+		return mc.player().getInventory().getNonEquipmentItems().stream().filter(item -> !item.isEmpty())
 			.map(item -> item.typeHolder().getRegisteredName() + " x" + item.getCount()).toList().toString();
 	}
 

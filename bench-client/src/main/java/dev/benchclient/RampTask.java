@@ -9,8 +9,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
@@ -40,7 +38,7 @@ final class RampTask implements Task {
 	/** Hasta dónde asomarse, agachado, para ver la cara donde apoyar la piedra: del centro hacia el siguiente. */
 	private static final double LEAN = 0.75;
 
-	private final Minecraft mc;
+	private final Game mc;
 	/** Dónde van los pies en cada peldaño, de arriba abajo. */
 	private final List<BlockPos> steps;
 	/** Desde dónde se empieza el primero. */
@@ -68,7 +66,7 @@ final class RampTask implements Task {
 	/** Casilla de la barra que tenía el pico, o −1 si no se ha cambiado. */
 	private int tool = -1;
 
-	RampTask(Minecraft mc, List<BlockPos> steps, BlockPos head, boolean inspect, BooleanSupplier pace) {
+	RampTask(Game mc, List<BlockPos> steps, BlockPos head, boolean inspect, BooleanSupplier pace) {
 		this.mc = mc;
 		this.steps = List.copyOf(steps);
 		this.head = head;
@@ -110,12 +108,12 @@ final class RampTask implements Task {
 
 	@Override
 	public boolean canYield() {
-		return mc.player.onGround() && !miner.busy();
+		return mc.player().onGround() && !miner.busy();
 	}
 
 	@Override
 	public Worker.State state() {
-		if (waiting || !inspect && Miner.exhausted(mc.player)) return Worker.State.WAITING_FOR_OPERATOR;
+		if (waiting || !inspect && Miner.exhausted(mc.player())) return Worker.State.WAITING_FOR_OPERATOR;
 		return travel != null ? Worker.State.NAVIGATING : Worker.State.MINING;
 	}
 
@@ -146,7 +144,7 @@ final class RampTask implements Task {
 
 	@Override
 	public void tick() {
-		LocalPlayer player = mc.player;
+		Game.Body player = mc.player();
 		ticks++;
 		recent.values().removeIf(at -> ticks - at > WATCH_TICKS);
 		lean(false);
@@ -201,12 +199,12 @@ final class RampTask implements Task {
 		if (!inspect) while (next < steps.size() && done(next)) next++;
 		if (next == steps.size() && !inspect) return;
 		BlockPos from = next == 0 ? head : steps.get(next - 1);
-		if (mc.player.blockPosition().equals(from)) return;
+		if (mc.player().blockPosition().equals(from)) return;
 		travel = new Travel(from.getX() + 0.5, from.getY(), from.getZ() + 0.5);
 	}
 
 	/** Para la grabación: el peldaño actual y el siguiente, de arriba abajo. */
-	private void note(LocalPlayer player, List<BlockPos> cells, BlockPos chosen) {
+	private void note(Game.Body player, List<BlockPos> cells, BlockPos chosen) {
 		Decisions.Builder decision = Decisions.of("bloque", "peldano-de-arriba-abajo@1").slot("rampa")
 			.from(player.getX(), player.getY(), player.getZ()).en("para", "rampa").en("peldano", next);
 		for (int i = 0; i < cells.size(); i++) {
@@ -219,7 +217,7 @@ final class RampTask implements Task {
 		decision.commit();
 	}
 
-	private void work(LocalPlayer player) {
+	private void work(Game.Body player) {
 		arrived = true;
 		BlockPos target = steps.get(next);
 		List<BlockPos> cells = new ArrayList<>();
@@ -251,11 +249,11 @@ final class RampTask implements Task {
 	}
 
 	/** Una fuente pegada a las casillas que ya se puede tapar desde aquí, o null. Va antes que lo que haya corrido: sin ella se seca solo. */
-	private BlockPos source(LocalPlayer player, List<BlockPos> cells) {
+	private BlockPos source(Game.Body player, List<BlockPos> cells) {
 		for (BlockPos cell : cells) {
 			for (Direction side : Direction.values()) {
 				BlockPos neighbor = cell.relative(side);
-				if (mc.level.getFluidState(neighbor).isSource() && !cells.contains(neighbor)
+				if (mc.level().getFluidState(neighbor).isSource() && !cells.contains(neighbor)
 					&& WallRepair.against(mc, player.getEyePosition(), neighbor) != null) return neighbor;
 			}
 		}
@@ -264,22 +262,22 @@ final class RampTask implements Task {
 
 	/** Hay fluido dentro de las casillas. */
 	private boolean open(List<BlockPos> cells) {
-		return cells.stream().anyMatch(cell -> mc.level.getBlockState(cell).liquid());
+		return cells.stream().anyMatch(cell -> mc.level().getBlockState(cell).liquid());
 	}
 
 	/** Un fluido en las casillas o pegado a ellas, o null. */
 	private BlockPos fluid(List<BlockPos> cells) {
 		for (BlockPos cell : cells) {
-			if (mc.level.getBlockState(cell).liquid()) return cell;
+			if (mc.level().getBlockState(cell).liquid()) return cell;
 			for (Direction side : Direction.values()) {
 				BlockPos neighbor = cell.relative(side);
-				if (mc.level.getBlockState(neighbor).liquid()) return neighbor;
+				if (mc.level().getBlockState(neighbor).liquid()) return neighbor;
 			}
 		}
 		return null;
 	}
 
-	private void strike(LocalPlayer player, BlockPos pos) {
+	private void strike(Game.Body player, BlockPos pos) {
 		// Con la piedra en la mano se picaría a mano.
 		if (restore()) return;
 		Trace.block(pos.getX(), pos.getY(), pos.getZ());
@@ -303,7 +301,7 @@ final class RampTask implements Task {
 		if (miner.start(mc, hit)) wait = AFTER_BREAK_TICKS;
 	}
 
-	private void place(LocalPlayer player, BlockPos pos) {
+	private void place(Game.Body player, BlockPos pos) {
 		int slot = WallRepair.stoneSlot(player);
 		if (slot < 0) {
 			waiting = true;
@@ -315,7 +313,7 @@ final class RampTask implements Task {
 		if (!Inventory.isHotbarSlot(slot)) {
 			int free = WallRepair.spare(inventory);
 			if (free < 0) waiting = true;
-			else mc.gameMode.handleContainerInput(player.inventoryMenu.containerId, slot, free, ContainerInput.SWAP, player);
+			else mc.gameMode().handleContainerInput(player.inventoryId(), slot, free, ContainerInput.SWAP, player);
 			return;
 		}
 		if (inventory.getSelectedSlot() != slot) {
@@ -331,13 +329,13 @@ final class RampTask implements Task {
 		waiting = false;
 		stuck = 0;
 		Miner.look(player, hit.getLocation());
-		mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
+		mc.gameMode().useItemOn(player, InteractionHand.MAIN_HAND, hit);
 		player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
 		wait = AFTER_PLACE_TICKS;
 	}
 
 	/** No se ve desde aquí: agachado, para no caer, se asoma hacia el siguiente peldaño. */
-	private void edge(LocalPlayer player) {
+	private void edge(Game.Body player) {
 		if (++stuck > STUCK_TICKS) waiting = true;
 		if (next == 0) return;
 		BlockPos here = steps.get(next - 1);
@@ -349,7 +347,7 @@ final class RampTask implements Task {
 		if (Math.hypot(point.x - player.getX(), point.z - player.getZ()) > 0.1) Walker.towards(mc, point.x, point.z);
 	}
 
-	private void walk(LocalPlayer player, BlockPos target) {
+	private void walk(Game.Body player, BlockPos target) {
 		if (restore()) return;
 		waiting = false;
 		if (!inspect) Trace.state(Trace.Do.MUEVE_BAJA);
@@ -401,17 +399,17 @@ final class RampTask implements Task {
 	}
 
 	private boolean solid(BlockPos pos) {
-		return !mc.level.getBlockState(pos).getCollisionShape(mc.level, pos).isEmpty();
+		return !mc.level().getBlockState(pos).getCollisionShape(mc.level().blocks(), pos).isEmpty();
 	}
 
 	private void lean(boolean down) {
-		mc.options.keyShift.setDown(down);
+		mc.options().keyShift().setDown(down);
 	}
 
 	/** Vuelve al pico; true si este tick se gastó en eso. */
 	private boolean restore() {
-		if (tool < 0 || mc.player == null) return false;
-		mc.player.getInventory().setSelectedSlot(tool);
+		if (tool < 0 || mc.player() == null) return false;
+		mc.player().getInventory().setSelectedSlot(tool);
 		tool = -1;
 		return true;
 	}

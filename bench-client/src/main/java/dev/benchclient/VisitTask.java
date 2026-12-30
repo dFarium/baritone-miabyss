@@ -3,13 +3,12 @@ package dev.benchclient;
 import dev.benchclient.core.Task;
 import dev.benchclient.core.Trace;
 import dev.benchclient.core.Worker;
-import net.minecraft.client.Minecraft;
 
 /** Va a un punto ya despejado, se queda 2 s y termina: el ensayo de un viaje al depósito. */
 final class VisitTask implements Task {
 	private static final int STAY_TICKS = 40;
 
-	private final Minecraft mc;
+	private final Game mc;
 	private final LaneController lanes;
 	private final double x;
 	private final double y;
@@ -20,7 +19,7 @@ final class VisitTask implements Task {
 	private boolean arrived;
 	private int stayed;
 
-	VisitTask(Minecraft mc, LaneController lanes, double x, double y, double z, Runnable onDone) {
+	VisitTask(Game mc, LaneController lanes, double x, double y, double z, Runnable onDone) {
 		this.y = y;
 		this.mc = mc;
 		this.lanes = lanes;
@@ -41,7 +40,7 @@ final class VisitTask implements Task {
 
 	@Override
 	public boolean canYield() {
-		return mc.player.onGround();
+		return mc.player().onGround();
 	}
 
 	@Override

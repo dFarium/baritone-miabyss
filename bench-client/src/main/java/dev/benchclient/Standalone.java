@@ -56,7 +56,9 @@ public final class Standalone {
 	private int waited;
 	private int settled;
 
+	private final Game game;
 	Standalone(Path config, Path state) {
+		game = new LiveGame(Minecraft.getInstance());
 		this.state = state;
 		WorkerFile read = null;
 		String failure = null;
@@ -78,7 +80,7 @@ public final class Standalone {
 
 	void tick(Minecraft mc) {
 		while (key.consumeClick()) toggle(mc);
-		if (halting && mc.player != null) halting = !Travel.halt(mc);
+		if (halting && mc.player != null) halting = !Travel.halt(game);
 		long now = System.nanoTime() / 1_000_000;
 		Screen screen = mc.gui.screen();
 		boolean playing = mc.player != null && mc.level != null && mc.gameMode != null;
@@ -113,7 +115,7 @@ public final class Standalone {
 					Trace.begin();
 					Recording.beforeTick();
 				}
-				controller.tick(mc);
+				controller.tick(game);
 			}
 		} catch (Throwable error) {
 			BenchClient.LOGGER.error("El worker falló y queda desactivado hasta pulsar F8", error);
@@ -158,7 +160,7 @@ public final class Standalone {
 		// Un daño o una muerte de cuando estaba suelto no son del worker.
 		BenchClient.died = null;
 		BenchClient.hurtBy = -1;
-		controller = new OrchestratedController(file.orchestrator(), file.token(), state);
+		controller = new OrchestratedController(game, file.orchestrator(), file.token(), state);
 		if (file.record()) {
 			// La traza da el estado fino de cada tick.
 			Trace.enable(true);
@@ -166,15 +168,15 @@ public final class Standalone {
 			config.addProperty("orchestrator", file.orchestrator());
 			Recording.start(state.resolveSibling("grabaciones").resolve("grabacion-" + System.currentTimeMillis() + ".jsonl"), config);
 		}
-		controller.start(mc);
+		controller.start(game);
 	}
 
 	/** Al terminar el tick, para la grabación. */
 	void afterTick(Minecraft mc) {
 		if (controller == null || !Recording.on() || mc.player == null) return;
 		Trace.finish(mc.options.keyUp.isDown() || mc.options.keyDown.isDown() || mc.options.keyLeft.isDown()
-			|| mc.options.keyRight.isDown() || Travel.pathing());
-		Recording.afterTick(mc, controller);
+			|| mc.options.keyRight.isDown() || game.route().pathing());
+		Recording.afterTick(mc, game, controller);
 	}
 
 	private void toggle(Minecraft mc) {
@@ -195,7 +197,7 @@ public final class Standalone {
 		Trace.enable(false);
 		halting = true;
 		try {
-			stopping.stop(mc);
+			stopping.stop(game);
 		} catch (Throwable error) {
 			BenchClient.LOGGER.warn("No se pudo soltar todo", error);
 		}

@@ -29,10 +29,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.DeathScreen;
-import net.minecraft.client.multiplayer.ServerData;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.DoorBlock;
@@ -57,7 +53,7 @@ final class OrchestratedController implements Controller {
 	/** Desde dónde se entra a un sector ya bajado y en qué sentido se recorre. */
 	private record Side(double x, double z, int forward, boolean leftToRight) {}
 
-	private final Minecraft mc = Minecraft.getInstance();
+	private final Game mc;
 	private final Link link;
 	private final AssignedWork work;
 	private final Worker worker = new Worker();
@@ -110,13 +106,14 @@ final class OrchestratedController implements Controller {
 	private int initial;
 
 	/** La orden del runner: el token está en un archivo. */
-	OrchestratedController(JsonObject message) {
-		this(message.get("server").getAsString(), token(message.get("tokenFile").getAsString()),
+	OrchestratedController(Game mc, JsonObject message) {
+		this(mc, message.get("server").getAsString(), token(message.get("tokenFile").getAsString()),
 			Path.of(message.get("state").getAsString()));
 	}
 
 	/** El token solo vive en la conexión: no se registra ni se copia a ningún sitio. */
-	OrchestratedController(String server, String token, Path state) {
+	OrchestratedController(Game mc, String server, String token, Path state) {
+		this.mc = mc;
 		try {
 			Outbox outbox = new Outbox(state);
 			link = new Link(server, token, "0.1.0", outbox, System::nanoTime, Link.Timing.DEFAULT, BenchClient.LOGGER::warn);
@@ -143,7 +140,7 @@ final class OrchestratedController implements Controller {
 
 	/** Lo que necesita saber `ConsumeTask` para decidir. */
 	private Supplies.Status status() {
-		LocalPlayer player = mc.player;
+		Game.Body player = mc.player();
 		return new Supplies.Status(situation(), ConsumeTask.hasteTicks(player), this::blocksLeft, deposit != null && deposit.wants(),
 			player.getFoodData().getFoodLevel(), player.getHealth() < player.getMaxHealth());
 	}
@@ -175,25 +172,25 @@ final class OrchestratedController implements Controller {
 	}
 
 	@Override
-	public void start(Minecraft mc) {
+	public void start(Game mc) {
 		link.start();
 	}
 
 	@Override
-	public void tick(Minecraft mc) {
+	public void tick(Game mc) {
 		ticks++;
 		for (Link.Event event; (event = link.poll()) != null;) work.receive(event);
 		if (work.fatal() != null) throw new IllegalStateException("El orquestador rechaza este cliente: " + work.fatal());
-		LocalPlayer player = mc.player;
+		Game.Body player = mc.player();
 		if (work.takeReactivation()) reactivate();
-		if ((BenchClient.died != null || player.isDeadOrDying()) && !work.dead()) die(player);
-		BenchClient.died = null;
+		if ((mc.died() != null || player.isDeadOrDying()) && !work.dead()) die(player);
+		mc.forgetDeath();
 		if (player.isDeadOrDying()) {
 			Trace.state(Trace.Do.ESPERA_OTRO);
 			respawn(player);
 			return;
 		}
-		if (mc.gui.screen() instanceof DeathScreen) mc.gui.setScreen(null);
+		mc.closeDeathScreen();
 		// Una vez por segundo: el latido sale cada dos y contar las mochilas lee sus componentes.
 		if (ticks % 20 == 1) link.status(vitals(player).json());
 		watchServer();
@@ -250,8 +247,7 @@ final class OrchestratedController implements Controller {
 
 	/** Al pasar a otro servidor suelta una vez lo que estuviera haciendo; al volver, sigue solo. */
 	private void watchServer() {
-		ServerData current = mc.getCurrentServer();
-		boolean wrong = !ServerMatch.matches(work.server(), current == null ? null : current.ip);
+		boolean wrong = !ServerMatch.matches(work.server(), mc.serverAddress());
 		if (wrong && !elsewhere) {
 			BenchClient.LOGGER.warn("El proyecto es del servidor {}: aquí no se trabaja", work.server());
 			worker.halt();
@@ -263,14 +259,14 @@ final class OrchestratedController implements Controller {
 	}
 
 	/** Los avisos de pico y de depósito; los de pociones y comida salen de `ConsumeTask`. */
-	private void watchSupplies(LocalPlayer player) {
+	private void watchSupplies(Game.Body player) {
 		boolean without = Miner.exhausted(player) && (deposit == null || deposit.noSpare());
 		// Sin sector que excavar no se avisa, ni se da por resuelta la causa.
 		if ((!without || working != null && !working.verify()) && noPick.report(without)) alerts.add("no_pick");
 		if (storageFull.report(deposit != null && deposit.storageFull())) alerts.add("storage_full");
 	}
 
-	private Vitals vitals(LocalPlayer player) {
+	private Vitals vitals(Game.Body player) {
 		var pick = Miner.picks(player.getInventory()).stream().mapToDouble(PickChoice.Pick::durability).min();
 		return new Vitals(player.getBlockX(), player.getBlockY(), player.getBlockZ(), player.getHealth(),
 			player.getFoodData().getFoodLevel(), DepositTask.free(player), ConsumeTask.hasteTicks(player),
@@ -279,9 +275,9 @@ final class OrchestratedController implements Controller {
 	}
 
 	/** Anota dónde y de qué, suelta el sector y deja de trabajar. */
-	private void die(LocalPlayer player) {
+	private void die(Game.Body player) {
 		JsonObject death = new JsonObject();
-		death.addProperty("cause", BenchClient.died == null ? "desconocida" : BenchClient.died);
+		death.addProperty("cause", mc.died() == null ? "desconocida" : mc.died());
 		death.addProperty("x", player.getBlockX());
 		death.addProperty("y", player.getBlockY());
 		death.addProperty("z", player.getBlockZ());
@@ -299,7 +295,7 @@ final class OrchestratedController implements Controller {
 		deathNote.add("died", death);
 	}
 
-	private void respawn(LocalPlayer player) {
+	private void respawn(Game.Body player) {
 		worker.halt();
 		Walker.stop(mc);
 		Travel.halt(mc);
@@ -349,7 +345,7 @@ final class OrchestratedController implements Controller {
 			head = new BlockPos(Math.clamp(first.getX(), project.minX(), project.maxX()), first.getY() + 1,
 				Math.clamp(first.getZ(), project.minZ(), project.maxZ()));
 		}
-		ramp = new RampTask(mc, steps, head, given.verify(), () -> pace.allow(work.maxBlocksPerSecond(), System.nanoTime()));
+		ramp = new RampTask(mc, steps, head, given.verify(), () -> pace.allow(work.maxBlocksPerSecond(), mc.nanoTime()));
 		ramp.wantsStone(() -> !flag("stoneReached"));
 		AssignedWork.Box r = given.box();
 		Recording.zones(true, List.of(new int[] {r.minX(), r.minY(), r.minZ(), r.maxX(), r.maxY(), r.maxZ()}));
@@ -369,7 +365,7 @@ final class OrchestratedController implements Controller {
 		Area area = new Area(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ());
 		Area team = new Area(project.minX(), project.minY(), project.minZ(), project.maxX(), project.maxY(), project.maxZ());
 
-		LocalPlayer player = mc.player;
+		Game.Body player = mc.player();
 		boolean inside = player.getX() >= area.minX() && player.getX() < area.maxX() + 1
 			&& player.getZ() >= area.minZ() && player.getZ() < area.maxZ() + 1;
 		boolean above = player.getY() > area.maxY() + 0.5;
@@ -409,7 +405,7 @@ final class OrchestratedController implements Controller {
 		if (Decisions.on()) noteEntry(area, side, walked, seen, above, dig, drop);
 		LanePlan.Slice slice = LanePlan.single(area, LANE_WIDTH, side == null ? 1 : side.forward, side == null || side.leftToRight);
 		lanes = new LaneController(area, List.of(slice), team, 1, 0, index -> {}, index -> {}, index -> {});
-		lanes.assigned(given.verify(), () -> pace.allow(work.maxBlocksPerSecond(), System.nanoTime()));
+		lanes.assigned(given.verify(), () -> pace.allow(work.maxBlocksPerSecond(), mc.nanoTime()));
 		lanes.wantsStone(() -> !flag("stoneReached"));
 		working = given;
 		if (!given.verify() && repairWalls()) lanes.walls(new Walls(cube(b), cube(project), openings()));
@@ -438,7 +434,7 @@ final class OrchestratedController implements Controller {
 
 	/** Para la grabación: por dónde se entra al sector; sin lado, por el pozo o dejándose caer. */
 	private void noteEntry(Area area, Side chosen, Map<Side, Boolean> walked, Flood.Result seen, boolean above, boolean dig, boolean drop) {
-		LocalPlayer player = mc.player;
+		Game.Body player = mc.player();
 		Decisions.Builder decision = Decisions.of("carril", "lado-andando-y-cercano@1").slot("entrada")
 			.from(player.getX(), player.getY(), player.getZ()).en("arriba", above).en("pozo", dig).en("caida", drop)
 			.en("sector", new int[] {area.minX(), area.minY(), area.minZ(), area.maxX(), area.maxY(), area.maxZ()});
@@ -515,7 +511,7 @@ final class OrchestratedController implements Controller {
 	 * desde más arriba se supone que sí.
 	 */
 	private boolean walkable(AssignedWork.Box project, Area area, LanePlan.Slice pit) {
-		LocalPlayer player = mc.player;
+		Game.Body player = mc.player();
 		int level = area.maxY() + 1;
 		if (Mth.floor(player.getY() + 0.01) != level) return true;
 		int goalX = Mth.floor(pit.entryX());
@@ -530,18 +526,18 @@ final class OrchestratedController implements Controller {
 
 	/** Se llega andando, subiendo o bajando; si no se puede saber, se supone que sí. */
 	private boolean onFoot(double x, int level, double z) {
-		Flood.Result found = walk != null && System.nanoTime() - walked < SCAN_NANOS ? walk : scan();
+		Flood.Result found = walk != null && mc.nanoTime() - walked < SCAN_NANOS ? walk : scan();
 		return reach(found, x, level, z) != Flood.Reach.NO;
 	}
 
 	private Flood.Result scan() {
-		LocalPlayer player = mc.player;
-		walked = System.nanoTime();
+		Game.Body player = mc.player();
+		walked = mc.nanoTime();
 		Walls.Cube around = around(player);
 		return walk = Flood.from(player.getBlockX(), Mth.floor(player.getY() + 0.01), player.getBlockZ(), SCAN_CELLS, new Flood.Terrain() {
 			@Override
 			public boolean loaded(int x, int z) {
-				return mc.level.hasChunkAt(new BlockPos(x, player.getBlockY(), z));
+				return mc.level().hasChunkAt(new BlockPos(x, player.getBlockY(), z));
 			}
 
 			@Override
@@ -554,7 +550,7 @@ final class OrchestratedController implements Controller {
 	}
 
 	/** Proyecto, rampa, cofres y jugador, con margen. Solo cuentan X y Z. */
-	private Walls.Cube around(LocalPlayer player) {
+	private Walls.Cube around(Game.Body player) {
 		AssignedWork.Box project = work.projectBox();
 		List<BlockPos> points = new ArrayList<>(rampSteps());
 		points.add(new BlockPos(project.minX(), 0, project.minZ()));
@@ -595,18 +591,18 @@ final class OrchestratedController implements Controller {
 
 	private boolean standable(double x, int floor, double z) {
 		BlockPos feet = BlockPos.containing(x, floor, z);
-		return mc.level.hasChunkAt(feet) && solid(feet.below()) && !solid(feet) && !solid(feet.above());
+		return mc.level().hasChunkAt(feet) && solid(feet.below()) && !solid(feet) && !solid(feet.above());
 	}
 
 	/** Una puerta de madera o de valla cerrada también se cruza: Baritone la abre. */
 	private boolean passable(BlockPos pos) {
-		BlockState state = mc.level.getBlockState(pos);
+		BlockState state = mc.level().getBlockState(pos);
 		return state.getBlock() instanceof DoorBlock door && door.type().canOpenByHand() || state.getBlock() instanceof FenceGateBlock
 			|| !solid(pos);
 	}
 
 	private boolean solid(BlockPos pos) {
-		return !mc.level.getBlockState(pos).getCollisionShape(mc.level, pos).isEmpty();
+		return !mc.level().getBlockState(pos).getCollisionShape(mc.level().blocks(), pos).isEmpty();
 	}
 
 	/**
@@ -710,7 +706,7 @@ final class OrchestratedController implements Controller {
 	}
 
 	@Override
-	public String activity(Minecraft mc) {
+	public String activity(Game mc) {
 		if (mine != null && worker.current() == mine) return mine.activity();
 		if (ramp != null && worker.current() == ramp) return ramp.activity();
 		if (deposit != null && worker.current() == deposit) return "deposito";
@@ -740,19 +736,19 @@ final class OrchestratedController implements Controller {
 		deathNote = null;
 		if (safe != null) tick.add("safety", safe);
 		// El banco juzga la reacción y las roturas con el reloj del servidor.
-		if (safe != null || safety.retreating()) tick.addProperty("ms", System.currentTimeMillis());
+		if (safe != null || safety.retreating()) tick.addProperty("ms", mc.millis());
 		if (!consume.active()) return;
 		// El banco juzga con la hora de las roturas del servidor: hace falta el mismo reloj.
-		tick.addProperty("ms", System.currentTimeMillis());
-		tick.addProperty("food", mc.player.getFoodData().getFoodLevel());
-		tick.addProperty("health", mc.player.getHealth());
+		tick.addProperty("ms", mc.millis());
+		tick.addProperty("food", mc.player().getFoodData().getFoodLevel());
+		tick.addProperty("health", mc.player().getHealth());
 		JsonObject consumed = consume.takeNote();
 		if (consumed != null) tick.add("consume", consumed);
 	}
 
 	/** Solo con un sector asignado para excavar: en un repaso no hay nada que picar. */
 	@Override
-	public Boolean reach(Minecraft mc) {
+	public Boolean reach(Game mc) {
 		return lanes != null && working != null && !working.verify() ? lanes.reach(mc) : null;
 	}
 
@@ -762,9 +758,9 @@ final class OrchestratedController implements Controller {
 	}
 
 	@Override
-	public void stop(Minecraft mc) {
+	public void stop(Game mc) {
 		// Al soltar por una desconexión ya no hay jugador: solo quedan las teclas.
-		if (mc.player == null || mc.gameMode == null) Walker.stop(mc);
+		if (mc.player() == null || mc.gameMode() == null) Walker.stop(mc);
 		else {
 			if (lanes != null) lanes.stop(mc);
 			consume.release();
