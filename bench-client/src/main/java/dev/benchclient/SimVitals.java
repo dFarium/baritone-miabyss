@@ -189,10 +189,11 @@ final class SimVitals {
 	}
 
 	/** Las cajas que impiden poner un bloque: la propia y las de los demás, ahora o como las ve el cliente. */
-	List<Box> bodies(double x, double y, double z, boolean client) {
+	List<Box> bodies(double x, double y, double z, boolean client, List<Game.Other> others) {
 		long at = client ? seenTick() : game.tick();
 		List<Box> found = new ArrayList<>();
 		found.add(box(x, y, z));
+		for (Game.Other other : others) found.add(box(other.position().x, other.position().y, other.position().z));
 		for (Intruder i : intruders) if (at >= i.from && at < i.until) found.add(box(i.x, i.y, i.z));
 		return found;
 	}
@@ -220,25 +221,10 @@ final class SimVitals {
 		up.send(game.tick(), use::release);
 	}
 
-	/** La tecla de soltar el montón entero. */
-	void toss(int slot, float yaw, float pitch, long seed) {
-		ItemStack stack = inventory.getItem(slot);
-		if (stack.isEmpty()) return;
-		String kind = stack.typeHolder().getRegisteredName();
-		int count = stack.getCount();
-		inventory.setItem(slot, ItemStack.EMPTY);
-		Player player = game.engine();
-		var start = new dev.benchclient.simgame.body.Thrown(seed ^ game.tick()).toss(player.x, player.y, player.z, yaw, pitch);
-		up.send(game.tick(), () -> game.drop(kind, count, start));
-	}
-
-	/** Pulsar un bloque que reacciona en vez de poner. False si no reacciona. */
+	/** Pulsar una puerta. False si no lo es; los contenedores los lleva {@link SimStorage}. */
 	boolean use(BlockPos pos, BlockState clicked, int number) {
 		Doors.Toggle toggle = Doors.use(clicked);
-		if (toggle == null) {
-			if (clicked.hasBlockEntity()) throw SimGame.missing("contenedores");
-			return false;
-		}
+		if (toggle == null) return false;
 		BlockPos other = pos.above(toggle.dy());
 		game.predict(pos, toggle.clicked(), number);
 		game.predict(other, toggle.other(), number);
@@ -357,16 +343,18 @@ final class SimVitals {
 
 	private void finish() {
 		int slot = use.slot();
-		ItemStack held = inventory.getItem(slot).copy();
+		Inventory server = game.held();
+		ItemStack held = server.getItem(slot).copy();
 		if (!held.has(DataComponents.CONSUMABLE)) return;
 		Effects drunk = new Effects();
 		ItemStack rest = Consumption.finish(held, hunger, drunk);
 		drunk.all().forEach((id, e) -> effects.apply(id, e.amplifier(), e.ticks()));
 		boolean potion = held.has(DataComponents.POTION_CONTENTS);
 		game.counts.merge(potion ? "bebidas" : "comidas", 1, Integer::sum);
+		// Se gasta en el inventario del servidor; al cliente le llega por los contenedores.
+		if (potion) server.setItem(slot, rest);
+		else server.getItem(slot).shrink(1);
 		down.send(game.tick(), () -> {
-			if (potion) inventory.setItem(slot, rest);
-			else inventory.getItem(slot).shrink(1);
 			drunk.all().forEach((id, e) -> seen.apply(id, e.amplifier(), e.ticks()));
 			using = false;
 		});

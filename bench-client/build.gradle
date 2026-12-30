@@ -75,6 +75,12 @@ tasks.register('simSector', JavaExec) {
 	systemProperty 'traza', findProperty('traza') ?: 'false'
 }
 
+tasks.register('simDeposito', JavaExec) {
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = 'dev.benchclient.DepositSim'
+	args = [findProperty('corrida') ?: '', findProperty('worker')].findAll { it != null }
+}
+
 tasks.register('simValida', JavaExec) {
 	classpath = sourceSets.main.runtimeClasspath
 	mainClass = 'dev.benchclient.sim.tool.Validate'
