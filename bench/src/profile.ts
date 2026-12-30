@@ -1,11 +1,13 @@
 // En qué se le va el tiempo al worker, a partir de la traza de docs/19-traza.md. Sin lectura de archivos.
+import { batchesOf, choicesOf, elections, type Batch, type Elections, type Made } from "./choices.ts";
 import type { ClientTick, ServerEvent } from "./metrics.ts";
 import type { AssignmentRow } from "./orchestrated.ts";
+import { summarize, tasksOf, type Rates, type Task, type Tasks } from "./tasks.ts";
 
 export const GROUPS = {
-  "Minar": ["mina-piedra", "mina-mineral", "mina-pausa"],
-  "Moverse": ["mueve-carril", "mueve-baja", "mueve-sector", "mueve-deposito", "mueve-cuarto"],
-  "Objetos": ["objeto-camino", "objeto-espera"],
+  "Minar": ["mina-piedra", "mina-mineral", "mina-servidor", "mina-ritmo", "mina-busca"],
+  "Moverse": ["mueve-carril", "mueve-baja", "mueve-sector", "mueve-vuelta", "mueve-deposito", "mueve-cofres", "mueve-cuarto"],
+  "Objetos": ["objeto-camino", "objeto-espera", "objeto-final-camino", "objeto-final-espera"],
   "Paredes": ["pared-busca", "pared-camino", "pared-mina", "pared-parcha", "pared-recoge", "pared-espera"],
   "Depósito": ["depo-cofre", "depo-mesa", "depo-lava", "depo-mochila", "depo-picos", "depo-comida", "depo-pociones", "depo-cola"],
   "Consumir": ["come", "bebe"],
@@ -49,7 +51,7 @@ export function windowSteps(ticks: readonly ClientTick[]): Step[] {
   });
 }
 
-interface StateSum { seconds: number; walk: number; still: number; distance: number; samples: number; reach: number }
+interface StateSum { seconds: number; walk: number; still: number; distance: number; samples: number; reach: number; stillSamples: number; stillReach: number }
 
 export interface Stretch { readonly run: string; readonly worker: string; readonly state: string; readonly start: number; readonly seconds: number;
   readonly pos: readonly [number, number, number] | null }
@@ -96,6 +98,10 @@ export interface Profile {
   /** Si algún tick trae `walk`; sin él no hay viaje aprovechable ni minado caminando. */
   readonly walkKnown: boolean;
   readonly travel: readonly { readonly state: string; readonly seconds: number; readonly samples: number; readonly reachPercent: number | null }[];
+  /** Parado y con muestras de `reach`: lo que se podría picar sin moverse. */
+  readonly standing: readonly { readonly state: string; readonly seconds: number; readonly samples: number; readonly reachPercent: number }[];
+  readonly elections: Elections;
+  readonly tasks: Tasks;
   readonly mining: readonly { readonly state: string; readonly walking: number; readonly still: number }[];
   readonly distance: readonly { readonly state: string; readonly blocks: number }[];
   readonly longest: readonly Stretch[];
@@ -108,6 +114,10 @@ export function profile(runs: readonly RunInput[]): Profile {
   const warnings: string[] = [];
   const workers: WorkerProfile[] = [];
   const stretches: Stretch[] = [];
+  const made: Made[] = [];
+  const batches: Batch[] = [];
+  const tasks: Task[] = [];
+  const rates: Rates = { stoneSeconds: 0, stoneBlocks: 0, oreSeconds: 0, oreBlocks: 0 };
   const groupOf = new Map<string, string>();
   const unknown = new Map<string, number>();
   let walkKnown = false, reachTrue = false, reachFalse = false, oldTicks = 0;
@@ -123,6 +133,10 @@ export function profile(runs: readonly RunInput[]): Profile {
         warnings.push(`${run.name}: ${name} no tiene ningún tick con asignación; no cuenta`);
         continue;
       }
+      const own = choicesOf(run.name, name, origin, steps);
+      made.push(...own);
+      batches.push(...batchesOf(own));
+      tasks.push(...tasksOf(run.name, name, origin, steps, run.events, rates));
       const states = new Map<string, StateSum>();
       let seconds = 0, waiting = 0, gapSeconds = 0, gaps = 0;
       let open = null as { state: string; start: number; seconds: number; pos: Stretch["pos"] } | null;
@@ -150,7 +164,7 @@ export function profile(runs: readonly RunInput[]): Profile {
         }
         groupOf.set(state, group);
         let sum = states.get(state);
-        if (!sum) states.set(state, sum = { seconds: 0, walk: 0, still: 0, distance: 0, samples: 0, reach: 0 });
+        if (!sum) states.set(state, sum = { seconds: 0, walk: 0, still: 0, distance: 0, samples: 0, reach: 0, stillSamples: 0, stillReach: 0 });
         sum.seconds += step.seconds;
         sum.distance += step.moved;
         seconds += step.seconds;
@@ -158,12 +172,17 @@ export function profile(runs: readonly RunInput[]): Profile {
         if (tick.walk) {
           walkKnown = true;
           sum.walk += step.seconds;
-          // Las muestras de `reach` solo interesan mientras viaja.
           if (tick.reach !== undefined) {
             sum.samples++;
             if (tick.reach) sum.reach++;
           }
-        } else sum.still += step.seconds;
+        } else {
+          sum.still += step.seconds;
+          if (tick.reach !== undefined) {
+            sum.stillSamples++;
+            if (tick.reach) sum.stillReach++;
+          }
+        }
         if (tick.reach === true) reachTrue = true;
         if (tick.reach === false) reachFalse = true;
         if (open?.state !== state) {
@@ -228,6 +247,12 @@ export function profile(runs: readonly RunInput[]): Profile {
       const samples = total(state, (s) => s.samples);
       return { state, seconds: perWorker(state, (s) => s.walk), samples, reachPercent: samples ? 100 * total(state, (s) => s.reach) / samples : null };
     }).sort((a, b) => b.seconds - a.seconds),
+    standing: states.filter((s) => total(s, (x) => x.stillSamples) > 0).map((state) => {
+      const samples = total(state, (s) => s.stillSamples);
+      return { state, seconds: perWorker(state, (s) => s.still), samples, reachPercent: 100 * total(state, (s) => s.stillReach) / samples };
+    }).sort((a, b) => b.seconds * b.reachPercent - a.seconds * a.reachPercent),
+    elections: elections(made, batches),
+    tasks: summarize(tasks, rates),
     mining: states.filter((s) => s.startsWith("mina-"))
       .map((state) => ({ state, walking: perWorker(state, (s) => s.walk), still: perWorker(state, (s) => s.still) })),
     distance: states.map((state) => ({ state, blocks: perWorker(state, (s) => s.distance) }))
@@ -268,9 +293,15 @@ export function render(p: Profile): string {
       return [r.state === null ? `**${r.group}**` : "", r.state === null ? "" : `\`${r.state}\``, num(r.seconds.mean),
         `${num(r.seconds.min)}–${num(r.seconds.max)}`, num(r.percent), num(r.percentNoWait), num(r.perSector), num(r.per1000)];
     })),
+    "## Tareas: cuánto cuesta cada una",
+    ...renderTasks(p),
     "## 2. Viaje aprovechable (`walk` sin `mina-*`)",
     !p.walkKnown ? noWalk : table(["Estado", "s por worker", "muestras", "% `reach: true`", "s con alcance (estimado)"], p.travel.map((t) =>
       [`\`${t.state}\``, num(t.seconds), String(t.samples), num(t.reachPercent), num(t.reachPercent === null ? null : t.seconds * t.reachPercent / 100)])),
+    "### Parado con algo al alcance",
+    p.standing.length === 0 ? "No disponible: ningún tick parado trae `reach`."
+      : table(["Estado", "s parado por worker", "muestras", "% `reach: true`", "s con alcance (estimado)"], p.standing.map((t) =>
+        [`\`${t.state}\``, num(t.seconds), String(t.samples), num(t.reachPercent), num(t.seconds * t.reachPercent / 100)])),
     "## 3. Minado caminando y parado (s por worker)",
     !p.walkKnown || p.mining.length === 0 ? noWalk : table(["Estado", "caminando", "parado"], p.mining.map((m) => [`\`${m.state}\``, num(m.walking), num(m.still)])),
     "## 4. Distancia recorrida (bloques por worker)",
@@ -285,5 +316,52 @@ export function render(p: Profile): string {
     table(["Estado", "s por worker", "s/sector", "cota bloques/s", "cota de mejora %"], p.priorities.map((x) =>
       [`\`${x.state}\``, num(x.seconds), num(x.perSector), num(x.ceiling, 2),
         num(x.ceiling !== null && p.blocksPerSecond ? 100 * (x.ceiling / p.blocksPerSecond - 1) : null)])),
+    "## 7. Elecciones",
+    ...renderElections(p),
   ].join("\n\n") + "\n";
+}
+
+const point = (p: readonly number[]): string => p.map((v) => Math.floor(v)).join(" ");
+
+function renderTasks({ tasks: t, runs }: Profile): string[] {
+  if (t.summary.length === 0) return ["No disponible: ningún tick trae `do`."];
+  return [
+    `Totales de todos los workers. Vara de medir: un bloque de piedra cuesta ${num(t.secondsPerStone, 3)} s de \`mina-piedra\` y un mineral de dentro `
+      + `del sector ${num(t.secondsPerOre, 3)} s de \`mina-mineral\`. Son solo los ticks golpeando, sin pausas, así que los «bloques de piedra» `
+      + "equivalentes son lo máximo que se habría picado en ese tiempo.",
+    table(["Tarea", "cuántas", "media s", "mediana s", "peor s", "unidades", "s/unidad", "sin provecho", "caminando %", "actuando %", "parado %",
+      "≈ piedra por tarea", "≈ piedra por unidad"], t.summary.map((s) => [s.kind, String(s.count), num(s.mean), num(s.median), num(s.max),
+      s.units === null ? "—" : String(s.units), num(s.perUnit, 2),
+      s.wasted === null ? "—" : `${s.wasted.count} (${num(s.wasted.seconds)} s)`,
+      num(s.walkingPercent), num(s.actingPercent), num(s.idlePercent), num(s.stonePerTask, 0), num(s.stonePerUnit)])),
+    "Unidades: minerales sacados y huecos tapados (pared), objetos recogidos, montones entregados o guardados (depósito y mochila), "
+      + "bloques (excavar). «Sin provecho» son tareas con 0 unidades: no entran en s/unidad.",
+    "### Las 10 más caras por unidad de cada tipo",
+    table(["Tarea", "Worker", ...(runs.length > 1 ? ["Corrida"] : []), "segundo", "lugar", "duración s", "unidades", "s/unidad"], t.worst.map((w) =>
+      [w.kind, w.worker, ...(runs.length > 1 ? [w.run] : []), num(w.second), w.pos ? point(w.pos) : "—", num(w.seconds),
+        w.units === null ? "—" : String(w.units), num(w.units ? w.seconds / w.units : null, 2)])),
+  ];
+}
+
+function renderElections({ elections: e, runs }: Profile): string[] {
+  if (e.types.length === 0) return ["No disponible: ningún tick trae `choice`."];
+  return [
+    "Totales de todos los workers, no medias. La distancia es en línea recta desde los pies al centro del bloque: el más cercano así no "
+      + "siempre es el mejor (paredes, desniveles). Señala dónde mirar, no es un veredicto.",
+    table(["Tipo", "elecciones", "% no al más cercano", "bloques de más (media de esas)", "caminado (media)", "en recta (media)", "llegó"],
+      e.types.map((t) => [`\`${t.of}\``, String(t.count), num(t.notNearestPercent), num(t.extraMean), num(t.walkedMean), num(t.straightMean),
+        String(t.arrived)])),
+    "«Caminado» y «en recta» van desde la elección hasta llegar al alcance del destino o, si no llega, hasta la siguiente elección del mismo tipo.",
+    "### Orden de cada tanda",
+    "Aproximado: el orden corto (vecino más próximo y 2-opt, en línea recta) conoce desde el inicio puntos que aparecieron a mitad de la tanda, "
+      + "ignora paredes y el orden real se suma de destino a destino, no por donde caminó.",
+    e.batches.length === 0 ? "Ninguna tanda con dos destinos o más."
+      : table(["Tipo", "tandas", "puntos", "orden real (bloques)", "orden corto (bloques)", "de más", "% de más"], e.batches.map((b) =>
+        [`\`${b.of}\``, String(b.batches), String(b.points), num(b.real), num(b.short), num(b.real - b.short),
+          num(b.short > 0 ? 100 * (b.real / b.short - 1) : null)])),
+    "### Las 10 elecciones con más bloques de más",
+    e.worst.length === 0 ? "Todas fueron al más cercano."
+      : table(["Tipo", "Worker", ...(runs.length > 1 ? ["Corrida"] : []), "segundo", "posición", "elegido", "más cercano", "de más"], e.worst.map((w) =>
+        [`\`${w.of}\``, w.worker, ...(runs.length > 1 ? [w.run] : []), num(w.second), point(w.pos), point(w.to), point(w.nearest), num(w.extra)])),
+  ];
 }

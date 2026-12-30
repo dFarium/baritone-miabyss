@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ClientTick, ServerEvent } from "../src/metrics.ts";
+import { batchesOf, choicesOf, shortOrder, type Choice, type Point } from "../src/choices.ts";
+import { tasksOf } from "../src/tasks.ts";
 import type { AssignmentRow } from "../src/orchestrated.ts";
 import { across, profile, render, windowSteps, type RunInput } from "../src/profile.ts";
 
@@ -95,4 +97,117 @@ test("una corrida antigua usa activity en «sin detalle» y lo dice", () => {
   const text = render(p);
   assert.match(text, /corrida antigua/);
   assert.match(text, /No disponible/);
+});
+
+const choose = (of: Choice["of"], to: Point, ...others: Point[]): Choice => ({ of, to, n: others.length + 1, all: [to, ...others] });
+
+test("parado con algo al alcance: estados sin walk, aparte del viaje", () => {
+  const p = profile([run({ W1: [idle(0), tick(100, { do: "mina-busca", reach: true }), tick(200, { do: "mina-busca", reach: false })] })]);
+  assert.deepEqual(p.travel, []);
+  near(p.standing[0]!.seconds, 0.2);
+  near(p.standing[0]!.reachPercent, 50);
+});
+
+test("elección: bloques de más, y caminado frente a recta hasta llegar", () => {
+  // Desde el centro de un bloque: elige el de 10 habiendo uno a 2, y rodea para llegar.
+  const at = (x: number, z: number): Point => [x + 0.5, 0.5, z + 0.5];
+  const steps = windowSteps([
+    tick(0, { pos: at(0, 0), choice: choose("objeto", [10.5, 0.5, 0.5], [2.5, 0.5, 0.5]) }),
+    tick(100, { pos: at(0, 4) }),
+    tick(200, { pos: at(10, 4) }),
+    tick(300, { pos: at(10, 0) }),
+    tick(400, { pos: at(10, 3) }),
+  ]).map((s, i, all) => ({ ...s, moved: i ? Math.hypot(s.tick.pos![0] - all[i - 1]!.tick.pos![0], s.tick.pos![2] - all[i - 1]!.tick.pos![2]) : 0 }));
+  const [made] = choicesOf("r", "W1", 0, steps);
+  near(made!.extra, 8);
+  assert.deepEqual(made!.nearest, [2.5, 0.5, 0.5]);
+  near(made!.walked, 18);
+  near(made!.straight, 10);
+  assert.ok(made!.arrived);
+});
+
+test("elección sin llegar: corta en la siguiente del mismo tipo, y el empate no cuenta", () => {
+  const p = profile([run({ W1: [
+    tick(0, { pos: [0.5, 0.5, 0.5], choice: choose("pared", [20, 0, 0], [-20, 0, 0]) }),
+    tick(100, { pos: [3.5, 0.5, 0.5], choice: choose("objeto", [3, 0, 0]) }),
+    tick(200, { pos: [5.5, 0.5, 0.5], choice: choose("pared", [20, 0, 0]) }),
+    tick(300, { pos: [7.5, 0.5, 0.5] }),
+  ] })]);
+  const wall = p.elections.types.find((t) => t.of === "pared")!;
+  assert.equal(wall.count, 2);
+  near(wall.notNearestPercent, 0);
+  assert.equal(wall.extraMean, null);
+  near(wall.walkedMean, (5 + 2) / 2);
+  assert.equal(wall.arrived, 0);
+});
+
+test("orden de la tanda: frente al corto desde el mismo inicio, separando asignaciones y sin cofres", () => {
+  const start: Point = [0.5, 0.5, 0.5];
+  const pick = (ms: number, x: number, assignment = 1, of: Choice["of"] = "parche") =>
+    tick(ms, { pos: start, assignment, choice: choose(of, [x, 0, 0]) });
+  const made = choicesOf("r", "W1", 0, windowSteps([pick(0, 10), pick(1, 2), pick(2, 6), pick(3, 4, 2), pick(4, 1, 2, "cofre"), pick(5, 9, 2, "cofre")]));
+  const batches = batchesOf(made);
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0]!.points, 3);
+  near(batches[0]!.real, 10 + 8 + 4);
+  near(batches[0]!.short, 10);
+});
+
+test("2-opt acorta lo que deja el vecino más próximo", () => {
+  // Desde 0: el más próximo va a 1, -1.5 y 4 (9 bloques); empezando por -1.5 son 7.
+  const order = shortOrder([0, 0, 0], [[1, 0, 0], [-1.5, 0, 0], [4, 0, 0]]);
+  assert.deepEqual(order.map((p) => p[0]), [-1.5, 1, 4]);
+});
+
+test("el informe trae las elecciones y las peores", () => {
+  const p = profile([run({ W1: [idle(0), tick(100, { do: "pared-camino", choice: choose("pared", [9, 0, 0], [1, 0, 0]) })] })]);
+  assert.equal(p.elections.worst[0]!.worker, "W1");
+  assert.match(render(p), /## 7\. Elecciones[\s\S]*9 0 0 \| 1 0 0/);
+});
+
+const event = (type: string, ms: number, extra: Partial<ServerEvent> = {}): ServerEvent =>
+  ({ type, pos: [0, 0, 0], player: "W1", tNanos: ms * 1e6, ...extra });
+const rates = () => ({ stoneSeconds: 0, stoneBlocks: 0, oreSeconds: 0, oreBlocks: 0 });
+/** Un tick cada 500 ms, uno por estado. */
+const timeline = (...states: (string | [string, Partial<ClientTick>])[]) => windowSteps([idle(0),
+  ...states.map((s, i) => (typeof s === "string" ? tick(500 * (i + 1), { do: s }) : tick(500 * (i + 1), { do: s[0], ...s[1] })))]);
+
+test("pared: del primer al último pared-* del sector, con minerales y huecos como unidades", () => {
+  const steps = timeline("mina-piedra", ["pared-camino", { walk: true }], "pared-mina", "mina-busca", "pared-parcha", "mina-piedra");
+  const all = tasksOf("r", "W1", 0, steps, [
+    event("break", 400, { state: "minecraft:stone" }),
+    event("break", 1400, { state: "minecraft:coal_ore" }),
+    event("place", 2400, { state: "minecraft:stone" }),
+    event("break", 2900, { state: "minecraft:stone" }),
+  ], rates());
+  const wall = all.find((t) => t.kind === "pared")!;
+  near(wall.seconds, 2);
+  assert.equal(wall.units, 2);
+  near(wall.walking, 0.5);
+  near(wall.acting, 1);
+  near(wall.idle, 0.5);
+  assert.deepEqual(all.filter((t) => t.kind === "excavar").map((t) => t.units), [1, 1]);
+});
+
+test("depósito: de mueve-deposito al fin de mueve-vuelta, con los montones de las notas", () => {
+  const steps = timeline("mina-piedra", "mueve-deposito", ["depo-cofre", { deposit: { stacks: 3 } }], "mueve-cofres",
+    ["depo-mochila", { deposit: { packed: 2 } }], "mueve-vuelta", "mueve-vuelta", "mina-piedra", ["depo-mochila", { deposit: { packed: 1 } }]);
+  const all = tasksOf("r", "W1", 0, steps, [], rates());
+  assert.deepEqual(all.map((t) => [t.kind, t.units]), [["excavar", 0], ["depósito", 5], ["excavar", 0], ["mochila", 1]]);
+  near(all[1]!.seconds, 3);
+});
+
+test("se unen los tramos separados por menos de 1 s, y lo que no sacó nada va aparte", () => {
+  const ticks = [idle(0), tick(500, { do: "objeto-camino" }), tick(900, { do: "mina-piedra" }), tick(1400, { do: "objeto-espera" }),
+    tick(1900, { do: "mina-piedra" }), tick(2400, { do: "mina-piedra" }), tick(2900, { do: "objeto-camino" })];
+  const p = profile([run({ W1: ticks }, { events: [event("pickup", 1300, { amount: 4 }), event("break", 2300, { state: "minecraft:stone" })] })]);
+  const objects = p.tasks.summary.find((s) => s.kind === "objetos")!;
+  assert.equal(objects.count, 2);
+  assert.equal(objects.units, 4);
+  near(objects.perUnit, 1.4 / 4);
+  assert.deepEqual([objects.wasted!.count, objects.wasted!.seconds], [1, 0.5]);
+  // Un bloque de piedra en 1 s de mina-piedra.
+  near(p.tasks.secondsPerStone, 1.4);
+  near(objects.stonePerUnit, 0.35 / 1.4);
+  assert.match(render(p), /## Tareas: cuánto cuesta cada una/);
 });

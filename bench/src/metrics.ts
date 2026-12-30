@@ -1,4 +1,5 @@
 import { ackLatency, findFlickers, spread, type ProbeEvent, type Spread } from "./analyze.ts";
+import type { Choice } from "./choices.ts";
 import { percentile } from "./stats.ts";
 import { volume, type Box } from "./terrain.ts";
 
@@ -35,6 +36,8 @@ export interface ClientTick {
   readonly goal?: readonly [number, number, number];
   readonly item?: string;
   readonly reach?: boolean;
+  /** Solo en el tick en que elige un destino nuevo. */
+  readonly choice?: Choice;
   readonly yaw?: number;
   readonly pitch?: number;
 }
