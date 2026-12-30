@@ -6,6 +6,39 @@ Acordado con el usuario el 2026-12-29. Diseño; sin programar. Se apoya en la [g
 
 Comparar heurísticas (orden de objetos, paredes, carriles, reparto) sobre muchos mapas, solo con la CPU, y llevar al juego únicamente la mejor.
 
+## Cómo es (aprobado por el usuario, 2026-12-29)
+
+**Simula el mundo, no al worker.** El código que decide es el mismo del mod, detrás de una interfaz «qué veo / qué hago» con dos implementaciones: Minecraft y el simulador. En Java. Hoy solo una parte está separada (`core/`): carriles, recogida y depósito aún usan clases del juego, y separarlos por piezas es el trabajo más grande.
+
+**Tick a tick, sin reloj real.** Cada tick representa 50 ms, pero se calcula el siguiente en cuanto acaba el anterior. Nada del código compartido puede mirar el reloj del PC ni dormir: solo cuenta ticks. Misma semilla y mismo código, mismo resultado exacto.
+
+| Regla | Cómo | Precisión esperada |
+|---|---|---|
+| Movimiento | Fórmulas del juego: aceleración, roce, correr, choques | Alta |
+| Minado | Dureza, pico, Eficiencia, Haste, una rotura por tick | Alta |
+| Objetos | Caída, espera de 10 ticks, alcance, fusión | Media: rebotan al azar |
+| Lag | Lo enviado y lo recibido llegan tarde, con el RTT grabado | Alta en lo normal, media en picos |
+| Rechazos | Con la frecuencia grabada | Media |
+| Hambre y pociones | Gasto por rotura y distancia, tiempo de uso | Alta |
+| Depósito, lava y colas | Tiempo medido de cada paso, un worker por sitio | Media |
+| Varios workers | En el mismo mundo, por turnos dentro del tick | Alta |
+| Viajes con Baritone | Ruta corta a la velocidad medida | Media |
+| Mobs | Fuera al principio | — |
+
+Una regla solo entra si puede cambiar qué heurística gana.
+
+### Metas de velocidad (cálculo, sin medir)
+
+Una corrida de 5 minutos son 6.000 ticks.
+
+| Meta | Ticks/s por hilo | 100.000 mapas en 16 hilos |
+|---|---|---|
+| 5 s por corrida (pedido del usuario) | 1.200 | 8,7 h |
+| 0,5 s | 12.000 | 52 min |
+| 0,1 s | 60.000 | 10 min |
+
+La primera es el mínimo; la tercera hace cómodas las tandas grandes. Con varios workers cuesta más. Si no alcanza, antes de simplificar reglas se mide qué gasta (se espera que sean los rayos y las búsquedas de bloques). Saltar tramos sin decisiones queda como último recurso y se valida contra el tick a tick.
+
 ## Vetas por posición (opción A, elegida por el usuario)
 
 Hoy Orey sortea en cada rotura, cerca de un 3 %, y la veta reemplaza bloques vecinos: dos corridas nunca son iguales. Aquí el azar sale de `semilla + coordenadas del bloque roto`:
@@ -46,9 +79,11 @@ Muchas semillas reducen el azar, **no los errores del modelo**: si el simulador 
 ## Orden
 
 1. Grabación completa y una corrida que pase la comprobación.
-2. Simulador de la recogida final, calibrado.
-3. Vetas por posición y muchas semillas.
-4. Paredes, carriles y reparto.
-5. La misma regla de vetas en el servidor de pruebas, en lugar del sorteo de Orey. La confirmación final sigue siendo con Orey.
+2. Mover, recoger y picar, con un worker y lag fijo: recogida final, calibrada.
+3. Paredes y carriles, con vetas por posición y muchas semillas.
+4. Lag variable y rechazos.
+5. Hambre, depósito y colas.
+6. Varios workers y reparto.
+7. La misma regla de vetas en el servidor de pruebas, en lugar del sorteo de Orey. La confirmación final sigue siendo con Orey.
 
-Cada heurística vive en código sin Minecraft, el mismo que usa el mod.
+Cada etapa se calibra con grabaciones antes de seguir. Lo ajustado con 2 workers no vale sin más para 8.
