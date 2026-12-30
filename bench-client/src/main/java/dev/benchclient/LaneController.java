@@ -808,7 +808,10 @@ final class LaneController implements Controller {
 		// Si se salió del carril a por un objeto y ya no alcanza nada, vuelve al eje.
 		if (!struck && !pending.isEmpty() && lateral(lane, player.getX(), player.getZ()) > halfWidth(lane)) {
 			requireFloor(mc, lane, Math.signum(missing));
-			walk(mc, lane.alongX() ? player.getX() : lane.axisCenter(), lane.alongX() ? lane.axisCenter() : player.getZ());
+			double x = lane.alongX() ? player.getX() : lane.axisCenter(), z = lane.alongX() ? lane.axisCenter() : player.getZ();
+			clearWay(mc, x, z);
+			stuck(mc, x, z);
+			walk(mc, x, z);
 			return;
 		}
 		// Hacia atrás solo si quedó algo pendiente que ya no se alcanza.
@@ -817,6 +820,11 @@ final class LaneController implements Controller {
 			double x = lane.alongX() ? ahead : lane.axisCenter();
 			double z = lane.alongX() ? lane.axisCenter() : ahead;
 			requireFloor(mc, lane, Math.signum(missing));
+			if (!struck) {
+				// Hacia atrás se cruzan tramos ya hechos, donde una veta puede haber puesto mineral.
+				clearWay(mc, x, z);
+				stuck(mc, x, z);
+			}
 			walk(mc, x, z);
 		}
 	}
