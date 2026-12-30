@@ -9,6 +9,7 @@ import dev.benchclient.core.Unstick;
 import java.util.Locale;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
+import net.minecraft.world.phys.AABB;
 
 /**
  * Lleva al jugador a un punto ya accesible, del mismo piso o de otra altura: Baritone hasta la casilla, sin romper ni colocar nada, y `Walker` el
@@ -74,7 +75,9 @@ final class Travel {
 		if (asked && Recording.on()) path(mc);
 		if (!adjusting) {
 			// Cerca en horizontal no basta: el destino puede estar justo encima o debajo.
-			if (distance < NEAR && player.onGround() && Math.abs(y - player.getY()) < LEVEL) {
+			// Con algo en medio, como una puerta cerrada, la ruta es quien la abre; ya terminada, se ajusta igual.
+			if (distance < NEAR && player.onGround() && Math.abs(y - player.getY()) < LEVEL
+				&& (asked && !mc.route().active() || clear(mc, player))) {
 				adjusting = halt(mc);
 			} else if (!asked) {
 				mc.route().go(new BlockPos(Mth.floor(x), Mth.floor(y + 0.01), Mth.floor(z)), maxFall);
@@ -99,6 +102,16 @@ final class Travel {
 		// El destino, no el punto de desatasco que se le pidió a `Walker`.
 		Trace.goal(x, y, z);
 		return false;
+	}
+
+	/** Nada corta el paso en línea recta hasta el destino. El último trozo no cuenta: puede acabar pegado a un cofre. */
+	private boolean clear(Game mc, Game.Body player) {
+		double dx = x - player.getX(), dz = z - player.getZ(), length = Math.hypot(dx, dz);
+		for (double walked = 0.2; walked < length - ARRIVE; walked += 0.2) {
+			double ax = player.getX() + dx * walked / length, az = player.getZ() + dz * walked / length;
+			if (!mc.level().noBlockCollision(new AABB(ax - 0.3, player.getY() + 0.01, az - 0.3, ax + 0.3, player.getY() + 1.79, az + 0.3))) return false;
+		}
+		return true;
 	}
 
 	/** Cancela lo que Baritone tenga en marcha. Devuelve true cuando ya no está en ruta y devolvió las teclas. */

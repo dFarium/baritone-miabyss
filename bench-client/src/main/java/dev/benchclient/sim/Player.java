@@ -58,6 +58,20 @@ public final class Player {
 		return new Box(x - HALF_WIDTH, y, z - HALF_WIDTH, x + HALF_WIDTH, y + HEIGHT, z + HALF_WIDTH);
 	}
 
+	/** Otro jugador, con los pies en ese punto, lo aparta si se tocan. Va después de moverse, como en el juego. */
+	public void pushedBy(double ox, double oy, double oz) {
+		double dx = x - ox, dz = z - oz;
+		double width = 2 * HALF_WIDTH;
+		if (Math.abs(dx) >= width || Math.abs(dz) >= width || Math.abs(y - oy) >= HEIGHT) return;
+		// `Entity.push` divide por la raíz de la distancia mayor de los dos ejes, no por la distancia.
+		double far = Math.max(Math.abs(dx), Math.abs(dz));
+		if (far < 0.009999999776482582) return;
+		double root = Math.sqrt(far);
+		double force = 0.05000000074505806 * Math.min(1 / root, 1) / root;
+		vx += dx * force;
+		vz += dz * force;
+	}
+
 	public void tick(Keys keys, float yaw) {
 		if (sprintTrigger > 0) sprintTrigger--;
 		float forward = keys.forwardImpulse();

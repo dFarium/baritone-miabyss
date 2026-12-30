@@ -111,6 +111,9 @@ final class SimGame implements Game {
 	private BlockPos started;
 	private final SprintEcho echo;
 	private final int roundTrip;
+	/** Los demás se ven donde estaban: un viaje de red y lo que el juego tarda en acercarlos a la última posición. */
+	private static final int SMOOTHING = 2;
+	private final java.util.ArrayDeque<Vec3> trail = new java.util.ArrayDeque<>();
 
 	/** Los objetos del servidor y lo que el cliente ve de ellos. */
 	private final Items items;
@@ -260,6 +263,13 @@ final class SimGame implements Game {
 		carry();
 		if (!routed) player.tick(new dev.benchclient.sim.Keys(keys.up.down, keys.back.down, keys.left.down, keys.right.down, keys.jump.down,
 			keys.sprint.down), yaw);
+		trail.addLast(position());
+		if (trail.size() > roundTrip + SMOOTHING) trail.removeFirst();
+		for (SimGame other : shared.games) {
+			if (other == this || other.trail.isEmpty()) continue;
+			Vec3 at = other.trail.getFirst();
+			player.pushedBy(at.x, at.y, at.z);
+		}
 		echo.send(tick, player.sprinting);
 		double x = player.x, y = player.y, z = player.z;
 		boolean ground = player.onGround;

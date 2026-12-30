@@ -83,7 +83,7 @@ Las tres primeras filas no incluyen las dos últimas. Fallos:
 - **Bloques sin grabar**: la primera `region` del worker llega en el tick 73. Antes el motor no ve suelo; las ventanas de 20 y 100 ticks que empiezan ahí se separan hasta 14 y 221 bloques y van aparte.
 - **0,029–0,031** (9 ticks en W1; casi todos los de W2): la diferencia entre andar y correr. Hipótesis: el eco tarda 4 o 6 ticks en vez de 5 (en W1, 176 confirmaciones tardaron 4).
 - **Hasta 0,74** (W2, ticks 983, 1278–1285): el jugador cambia de sitio de golpe sin teclas y queda con velocidad cero. Compatible con una corrección del servidor; no se excluyen por ser de menos de 1 bloque.
-- No se modela el empujón entre jugadores; no se ha comprobado que haya causado ningún fallo.
+- Empujón entre jugadores: cada tick que sus cajas se tocan, `0,05 · min(1/√d, 1) / √d` por la separación en cada eje, con `d` la mayor de las dos (`Entity.push`, leída). La fuerza (1,0 veces la fórmula, una vez por tick) y el retraso con que se ve al otro (7 ticks) se midieron en cinco grabaciones con dos workers en el cuarto. Sin ella, el último trayecto al cuarto con otro dentro tardaba 42 ticks en vez de 70-177.
 
 ### Minado
 

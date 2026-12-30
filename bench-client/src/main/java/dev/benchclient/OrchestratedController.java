@@ -37,6 +37,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * El worker que obedece al orquestador: excava o repasa el sector asignado y, sin asignación vigente, no rompe
@@ -85,6 +86,7 @@ final class OrchestratedController implements Controller {
 	private final SafetyTask safety;
 	/** Los sitios del cuarto seguro; vacía sin cuarto. */
 	private List<DepositTask.Depot> safes = List.of();
+	private DepositTask.Depot safe;
 	/** Existe mientras el worker está muerto: así cerrar el juego no lo reactiva. */
 	private final Path deadFile;
 	/** Lo de la muerte que toca anotar en un tick. */
@@ -152,9 +154,38 @@ final class OrchestratedController implements Controller {
 		worker.add(safety);
 	}
 
-	/** El sitio propio en el cuarto, siempre el mismo; null sin cuarto. */
+	/**
+	 * El sitio en el cuarto: el libre más lejos de la puerta, y se conserva mientras nadie lo ocupe. Con uno fijo por worker,
+	 * el primero podía quedarse junto a la puerta y tapar el paso al que iba al fondo. Null sin cuarto.
+	 */
 	private DepositTask.Depot safeSpot() {
-		return safes.isEmpty() ? null : safes.get((int) Math.floorMod(work.workerId(), (long) safes.size()));
+		if (safes.isEmpty()) return null;
+		if (safe != null && safes.contains(safe) && !occupied(safe)) return safe;
+		DepositTask.Depot own = safes.get((int) Math.floorMod(work.workerId(), (long) safes.size()));
+		List<DepositTask.Depot> free = safes.stream().filter(spot -> !occupied(spot)).toList();
+		Vec3 door = free.isEmpty() ? null : door();
+		// Sin ver la puerta (lejos, sin cargar), el de siempre; se vuelve a mirar en cada consulta.
+		if (door == null) return free.isEmpty() || free.contains(own) ? own : free.getFirst();
+		safe = free.stream().max(Comparator.comparingDouble(spot -> Math.hypot(spot.x() - door.x, spot.z() - door.z))).orElse(own);
+		BenchClient.LOGGER.info("Sitio en el cuarto seguro: {} {} ({} libres de {})", safe.x(), safe.z(), free.size(), safes.size());
+		return safe;
+	}
+
+	/** Hay otro jugador en ese sitio. */
+	private boolean occupied(DepositTask.Depot spot) {
+		return mc.level().players().stream().anyMatch(other -> !other.isSpectator()
+			&& Math.hypot(other.position().x - spot.x(), other.position().z - spot.z()) < 0.7 && Math.abs(other.position().y - spot.y()) < 1);
+	}
+
+	/** La puerta del cuarto, a dos casillas o menos de alguno de sus sitios; null si no se ve. */
+	private Vec3 door() {
+		for (DepositTask.Depot spot : safes) {
+			BlockPos at = BlockPos.containing(spot.x(), spot.y() + 0.01, spot.z());
+			for (BlockPos pos : BlockPos.betweenClosed(at.offset(-2, 0, -2), at.offset(2, 0, 2))) {
+				if (mc.level().getBlockState(pos).getBlock() instanceof DoorBlock) return Vec3.atBottomCenterOf(pos);
+			}
+		}
+		return null;
 	}
 
 	/** Lo que necesita saber `ConsumeTask` para decidir. */

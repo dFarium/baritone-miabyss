@@ -29,6 +29,8 @@ final class SafetyTask implements Task {
 	private final int CHECK_TICKS;
 	/** Si Baritone no encontró camino, no se insiste enseguida: cada intento quitaría el control a la excavación. */
 	private final int RETRY_TICKS;
+	/** El sitio al que lleva el viaje en marcha. */
+	private DepositTask.Depot heading;
 	/** Tras reaparecer, los trozos del mundo tardan en llegar. */
 	private final int STRANDED_TICKS;
 	private final double THERE;
@@ -220,6 +222,11 @@ final class SafetyTask implements Task {
 				return;
 			}
 			travel = new Travel(spot.x(), spot.y(), spot.z());
+			heading = spot;
+		} else if (spot != heading) {
+			// Otro ocupó el sitio por el camino: se va al que toca ahora.
+			if (Travel.halt(mc)) travel = null;
+			return;
 		}
 		Trace.state(Trace.Do.MUEVE_CUARTO);
 		try {

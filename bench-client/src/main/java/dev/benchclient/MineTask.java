@@ -120,7 +120,10 @@ final class MineTask implements Task {
 	public void take() {
 		Walker.stop(mc);
 		stalled = false;
-		if (!Double.isNaN(x) && (Math.hypot(mc.player().getX() - x, mc.player().getZ() - z) >= Travel.ARRIVE
+		double under = y - mc.player().getY();
+		// Alguien abrió el hueco bajo sus pies: no hay camino a ese punto; el controlador sale de un salto.
+		boolean sunk = under >= Travel.LEVEL && under < 1.01 && Math.hypot(mc.player().getX() - x, mc.player().getZ() - z) < 1;
+		if (!sunk && !Double.isNaN(x) && (Math.hypot(mc.player().getX() - x, mc.player().getZ() - z) >= Travel.ARRIVE
 			|| Math.abs(mc.player().getY() - y) >= Travel.LEVEL)) travel = new Travel(x, y, z, maxFall);
 		else lanes.rewatch();
 	}

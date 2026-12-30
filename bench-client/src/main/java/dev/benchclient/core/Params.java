@@ -64,6 +64,7 @@ public final class Params {
 		add("WallRepair.GRAB_HEIGHT", 2.2, 0.5, 4, false, "Altura a la que da por recogido");
 		add("WallRepair.WALK_TICKS", 100, 10, 1200, false, "Tope de un paseo hasta un hueco");
 		add("WallRepair.ARRIVED", 0.2, 0.05, 1, false, "Distancia a la que se da por llegado");
+		add("WallRepair.WAIT_TICKS", 1200, 1, 6000, false, "Espera a que otro jugador se quite del hueco antes de probar igual");
 		add("WallRepair.INSET", 0.35, 0, 0.7, false, "Separación de la pared al colocarse");
 		add("WallRepair.CLEAR_OF_PIT", 0.8, 0, 3, false, "Separación del pozo");
 		add("ItemMemory.GIVE_UP_TICKS", 100, 10, 1200, false, "Ticks tras los que se abandona un objeto");

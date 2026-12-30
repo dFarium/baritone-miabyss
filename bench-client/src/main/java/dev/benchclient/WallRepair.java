@@ -52,6 +52,11 @@ final class WallRepair {
 	private final int WALK_TICKS;
 	/** Ticks apartándose del hueco que se va a tapar; con tope, por si algo no lo deja. */
 	private int leaving;
+	/** Casillas que ya gastaron una vuelta de puntos sin alcanzarse. */
+	private final Set<Pos> missed = new HashSet<>();
+	/** Ticks esperando a que otro jugador se quite del hueco, y su tope. */
+	private int waited;
+	private final int WAIT_TICKS;
 	private final double ARRIVED;
 	/** El jugador no se acerca a menos de esto del borde del sector. */
 	private final double INSET;
@@ -100,6 +105,7 @@ final class WallRepair {
 		GRAB = params.real("WallRepair.GRAB");
 		GRAB_HEIGHT = params.real("WallRepair.GRAB_HEIGHT");
 		WALK_TICKS = params.integer("WallRepair.WALK_TICKS");
+		WAIT_TICKS = params.integer("WallRepair.WAIT_TICKS");
 		ARRIVED = params.real("WallRepair.ARRIVED");
 		INSET = params.real("WallRepair.INSET");
 		CLEAR_OF_PIT = params.real("WallRepair.CLEAR_OF_PIT");
@@ -257,6 +263,12 @@ final class WallRepair {
 				Math.clamp(player.getZ(), sector.minZ() + INSET, sector.maxZ() + 1 - INSET));
 			return;
 		}
+		if (mc.level().players().stream().anyMatch(other -> !other.isSpectator()
+			&& inside(other.position().x, other.position().y, other.position().z, p)) && ++waited < WAIT_TICKS) {
+			// Otro worker está encima del hueco: el juego no aceptaría la piedra hasta que se quite.
+			Trace.state(Trace.Do.PARED_ESPERA);
+			return;
+		}
 		if (ticks - placedAt < (walls.undone(p) ? RETRY_TICKS : PLACE_TICKS)) {
 			Trace.state(Trace.Do.PARED_ESPERA);
 			return;
@@ -267,13 +279,17 @@ final class WallRepair {
 		walls.placed(p);
 		placedAt = ticks;
 		leaving = 0;
+		waited = 0;
 		acted = true;
 		step = null;
 	}
 
 	/** El cuerpo del jugador ocupa parte de la casilla. */
 	private static boolean inside(Game.Body player, Pos p) {
-		double x = player.getX(), y = player.getY(), z = player.getZ();
+		return inside(player.getX(), player.getY(), player.getZ(), p);
+	}
+
+	private static boolean inside(double x, double y, double z, Pos p) {
 		return x + 0.3 > p.x() && x - 0.3 < p.x() + 1 && z + 0.3 > p.z() && z - 0.3 < p.z() + 1 && y + 1.8 > p.y() && y < p.y() + 1;
 	}
 
@@ -337,6 +353,13 @@ final class WallRepair {
 				return visible;
 			}).limit(4).toList());
 			if (seen != null) for (Vec3 v : all) evaluated.put(v, seen.get(v));
+		}
+		if (stands.isEmpty() && walking > 0 && missed.add(target)) {
+			// Se fue a puntos que en teoría valían y no se vio por poco: una segunda vuelta, desde donde está ahora.
+			BenchClient.LOGGER.info("Se probaron los puntos y no se alcanzó; se intenta otra vez: {} {} {}", target.x(), target.y(), target.z());
+			walking = 0;
+			step = null;
+			return;
 		}
 		if (stands.isEmpty()) {
 			if (Decisions.on()) noteStands(player, target, null);
