@@ -448,7 +448,7 @@ final class SimGame implements Game {
 
 	@Override
 	public String serverAddress() {
-		throw missing("la conexión");
+		return "sim";
 	}
 
 	@Override

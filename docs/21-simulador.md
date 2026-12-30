@@ -123,18 +123,18 @@ Meta de la jornada: que el simulador haga **todas** las actividades del worker c
 | Actividad | Corre | Tiempo a menos del 10 % |
 |---|---|---|
 | Mover, saltar, chocar | [x] | [x] salvo saltos, sin datos ([docs/22](22-reglas-del-juego.md)) |
-| Picar carriles y cambiar de carril | [x] | [ ] |
-| Recoger: al paso, a fin de carril y al final | [x] | [ ] |
-| Paredes: mineral, parche y revisión | [x] | [ ] |
-| Inventario: espacio, montones y botar lo que sobra | [ ] | [ ] |
-| Mochilas: guardar y vaciar, con las reglas del plugin | [ ] | [ ] |
-| Cambio de pico | [ ] | [ ] |
-| Compactar | [ ] | [ ] |
-| Comida y pociones | [ ] | [ ] |
-| Depósito: cofres, cuotas y lava | [ ] | [ ] |
-| Viajes (Baritone, aproximados) | [ ] | [ ] |
-| Esperas y reparto con varios workers | [ ] | [ ] |
-| Retirada y cuarto seguro | [ ] | [ ] |
+| Picar carriles y cambiar de carril | [x] | [x] `mina-piedra` +1 %, `mina-mineral` −8 %, `mueve-carril` −10 % (rango entre semillas muy ancho) |
+| Recoger: al paso, a fin de carril y al final | [x] | [ ] `objeto-camino` −56 % |
+| Paredes: mineral, parche y revisión | [x] | [ ] `pared-camino` +47 %, `pared-recoge` +173 % |
+| Inventario: espacio, montones y botar lo que sobra | [x] | [x] `depo-lava` igual |
+| Mochilas: guardar y vaciar, con las reglas del plugin | [x] | [x] `depo-mochila` −8 % |
+| Cambio de pico | [x] `sim.recambio` | [ ] sin grabación con que comparar |
+| Compactar | [x] | [x] `depo-mesa` −1 % |
+| Comida y pociones | [x] | [x] comida igual; pociones (`sim.pociones`) sin grabación |
+| Depósito: cofres, cuotas y lava | [x] | [x] cofres y trayectos −4 a −5 %; `depo-cola` −16 % |
+| Viajes (caminos propios, no Baritone) | [x] | [ ] `mueve-sector` −18 %; viaje a viaje sí ([abajo](#primer-sector-real-contra-simulado-2026-12-30)) |
+| Esperas y reparto con varios workers | [x] | [ ] `espera-sector` −32 %, `espera-cuarto` +40 % |
+| Retirada y cuarto seguro | [x] el cuarto; sin mobs no hay retirada por amenaza | [ ] `mueve-cuarto` −8 %; la retirada sin medir |
 | Rampa y bajada de piso | [ ] | [ ] |
 
 **Mochilas (pedido del usuario):** las pone un plugin del servidor, así que el simulador reproduce sus reglas ([docs/17](17-mochilas.md)): la ventana de 27 casillas se abre un tick después del clic y tarda además el lag; el contenido se guarda un tick después de cada clic y al cerrar; dos mochilas iguales se bloquean si alguna está abierta; lo que no entró sigue en el inventario y se reintenta. Sirve para ver por qué hoy no ahorran viajes.
@@ -145,74 +145,163 @@ Los mobs siguen fuera: la retirada se prueba provocándola. Lo que no aparezca e
 
 El código de carriles, recogida y paredes del worker corre sobre el juego simulado (`Game`, `SimGame`). Escenario: el primer sector de W1 y W2 de la corrida `2026-12-30-02-29-15`, con el mundo, el inventario y las vetas grabadas. Se repite con `./gradlew simSector -Pcorrida=<carpeta> [-Pworker=W1]`.
 
-Estado: bloques y minerales salen exactos y picar cumple (menos del 10 %). El total cumple en W2 y **no en W1**. No cumplen mover entre carriles ni recoger, así que en la tabla de paridad estas actividades solo se marcan en «Corre».
+Estado tras arreglar las tablas de botín (abajo): bloques y minerales salen exactos, el total cumple en los dos (W1 +3,4 %, antes +19,6 %; W2 −2,4 %) y picar también. No cumplen mover entre carriles en W1 ni recoger.
 
-### Sector W1 (ticks 75–1900, ida y vuelta 5)
+### Sector W1 (ticks 75–1900, 1826 de trabajo, ida y vuelta 5)
 
 | medida | real | simulado | diferencia |
 |---|---|---|---|
-| ticks | 1826 | 2183 | +19.6 % |
+| ticks | 1826 | 1888 | +3.4 % |
 | bloques | 1281 | 1281 | +0.0 % |
 | minerales | 73 | 73 | +0.0 % |
-| `mina-piedra` * | 1227 | 1222 | -0.4 % |
-| `objeto-camino` * | 160 | 374 | +133.8 % |
+| `mina-piedra` * | 1227 | 1220 | -0.6 % |
+| `objeto-camino` * | 160 | 165 | +3.1 % |
 | `mina-mineral` * | 144 | 144 | +0.0 % |
-| `objeto-final-camino` * | 96 | 125 | +30.2 % |
-| `pared-camino` | 66 | 46 | -30.3 % |
-| `mueve-carril` * | 59 | 189 | +220.3 % |
-| `objeto-final-espera` | 28 | 32 | +14.3 % |
+| `objeto-final-camino` * | 96 | 70 | -27.1 % |
+| `pared-camino` | 66 | 71 | +7.6 % |
+| `mueve-carril` * | 59 | 129 | +118.6 % |
+| `objeto-final-espera` | 28 | 23 | -17.9 % |
 | `mueve-baja` | 25 | 25 | +0.0 % |
 | `mina-servidor` | 5 | 5 | +0.0 % |
-| `objeto-espera` | 5 | 7 | +40.0 % |
-| `mina-busca` | 3 | 6 | +100.0 % |
-| `repaso-mira` | 3 | 3 | +0.0 % |
+| `objeto-espera` | 5 | 26 | +420.0 % |
+| `mina-busca` | 3 | 3 | +0.0 % |
+| `repaso-mira` | 3 | 2 | -33.3 % |
 | `pared-mina` | 2 | 2 | +0.0 % |
 | `pared-parcha` | 2 | 2 | +0.0 % |
 | `pared-busca` | 1 | 1 | +0.0 % |
 
-`*`: pesa más de un 5 % del total. Del simulado: {devueltos=15, minerales=73, puestos=1, recogidos=1281, rotos=1281, veta saltada=8}.
+`*`: pesa más de un 5 % del total. Del simulado: {devueltos=13, minerales=73, puestos=1, recogidos=1385, rotos=1281, veta saltada=8}.
 
-Primera divergencia: bloque golpeado en t=118 (real mina-piedra|[448,40,0] [450.451, 38.0, 1.3], simulado mina-mineral|- [450.467, 38.000, 1.300]); posición (> 0,05) en t=130 (real mina-mineral|[450,38,0] [450.361, 38.0, 1.3], simulado mina-piedra|[451,38,0] [450.300, 38.000, 1.220]); estado en t=117 (real mina-piedra|[450,39,0] [450.467, 38.0, 1.3], simulado mina-mineral|[450,39,0] [450.467, 38.000, 1.300]); 
+Primera divergencia: bloque golpeado en t=118 (real mina-piedra|[448,40,0] [450.451, 38.0, 1.3], simulado mina-mineral|- [450.467, 38.000, 1.300]); posición (> 0,05) en t=130 (real mina-mineral|[450,38,0] [450.361, 38.0, 1.3], simulado mina-piedra|[451,38,0] [450.300, 38.000, 1.220]); estado en t=117 (real mina-piedra|[450,39,0] [450.467, 38.0, 1.3], simulado mina-mineral|[450,39,0] [450.467, 38.000, 1.300]);
 
-20 semillas: ticks mínimo 1628, mediana 2042, máximo 3488; 38913 ticks/s en un hilo (20273 contando montar cada escenario).
+20 semillas: ticks mínimo 1635, mediana 1863, máximo 1938.
 
-### Sector W2 (ticks 118–1963, ida y vuelta 5, sin los 43 ticks de viaje hasta el sector)
+### Sector W2 (ticks 118–1963, 1846 de trabajo, ida y vuelta 5, sin los 43 ticks de viaje hasta el sector)
 
 | medida | real | simulado | diferencia |
 |---|---|---|---|
-| ticks | 1846 | 1818 | -1.5 % |
+| ticks | 1846 | 1801 | -2.4 % |
 | bloques | 1289 | 1289 | +0.0 % |
 | minerales | 122 | 122 | +0.0 % |
-| `mina-piedra` * | 1188 | 1174 | -1.2 % |
+| `mina-piedra` * | 1188 | 1173 | -1.3 % |
 | `mina-mineral` * | 233 | 226 | -3.0 % |
-| `objeto-final-camino` | 80 | 52 | -35.0 % |
-| `pared-camino` | 69 | 75 | +8.7 % |
-| `mueve-carril` * | 62 | 94 | +51.6 % |
-| `objeto-camino` | 44 | 49 | +11.4 % |
-| `objeto-espera` | 29 | 11 | -62.1 % |
-| `objeto-final-espera` | 27 | 25 | -7.4 % |
+| `objeto-final-camino` * | 80 | 94 | +17.5 % |
+| `pared-camino` | 69 | 90 | +30.4 % |
+| `mueve-carril` | 62 | 68 | +9.7 % |
+| `objeto-camino` | 44 | 26 | -40.9 % |
+| `objeto-espera` | 29 | 23 | -20.7 % |
+| `objeto-final-espera` | 27 | 9 | -66.7 % |
 | `mueve-baja` | 26 | 25 | -3.8 % |
-| `pared-recoge` | 19 | 27 | +42.1 % |
-| `pared-espera` | 18 | 19 | +5.6 % |
+| `pared-recoge` | 19 | 8 | -57.9 % |
+| `pared-espera` | 18 | 18 | +0.0 % |
 | `pared-mina` | 18 | 18 | +0.0 % |
-| `mina-servidor` | 15 | 6 | -60.0 % |
+| `mina-servidor` | 15 | 5 | -66.7 % |
 | `pared-parcha` | 12 | 12 | +0.0 % |
 | `pared-busca` | 3 | 3 | +0.0 % |
 | `repaso-mira` | 2 | 2 | +0.0 % |
-| `mina-busca` | 1 | 0 | -100.0 % |
+| `mina-busca` | 1 | 1 | +0.0 % |
 
-`*`: pesa más de un 5 % del total. Del simulado: {devueltos=16, minerales=122, puestos=9, recogidos=1289, rotos=1289, veta saltada=1}.
+`*`: pesa más de un 5 % del total. Del simulado: {devueltos=15, minerales=122, puestos=9, recogidos=1449, rotos=1289, veta saltada=3}.
 
-Primera divergencia: bloque golpeado en t=125 (real mueve-baja|- [466.396, 42.0, 1.477], simulado mina-piedra|[466,41,1] [466.392, 41.922, 1.504]); posición (> 0,05) en t=118 (real mueve-baja|- [466.507, 43.0, 1.504], simulado mueve-baja|- [466.605, 43.000, 1.504]); estado en t=125 (real mueve-baja|- [466.396, 42.0, 1.477], simulado mina-piedra|[466,41,1] [466.392, 41.922, 1.504]); 
+Primera divergencia: bloque golpeado en t=125 (real mueve-baja|- [466.396, 42.0, 1.477], simulado mina-piedra|[466,41,1] [466.392, 41.922, 1.504]); posición (> 0,05) en t=118 (real mueve-baja|- [466.507, 43.0, 1.504], simulado mueve-baja|- [466.605, 43.000, 1.504]); estado en t=125 (real mueve-baja|- [466.396, 42.0, 1.477], simulado mina-piedra|[466,41,1] [466.392, 41.922, 1.504]);
 
-20 semillas: ticks mínimo 1787, mediana 1868, máximo 2049; 44124 ticks/s en un hilo (20670 contando montar cada escenario).
+20 semillas: ticks mínimo 1749, mediana 1876, máximo 2173.
 
-Qué separa a W1 (medido salvo donde se dice):
-- La primera divergencia es de un tick: el aviso de un mineral llega al simulador antes que en la grabación. La ida y vuelta real varía entre 4 y 6 ticks y el simulador la usa fija en 5; la veta se reconstruye (ver docs/22).
-- El sobrante está en `objeto-camino`: tres episodios de unos 90 a 130 ticks en los que el worker camina contra un mineral sin picar para llegar a un objeto del otro lado, hasta agotar el tope de recogida. La grabación real tiene uno igual (103 ticks, t 1433). Es comportamiento del worker, no del motor; no se corrigió.
-- El resultado de W1 depende mucho del azar de la suelta: entre 20 semillas el total va de 1628 a 3488 ticks (W2, de 1787 a 2049). Una sola corrida real no basta para validar ese estado.
+- El exceso que tenía W1 (`objeto-camino`, episodios contra un mineral sin picar) desapareció al soltar el mineral lo que suelta en el juego.
+- El total depende del azar de la suelta: una sola corrida real no basta para validar un estado.
 
-Velocidad medida: 36.000 a 44.000 ticks/s en un hilo dentro del bucle (18.000 a 20.000 contando montar cada escenario), bajo la meta de 60.000. Muestreo corto (24 muestras, solo orientativo): choques de bloques 25 %, objetos y sus fusiones 30 %, `Miner.picks` 8 %.
+## Corrida completa: N workers con el ciclo entero (2026-12-30)
+
+`FullSim` corre el `OrchestratedController` de cada worker sobre un mundo común, con reparto en memoria, depósito, lava, mochilas, comida, pociones, picos, cuarto seguro y los caminos propios. Sin sustitutos y sin mobs (el monitor de amenazas sí corre). Por defecto equivale a la corrida estándar `2026-12-30-02-29-15`: 2 workers, 2×2 sectores, 3 cofres por tipo, paredes, 2 picos, cuotas 1500 y 1500, compactado, cuarto seguro, 640 panes, 4 mochilas, sin pan inicial, ida y vuelta 5.
+
+```
+./gradlew simCompleta -Psemillas=24 [-Pdesde=1] [-Psim.workers=8 -Psim.sectoresX=4 -Psim.sectoresZ=4]
+```
+
+| Claves | Qué cambian |
+|---|---|
+| `sim.workers`, `sim.sectoresX`, `sim.sectoresZ`, `sim.alto`, `sim.activos` | Tamaño de la corrida |
+| `sim.deposito` (0: sin nicho), `sim.cuota`, `sim.cuotaCobble` (0: sin lava), `sim.compactar`, `sim.seguro`, `sim.paredes`, `sim.cuenca` | El sitio |
+| `sim.picos`, `sim.eficiencia`, `sim.recambio`, `sim.mochilas`, `sim.haste`, `sim.pociones`, `sim.comida` (−1: saciado), `sim.comidaInicial`, `sim.panInicial`, `sim.casilla` | El equipo. El banco de hoy da 32 panes al empezar: `sim.panInicial=32` |
+| `sim.idaVueltaTicks`, `sim.bloquesPorSegundo`, `sim.orqRetrasoMs`, `sim.quietoTicks`, `sim.topeTicks`, `orq.*`, `vetas.*` | Red, ritmo, final y reparto |
+| `worker.*` | Parámetros del worker (`simParametros` los lista) |
+
+La corrida acaba cuando el área está verificada y todos llevan 220 ticks seguidos esperando (así entregan lo que queda y se refugian).
+
+### Paridad: 24 semillas contra W1+W2 de la corrida real
+
+Ticks por estado sumados entre los dos workers. **!** marca más de un 10 % en la mediana.
+
+| medida | real | mediana | mín | máx | diferencia |
+|---|---|---|---|---|---|
+| ticks de la corrida | 6970 | 6825 | 6193 | 7631 | -2 % |
+| ticks hasta verificar el área | 6234 | 5804 | 5095 | 6724 | -7 % |
+| viajes al depósito | 4 | 4 | 4 | 5 | 0 % |
+| guardados en mochilas | 3 | 3 | 2 | 5 | 0 % |
+| comidas | 4 | 4 | 4 | 4 | 0 % |
+| bloques rotos | 5158 | 5200 | 5155 | 5224 | +1 % |
+| bloques puestos | 38 | 80 | 34 | 104 | +109 % **!** |
+| piedra quemada | 64 | 57 | 0 | 304 | -12 % **!** |
+| objetos perdidos | 0 | 1 | 0 | 7 | - |
+| `mina-piedra` | 4784 | 4825 | 4769 | 4905 | +1 % |
+| `objeto-camino` | 1015 | 444 | 291 | 951 | -56 % **!** |
+| `objeto-final-camino` | 947 | 782 | 503 | 1345 | -17 % **!** |
+| `mina-mineral` | 848 | 777 | 622 | 904 | -8 % |
+| `depo-cofre` | 634 | 608 | 579 | 673 | -4 % |
+| `espera-cuarto` | 593 | 833 | 472 | 1273 | +40 % **!** |
+| `depo-mochila` | 554 | 508 | 449 | 642 | -8 % |
+| `mueve-carril` | 519 | 469 | 201 | 1220 | -10 % |
+| `espera-sector` | 449 | 307 | 210 | 410 | -32 % **!** |
+| `mueve-cofres` | 441 | 420 | 278 | 564 | -5 % |
+| `pared-camino` | 407 | 598 | 362 | 763 | +47 % **!** |
+| `mueve-sector` | 361 | 296 | 189 | 460 | -18 % **!** |
+| `mueve-cuarto` | 340 | 314 | 251 | 395 | -8 % |
+| `mueve-deposito` | 322 | 307 | 249 | 376 | -5 % |
+| `repaso-camino` | 248 | 261 | 238 | 692 | +5 % |
+| `depo-mesa` | 197 | 196 | 196 | 196 | -1 % |
+| `mueve-vuelta` | 189 | 216 | 139 | 435 | +14 % **!** |
+| `depo-cola` | 161 | 135 | 0 | 309 | -16 % **!** |
+| `come` | 156 | 156 | 156 | 156 | 0 % |
+| `objeto-espera` | 126 | 146 | 65 | 290 | +15 % **!** |
+| `pared-mina` | 117 | 160 | 70 | 208 | +37 % **!** |
+| `pared-recoge` | 117 | 319 | 88 | 531 | +173 % **!** |
+| `depo-comida` | 70 | 70 | 70 | 70 | 0 % |
+| `objeto-final-espera` | 68 | 38 | 22 | 55 | -44 % **!** |
+| `pared-parcha` | 64 | 138 | 64 | 186 | +116 % **!** |
+| `mueve-baja` | 51 | 51 | 51 | 51 | 0 % |
+| `pared-espera` | 37 | 44 | 4 | 94 | +18 % **!** |
+| `mina-servidor` | 30 | 19 | 14 | 23 | -37 % **!** |
+| `depo-lava` | 29 | 29 | 0 | 70 | 0 % |
+| `repaso-mira` | 27 | 25 | 24 | 54 | -7 % |
+| `pared-busca` | 26 | 62 | 29 | 82 | +137 % **!** |
+| `mina-busca` | 13 | 9 | 4 | 26 | -31 % **!** |
+| `otro` | 0 | 0 | 0 | 1 | - |
+
+- Fuera del rango de las 24 semillas quedan `objeto-camino`, `espera-sector`, `mina-servidor` y `objeto-final-espera`; el resto de las diferencias cae dentro de lo que ya varía entre semillas.
+- No se investigaron ni se ajustó nada para que cuadraran.
+- El final no se compara bien: la grabación real se cortó con un criterio distinto, y empieza con 72 ticks sin configuración que el simulador no tiene (ya restados en «ticks hasta verificar»).
+- Objetos perdidos: 0 en la real; en el simulador, mediana 1 y máximo 7 (casi todo carbón).
+
+### Coste
+
+| Workers | ticks/s (proceso ya caliente) | MB asignados por mapa | Memoria viva de un mapa (muestreada) |
+|---|---|---|---|
+| 1 | 26.000 a 31.000 | unos 550 | sin medir |
+| 2 | 13.000 a 17.000 | 480 a 700 | unos 3 MB |
+| 8 (16 sectores) | unos 4.100 | 4.400 a 6.000 | unos 44 MB |
+
+El primer mapa de cada proceso cuesta unos 6 s. Las cifras de memoria viva salen de muestrear el montón tras recoger basura cada 50 ms: orientativas.
+
+### Fallos encontrados al montarlo
+
+| Fallo | De quién | Arreglo |
+|---|---|---|
+| «No se pudo dejar bien la pared» en las semillas 5, 9 y 18 (fila de arriba del sector) | Simulador: encima de las paredes había aire. En el juego el área va al fondo de una cuenca, y sin el bloque de arriba no hay cara donde apoyar el tapón. Con `sim.cuenca=0` se repite | Cuenca de 20 |
+| Nunca salía cobblestone ni mineral crudo; el mineral caía como bloque y se quemaba toda la piedra sobrante de la cuota | Simulador: `Loot` leía el formato antiguo de las tablas de botín | Formato de 26.3 |
+| 8 de 24 semillas no acababan: el worker empujaba la puerta del cuarto para siempre | Worker (caminos propios): con los ojos dentro de la casilla de la puerta no encontraba cara a la que apuntar | Apunta a la hoja |
+| 8 workers, semilla 5: casilla del suelo dada por inalcanzable | Worker: en las paredes iba en línea recta contra un bloque | La línea recta mira también el paso |
+
+**Abierto:** con 8 workers, la semilla 8 para en el tick 2758 («Cayó bajo el suelo de su pasada»): W8 iba al depósito y cayó en un hueco del suelo del área en 25 39 0. Pasa igual sin los arreglos de pared; sin investigar. Con 8 workers se probaron las semillas 1 a 8 y es la única que falla.
 
 ## Qué existe ya (revisado el 2026-12-29)
 

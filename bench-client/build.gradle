@@ -92,3 +92,11 @@ tasks.register('simValida', JavaExec) {
 	args = [findProperty('corrida') ?: '', findProperty('worker')].findAll { it != null }
 	systemProperty 'fallos', findProperty('fallos') ?: '0'
 }
+
+// La corrida entera simulada (docs/21): -Psemillas=N -Pdesde=N y los claves `sim.*`, `vetas.*`, `orq.*` y `worker.*` como -P.
+tasks.register('simCompleta', JavaExec) {
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.benchclient.FullSimRun'
+	args = [findProperty('semillas') ?: '1'] + project.properties.findAll { it.key ==~ /(sim|vetas|orq|worker)\..*/ }.collect { it.key + '=' + it.value }
+	systemProperty 'desde', findProperty('desde') ?: '1'
+}
