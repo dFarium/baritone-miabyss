@@ -10,7 +10,7 @@ Mapa de ruta del proyecto. Se actualiza sobre la marcha; «Ahora» es lo que est
 
 Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/resultados/2026-12-29-tiempos-del-worker.md). El orden es una propuesta; lo decide el usuario.
 
-**En curso:** simulador ([docs/21](docs/21-simulador.md)), etapa de física: mover, recoger y picar. La grabación completa ya funciona ([prueba](docs/resultados/2026-12-30-prueba-de-la-grabacion.md)).
+**En pausa desde el 2026-12-30 (límite de cuota de IA).** Para seguir, leer [docs/24](docs/24-retomar-simulador.md): ramas, pasos y lo que no cuadra.
 
 | Prioridad | Tarea | Estado | Pasos o dato |
 |---|---|---|---|
@@ -18,7 +18,7 @@ Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/re
 | — | Paredes sin pausas, hueco por hueco | [x] | 44 → 19 s por worker |
 | 0 | Grabación completa ([docs/20](docs/20-grabacion.md)) | [~] | Probada: 5 de 6 comprobaciones, 0,16 ms por tick. Falta anotar la durabilidad de los picos sin usar |
 | 0 | Simulador fuera del juego ([docs/21](docs/21-simulador.md)) | [~] | 1. Mover, recoger y picar (recogida final), a menos de un 10 % de lo real · 2. Paredes y carriles con muchas semillas · 3. Lag variable · 4. Hambre y depósito · 5. Varios workers. Meta: 5 s o menos por corrida |
-| 0 | Parámetros del worker desde un archivo, sin recompilar | [ ] | Pedido del usuario. Mismo archivo en el simulador y en el juego ([docs/21](docs/21-simulador.md)) |
+| 0 | Parámetros del worker desde un archivo, sin recompilar | [~] | Pedido del usuario. Mismo archivo en el simulador y en el juego ([docs/21](docs/21-simulador.md)) |
 | 1 | Heurística por pesos, con el Haste primero ([docs/23](docs/23-heuristica.md)) | [ ] | Pedido del usuario. Picar mientras dure la poción; limpiar, recoger y depositar cuando se acabe |
 | 1 | Recogida final de objetos | [ ] | Con el simulador. Subió de 11 a 22 s por worker. Mejorar el orden, medir con 2 workers y 4 sectores |
 | 0 | Atasco al volver al carril ([detalle](docs/resultados/2026-12-30-atasco-volver-al-carril.md)) | [ ] | 119 s perdidos en una corrida: camina contra un mineral sin picar y nada lo detecta. Picar lo que estorba y límite sin avance |
