@@ -8,6 +8,7 @@ import dev.benchclient.sim.Items;
 import dev.benchclient.sim.Mining;
 import dev.benchclient.sim.Player;
 import dev.benchclient.sim.SprintEcho;
+import dev.benchclient.simgame.body.Placement;
 import dev.benchclient.simgame.Loot;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -25,7 +26,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
-import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityEquipment;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.food.FoodData;
@@ -82,7 +82,6 @@ final class SimGame implements Game {
 
 	private long tick;
 	private float yaw, pitch;
-	private int haste;
 	private final Mining mining = new Mining();
 	private BlockPos destroying;
 	private int serverSlot;
@@ -96,9 +95,14 @@ final class SimGame implements Game {
 	/** El bloque que se empezó a romper en este tick. */
 	private BlockPos started;
 	private final SprintEcho echo;
+	private final int roundTrip;
 
 	/** Los objetos del servidor y lo que el cliente ve de ellos. */
 	private final Items items;
+	/** Vida, comida, efectos, uso de objetos y lo demás del cuerpo. */
+	private final SimVitals vitals;
+	/** Hasta este tick se ignoran las posiciones que el cliente mandó antes de saber que reapareció. */
+	private long teleported;
 	private final Map<Integer, SimDrop> drops = new LinkedHashMap<>();
 	private int nextItem = 1;
 	/** Rotura de varios ticks que el servidor está contando. */
@@ -118,6 +122,7 @@ final class SimGame implements Game {
 		this.server = server;
 		this.veins = veins;
 		this.seed = seed;
+		this.roundTrip = roundTrip;
 		int half = roundTrip / 2;
 		up = new DelayLine<>(half);
 		down = new DelayLine<>(roundTrip + 1 - half);
@@ -125,18 +130,41 @@ final class SimGame implements Game {
 		player = new Player(client.physics);
 		items = new Items(server.physics);
 		route = new SimRoute(this);
+		vitals = new SimVitals(this, server, inventory, up, down, roundTrip + 1 - half);
 	}
 
 	void place(double x, double y, double z, double vx, double vy, double vz, boolean ground, float yaw, int food, int haste, int slot) {
 		player.reset(x, y, z, vx, vy, vz, ground, false, false);
 		player.food = food;
 		this.yaw = yaw;
-		this.haste = haste;
+		if (haste > 0) vitals.effect("minecraft:haste", haste - 1, 20_000);
+		vitals.spawn(x, y, z);
 		inventory.setSelectedSlot(slot);
 		serverSlot = slot;
 		serverX = x;
 		serverY = y;
 		serverZ = z;
+	}
+
+	SimVitals vitals() {
+		return vitals;
+	}
+
+	/** Reaparición: el servidor lo pone ahí y el cliente se entera después. */
+	void teleport(double x, double y, double z) {
+		serverX = x;
+		serverY = y;
+		serverZ = z;
+		serverGround = true;
+		teleported = tick + roundTrip + 1;
+		// La velocidad de quien está posado: con 0, el primer tick no vería el suelo.
+		down.send(tick, () -> player.reset(x, y, z, 0, -0.0784, 0, true, false, false));
+	}
+
+	void drop(String kind, int count, dev.benchclient.simgame.body.Thrown.Start start) {
+		items.add(new Item(nextItem++, kind, count, Loot.maxStack(kind), start.x(), start.y(), start.z(), start.vx(), start.vy(), start.vz(),
+			start.delay()));
+		counts.merge("tirados", count, Integer::sum);
 	}
 
 	Inventory inventory() {
@@ -156,6 +184,7 @@ final class SimGame implements Game {
 		tick = now;
 		started = null;
 		for (SimDrop drop : drops.values()) drop.age++;
+		vitals.clientTick();
 		down.deliver(tick, Runnable::run);
 		echo.receive(tick, player);
 	}
@@ -171,15 +200,21 @@ final class SimGame implements Game {
 		echo.send(tick, player.sprinting);
 		double x = player.x, y = player.y, z = player.z;
 		boolean ground = player.onGround;
+		boolean sprinting = player.sprinting;
+		vitals.clientEnd(keys.up.down || keys.back.down || keys.left.down || keys.right.down);
 		up.send(tick, () -> {
+			if (tick < teleported) return;
 			serverX = x;
 			serverY = y;
 			serverZ = z;
 			serverGround = ground;
+			vitals.moved(x, y, z, ground, sprinting);
 		});
 		// Los objetos que ya había dan su paso; lo que llega ahora del cliente suelta los suyos para el siguiente.
 		items.tick(null);
+		vitals.burnItems(items);
 		up.deliver(tick, Runnable::run);
+		vitals.serverTick(serverX, serverY, serverZ);
 		pickUp();
 		publish();
 	}
@@ -191,7 +226,7 @@ final class SimGame implements Game {
 		if (broke) reveal(pos);
 	}
 
-	private void change(BlockPos pos, BlockState state) {
+	void change(BlockPos pos, BlockState state) {
 		server.set(pos, state);
 		down.send(tick, () -> {
 			// Como el juego: lo que el cliente dio por hecho no se toca hasta que llega su confirmación.
@@ -200,7 +235,7 @@ final class SimGame implements Game {
 	}
 
 	/** El cliente da por hecho un cambio suyo, con el número de la acción que lo mandó. */
-	private void predict(BlockPos pos, BlockState state, int sequence) {
+	void predict(BlockPos pos, BlockState state, int sequence) {
 		predicted.put(pos, sequence);
 		client.set(pos, state);
 	}
@@ -218,6 +253,7 @@ final class SimGame implements Game {
 		if (state.isAir()) return;
 		ItemStack tool = inventory.getItem(slot);
 		boolean harvests = !state.requiresCorrectToolForDrops() || tool.isCorrectToolForDrops(state);
+		vitals.mined(tool, harvests, state.getDestroySpeed(server, pos), level(tool, "unbreaking"));
 		change(pos, Blocks.AIR.defaultBlockState());
 		counts.merge("rotos", 1, Integer::sum);
 		if (Ores.ore(state.typeHolder().getRegisteredName())) counts.merge("minerales", 1, Integer::sum);
@@ -287,6 +323,14 @@ final class SimGame implements Game {
 		}
 	}
 
+	/** Devuelve al montón de donde salió la unidad que el servidor no aceptó gastar. */
+	private void giveBack(int slot, String kind) {
+		ItemStack stack = inventory.getItem(slot);
+		if (stack.isEmpty()) inventory.setItem(slot, new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse(kind))));
+		else if (id(stack).equals(kind) && stack.getCount() < stack.getMaxStackSize()) stack.grow(1);
+		else give(kind, 1);
+	}
+
 	private static String id(ItemStack stack) {
 		return stack.typeHolder().getRegisteredName();
 	}
@@ -326,7 +370,7 @@ final class SimGame implements Game {
 		});
 	}
 
-	private float progress(ItemStack tool, BlockState state, BlockPos pos, boolean ground) {
+	private float progress(ItemStack tool, BlockState state, BlockPos pos, boolean ground, int haste) {
 		float hardness = state.getDestroySpeed(client, pos);
 		if (hardness < 0) return 0;
 		if (hardness == 0) return 1;
@@ -377,26 +421,25 @@ final class SimGame implements Game {
 
 	@Override
 	public void closeDeathScreen() {
-		throw missing("la muerte");
 	}
 
 	@Override
 	public int takeHurtBy() {
-		return -1;
+		return vitals.takeHurtBy();
 	}
 
 	@Override
 	public String died() {
-		return null;
+		return vitals.died();
 	}
 
 	@Override
 	public void forgetDeath() {
+		vitals.died();
 	}
 
 	@Override
 	public void holdingUse(boolean holding) {
-		throw missing("comer y beber");
 	}
 
 	@Override
@@ -404,7 +447,7 @@ final class SimGame implements Game {
 		throw missing("la mesa de trabajo");
 	}
 
-	private static UnsupportedOperationException missing(String what) {
+	static UnsupportedOperationException missing(String what) {
 		return new UnsupportedOperationException("no simulado: " + what);
 	}
 
@@ -612,7 +655,7 @@ final class SimGame implements Game {
 
 		@Override
 		public float getHealth() {
-			return 20;
+			return vitals.health();
 		}
 
 		@Override
@@ -623,12 +666,13 @@ final class SimGame implements Game {
 		@Override
 		public FoodData getFoodData() {
 			food.setFoodLevel(player.food);
+			food.setSaturation(vitals.saturation());
 			return food;
 		}
 
 		@Override
 		public MobEffectInstance getEffect(Holder<MobEffect> effect) {
-			return effect.equals(MobEffects.HASTE) && haste > 0 ? new MobEffectInstance(MobEffects.HASTE, 20_000, haste - 1) : null;
+			return vitals.effect(effect);
 		}
 
 		@Override
@@ -638,17 +682,17 @@ final class SimGame implements Game {
 
 		@Override
 		public boolean isUsingItem() {
-			return false;
+			return vitals.using();
 		}
 
 		@Override
 		public boolean isDeadOrDying() {
-			return false;
+			return vitals.health() <= 0;
 		}
 
 		@Override
 		public void respawn() {
-			throw missing("la muerte");
+			vitals.respawn();
 		}
 
 		@Override
@@ -689,7 +733,7 @@ final class SimGame implements Game {
 
 		@Override
 		public float destroyProgress(BlockState state, BlockPos pos) {
-			return progress(inventory.getItem(inventory.getSelectedSlot()), state, pos, player.onGround);
+			return progress(inventory.getItem(inventory.getSelectedSlot()), state, pos, player.onGround, vitals.haste());
 		}
 
 		@Override
@@ -747,12 +791,12 @@ final class SimGame implements Game {
 		/** Los demás workers no se simulan: no hay nadie más a la vista. */
 		@Override
 		public List<Other> players() {
-			return List.of();
+			return vitals.players();
 		}
 
 		@Override
 		public List<Seen> threats() {
-			throw missing("mobs");
+			return vitals.threats(body.position());
 		}
 
 		@Override
@@ -814,42 +858,51 @@ final class SimGame implements Game {
 
 		@Override
 		public void useItemOn(Body who, InteractionHand hand, BlockHitResult hit) {
-			ItemStack held = inventory.getItem(inventory.getSelectedSlot());
+			BlockPos against = hit.getBlockPos().immutable();
+			if (vitals.use(against, client.getBlockState(against), sequence + 1)) {
+				sequence++;
+				return;
+			}
+			int slot = inventory.getSelectedSlot();
+			ItemStack held = inventory.getItem(slot);
 			if (!(held.getItem() instanceof BlockItem item)) throw missing("usar " + id(held));
-			BlockPos pos = hit.getBlockPos().relative(hit.getDirection()).immutable();
+			BlockPos pos = against.relative(hit.getDirection()).immutable();
 			BlockState placed = item.getBlock().defaultBlockState();
-			if (!client.getBlockState(pos).canBeReplaced() || overlaps(pos, player.x, player.y, player.z)) return;
+			if (Placement.check(true, client.getBlockState(against), false, client.getBlockState(pos), pos.getX(), pos.getY(), pos.getZ(),
+				player.x, player.y + EYE, player.z, RANGE, vitals.bodies(player.x, player.y, player.z, true)) != Placement.Result.PLACED) return;
 			int number = ++sequence;
 			predict(pos, placed, number);
 			held.shrink(1);
 			up.send(tick, () -> {
-				if (server.getBlockState(pos).canBeReplaced() && !overlaps(pos, serverX, serverY, serverZ)) {
+				if (Placement.check(true, server.getBlockState(against), false, server.getBlockState(pos), pos.getX(), pos.getY(), pos.getZ(),
+					serverX, serverY + EYE, serverZ, RANGE + Placement.SERVER_MARGIN, vitals.bodies(serverX, serverY, serverZ, false))
+					== Placement.Result.PLACED) {
 					change(pos, placed);
 					counts.merge("puestos", 1, Integer::sum);
 				} else {
-					down.send(tick, () -> give(BuiltInRegistries.ITEM.getKey(item).toString(), 1));
+					counts.merge("puestas rechazadas", 1, Integer::sum);
+					down.send(tick, () -> giveBack(slot, BuiltInRegistries.ITEM.getKey(item).toString()));
 				}
 				answer(pos, number);
 			});
 		}
 
-		private boolean overlaps(BlockPos pos, double x, double y, double z) {
-			return x + Player.HALF_WIDTH > pos.getX() && x - Player.HALF_WIDTH < pos.getX() + 1 && y + Player.HEIGHT > pos.getY()
-				&& y < pos.getY() + 1 && z + Player.HALF_WIDTH > pos.getZ() && z - Player.HALF_WIDTH < pos.getZ() + 1;
-		}
-
 		@Override
 		public void useItem(Body who, InteractionHand hand) {
-			throw missing("comer y beber");
+			vitals.useItem();
 		}
 
 		@Override
 		public void releaseUsingItem(Body who) {
-			throw missing("comer y beber");
+			vitals.release();
 		}
 
 		@Override
 		public void handleContainerInput(int window, int slot, int button, ContainerInput input, Body who) {
+			if (window == 0 && input == ContainerInput.THROW && button == 1 && slot >= 9 && slot <= 44) {
+				vitals.toss(slot < 36 ? slot : slot - 36, yaw, pitch, seed);
+				return;
+			}
 			if (window != 0 || input != ContainerInput.SWAP || slot < 9 || slot > 35) throw missing("contenedores");
 			ItemStack from = inventory.getItem(slot);
 			inventory.setItem(slot, inventory.getItem(button));
@@ -887,7 +940,7 @@ final class SimGame implements Game {
 		}
 		serverBreaking = null;
 		if (!state.isAir()) {
-			float speed = progress(inventory.getItem(serverSlot), state, pos, ground);
+			float speed = progress(inventory.getItem(serverSlot), state, pos, ground, vitals.serverHaste());
 			if (speed >= 1) {
 				serverBreak(pos, serverSlot);
 			} else {
@@ -907,7 +960,7 @@ final class SimGame implements Game {
 	}
 
 	/** La confirmación: el cliente se queda con lo que el servidor tenga en esa casilla. */
-	private void answer(BlockPos pos, int number) {
+	void answer(BlockPos pos, int number) {
 		BlockState real = server.getBlockState(pos);
 		down.send(tick, () -> {
 			// Una acción posterior sobre la misma casilla sigue pendiente.

@@ -58,7 +58,6 @@ public final class Standalone {
 
 	private final Game game;
 	Standalone(Path config, Path state) {
-		game = new LiveGame(Minecraft.getInstance());
 		this.state = state;
 		WorkerFile read = null;
 		String failure = null;
@@ -70,6 +69,7 @@ public final class Standalone {
 			failure = error.getMessage();
 		}
 		file = read;
+		game = read != null && read.ownRoutes() ? new LiveGame(Minecraft.getInstance(), true) : new LiveGame(Minecraft.getInstance());
 		problem = failure;
 		if (problem != null) BenchClient.LOGGER.error("config/worker.json: {}", problem);
 	}

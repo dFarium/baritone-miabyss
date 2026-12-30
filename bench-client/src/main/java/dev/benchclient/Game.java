@@ -267,5 +267,14 @@ interface Game {
 		Object path();
 
 		List<BlockPos> positions(Object path);
+
+		/** Quién hace el camino, para los registros. */
+		default String name() {
+			return "baritone";
+		}
+
+		/** Lo que este buscador puede añadir al resultado de un viaje. */
+		default void describe(com.google.gson.JsonObject line) {
+		}
 	}
 }

@@ -504,6 +504,7 @@ public final class SectorSim {
 		for (String worker : args.length > 1 ? new String[] {args[1]} : new String[] {"W1", "W2"}) {
 			Scenario scenario = new Scenario(run, worker);
 			out.print(scenario.report());
+			out.print(TripSim.report(run, worker, scenario.roundTrip));
 			// Con otras semillas cambian los botines y su suelta: cuánto se mueve el total, y la velocidad en un hilo.
 			List<Integer> totals = new ArrayList<>();
 			long ticks = 0, loop = 0, before = System.nanoTime();
