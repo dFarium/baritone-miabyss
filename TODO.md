@@ -21,6 +21,7 @@ Actualizado el 2026-12-29. Mediciones y decisiones: [tiempos del worker](docs/re
 | 0 | Parámetros del worker desde un archivo, sin recompilar | [ ] | Pedido del usuario. Mismo archivo en el simulador y en el juego ([docs/21](docs/21-simulador.md)) |
 | 1 | Heurística por pesos, con el Haste primero ([docs/23](docs/23-heuristica.md)) | [ ] | Pedido del usuario. Picar mientras dure la poción; limpiar, recoger y depositar cuando se acabe |
 | 1 | Recogida final de objetos | [ ] | Con el simulador. Subió de 11 a 22 s por worker. Mejorar el orden, medir con 2 workers y 4 sectores |
+| 0 | Atasco al volver al carril ([detalle](docs/resultados/2026-12-30-atasco-volver-al-carril.md)) | [ ] | 119 s perdidos en una corrida: camina contra un mineral sin picar y nada lo detecta. Picar lo que estorba y límite sin avance |
 | 1 | Objetos bloqueados a fin de carril | [ ] | Hasta 5 s por objeto; un atasco de 18 s. No ir si el camino recto está bloqueado |
 | 2 | Picar al cambiar de carril | [~] | Programado, pero `mueve-carril` no bajó (4,6 → 6 s). Averiguar la causa |
 | 3 | Estación de lava con 8 workers | [ ] | `depo-lava`: hasta 103 s en un worker. Averiguar la causa |
