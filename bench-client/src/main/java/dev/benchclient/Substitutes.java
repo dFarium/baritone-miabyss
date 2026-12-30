@@ -54,7 +54,7 @@ final class Substitutes implements Game {
 
 	/** Vacía el inventario si está casi lleno: se quedan las herramientas y un montón de piedra para parchar. */
 	void empty() {
-		var slots = game.inventory().getNonEquipmentItems();
+		var slots = game.held().getNonEquipmentItems();
 		long free = slots.stream().filter(ItemStack::isEmpty).count();
 		if (free > emptyAt) return;
 		boolean keptStone = false;
@@ -65,7 +65,7 @@ final class Substitutes implements Game {
 				keptStone = true;
 				continue;
 			}
-			game.inventory().setItem(i, ItemStack.EMPTY);
+			game.held().setItem(i, ItemStack.EMPTY);
 			emptiedStacks++;
 		}
 		emptied++;

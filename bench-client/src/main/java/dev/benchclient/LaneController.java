@@ -104,6 +104,13 @@ final class LaneController implements Controller {
 	private final ItemMemory items;
 	private final Params params;
 	private final String BLOCKED_ITEM;
+	/** Lo que mira por delante en busca de bloques que corten el paso. */
+	private final double WAY_AHEAD;
+	/** Sin avanzar tanto tiempo, se cambia de plan. */
+	private final int STUCK_TICKS;
+	/** Dónde estaba la última vez que avanzó un desplazamiento, y desde cuándo; `stuckAt` es el último tick que se pidió andar. */
+	private double stuckX, stuckZ;
+	private int stuckSince, stuckAt = -10;
 	private final Area area;
 	private int slice;
 	/** −1 mientras baja a la pasada. */
@@ -190,6 +197,8 @@ final class LaneController implements Controller {
 		this.params = params;
 		items = new ItemMemory(params);
 		BLOCKED_ITEM = params.text("LaneController.BLOCKED_ITEM");
+		WAY_AHEAD = params.real("LaneController.WAY_AHEAD");
+		STUCK_TICKS = params.integer("LaneController.STUCK_TICKS");
 		GROUNDED_TICKS = params.integer("LaneController.GROUNDED_TICKS");
 		STANDOFF = params.real("LaneController.STANDOFF");
 		LOOK_BEHIND = params.integer("LaneController.LOOK_BEHIND");
@@ -1254,6 +1263,8 @@ final class LaneController implements Controller {
 			}
 		}
 		x = safeX(mc, x, z);
+		clearWay(mc, x, z);
+		stuck(mc, x, z);
 		requireFloorTowards(mc, x, z);
 		if (activity.equals("sin objetivo")) activity = "avanza";
 		if (!passed && Math.hypot(x - player.getX(), z - player.getZ()) > 1.5) Walker.sprintTowards(mc, x, z);
@@ -1371,11 +1382,71 @@ final class LaneController implements Controller {
 			mc.player().getX(), mc.player().getY(), mc.player().getZ());
 	}
 
+	/**
+	 * Pica lo del propio sector que corta el paso en línea recta: una veta puede poner mineral en un tramo ya hecho, y
+	 * andar contra él no lleva a ningún sitio. Va antes de fijar las teclas, porque apuntar mueve el giro.
+	 */
+	private void clearWay(Game mc, double x, double z) {
+		if (passed || miner.busy()) return;
+		Game.Body player = mc.player();
+		double dx = x - player.getX(), dz = z - player.getZ();
+		double length = Math.hypot(dx, dz);
+		if (length < 1e-6) return;
+		Area own = sector() == null ? area : sector();
+		double y = player.getY() + 0.01;
+		for (double walked = 0.2; walked <= Math.min(length, WAY_AHEAD); walked += 0.2) {
+			double ax = player.getX() + dx * walked / length, az = player.getZ() + dz * walked / length;
+			AABB body = new AABB(ax - 0.3, y, az - 0.3, ax + 0.3, y + 1.79, az + 0.3);
+			if (mc.level().noBlockCollision(body)) continue;
+			List<BlockPos> blocking = StreamSupport.stream(BlockPos.betweenClosed(BlockPos.containing(body.minX, body.minY, body.minZ),
+					BlockPos.containing(body.maxX, body.maxY, body.maxZ)).spliterator(), false)
+				.filter(pos -> own.contains(pos) && pos.getY() >= floor() && !empty(mc, pos)).map(BlockPos::immutable)
+				.sorted(Comparator.comparingDouble(pos -> Vec3.atCenterOf(pos).distanceToSqr(player.getEyePosition()))).toList();
+			int index = 0;
+			for (BlockPos pos : blocking) {
+				BlockHitResult hit = Miner.aim(player, pos);
+				if (hit != null) {
+					Choices.blocks("estorbo", player.getEyePosition(), blocking, index, index + 1);
+					strike(mc, hit);
+					return;
+				}
+				index++;
+			}
+			if (!blocking.isEmpty()) return;
+		}
+	}
+
+	/** Lleva `STUCK_TICKS` seguidos pidiendo andar sin moverse del sitio. Lo deja escrito y vuelve a contar. */
+	private boolean stuck(Game mc, double x, double z) {
+		Game.Body player = mc.player();
+		boolean moved = Math.hypot(player.getX() - stuckX, player.getZ() - stuckZ) > 0.3;
+		// Picar o esperar entre medias también es otra cosa.
+		if (moved || tick - stuckAt > 5 || Math.hypot(x - player.getX(), z - player.getZ()) < 0.3) {
+			stuckX = player.getX();
+			stuckZ = player.getZ();
+			stuckSince = tick;
+		}
+		stuckAt = tick;
+		if (tick - stuckSince < STUCK_TICKS) return false;
+		stuckSince = tick;
+		Decisions.end("carril", Decisions.End.ABANDONO, "sin avanzar");
+		BenchClient.LOGGER.warn("Sin avanzar {} ticks en {} {} hacia {} {} (sector {}, tramo {}, tick {})", STUCK_TICKS, player.getX(),
+			player.getZ(), x, z, slice, segment, tick);
+		return true;
+	}
+
 	/** Tras un desvío, vuelve al punto donde termina el carril. */
 	private void goBack(Game mc, LanePlan.Segment lane) {
 		double end = lane.dir() * lane.endCenter();
 		double z = lane.alongX() ? lane.axisCenter() : end;
 		double x = safeX(mc, lane.alongX() ? end : lane.axisCenter(), z);
+		clearWay(mc, x, z);
+		if (stuck(mc, x, z)) {
+			// Seguir con el tramo siguiente saca de aquí; lo que quede lo pica el repaso del sector.
+			cleaning = false;
+			next();
+			return;
+		}
 		requireFloorTowards(mc, x, z);
 		if (!passed && Math.hypot(x - mc.player().getX(), z - mc.player().getZ()) > 1.5) {
 			if (activity.equals("sin objetivo")) activity = "avanza";

@@ -52,6 +52,8 @@ public final class Params {
 		add("LaneController.WALL_RETRIES", 3, 0, 20, false, "Veces que la revisión final vuelve a la pared");
 		add("LaneController.PASSING_RAYS", 10, 1, 200, false, "Rayos para elegir bloque de paso");
 		add("LaneController.REACH_RAYS", 40, 1, 400, false, "Rayos para comprobar que un bloque se alcanza");
+		add("LaneController.WAY_AHEAD", 1.2, 0, 4, false, "Lo que mira por delante para picar lo que corta el paso; 0, no pica");
+		add("LaneController.STUCK_TICKS", 100, 20, 2400, false, "Ticks andando sin moverse antes de cambiar de plan");
 		add("WallRepair.PLACE_TICKS", 4, 1, 40, false, "Espera entre colocar y volver a mirar");
 		add("WallRepair.RETRY_TICKS", 20, 1, 200, false, "Espera antes de reintentar una colocación");
 		add("WallRepair.COLLECT_TICKS", 10, 0, 100, false, "Espera a que caiga lo que se picó en la pared");

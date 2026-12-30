@@ -12,9 +12,31 @@ Corrida `2026-12-30-03-26-21`, W1, ticks 2942 a 5321: **2.380 ticks (119 s) empu
 
 No viene de la capa `Game`: esa lógica no cambió. Es la misma familia que los objetos bloqueados a fin de carril.
 
-## Arreglo propuesto, sin hacer
+## Arreglo
 
-- Si un bloque del propio sector estorba en el camino, picarlo: es mineral que de todas formas hay que sacar.
-- Todo desplazamiento sin avance durante N ticks (parámetro) cambia de plan y deja un aviso en el registro.
+- Al volver al carril, ir a por un objeto o moverse por el sector, se pica lo del propio sector que corta el paso (parámetro `LaneController.WAY_AHEAD`, 1,2 bloques; con 0 no pica).
+- Tras 100 ticks andando sin moverse (`LaneController.STUCK_TICKS`) queda un aviso en el registro. Si volvía al carril, pasa al tramo siguiente; si iba a por un objeto, sigue valiendo su propio tope de abandono.
 
-Se programa cuando estén unidos los parámetros, que tocan el mismo archivo. Esta corrida no sirve para comparar tiempos.
+## Resultado en el simulador
+
+El atasco se reproduce en `FullSim`: 2 workers, 4 sectores de 16 × 16 × 5, 24 semillas, tope de 12.000 ticks.
+
+| | Antes | Después |
+|---|---|---|
+| Semillas clavadas para siempre | 4 | 0 |
+| Semillas que acaban con más de 6.000 ticks | 5 | 0 |
+| Ticks de las que acaban | 4.420 a 8.641 | 4.283 a 5.593 |
+| Semillas paradas por «No se pudo dejar bien la pared» | 0 | 3 |
+
+Las tres de la pared son otro fallo, sin explicar: paran en la fila de arriba (y = 44). Dos de ellas antes se clavaban y no llegaban a la pared; la semilla 9 sí terminaba.
+
+En `simSector` con la grabación `02-29-15` y 20 semillas:
+
+| Ticks del primer sector | Real | Antes, mediana y máximo | Después, mediana y máximo |
+|---|---|---|---|
+| W1 | 1.826 | 2.060 y 3.650 | 1.842 y 2.006 |
+| W2 | 1.846 | 1.868 y 2.049 | 1.867 y 2.059 |
+
+El +19,6 % de W1 que no cuadraba era este mismo atasco: con el arreglo queda en +3,6 %.
+
+**Falta:** confirmarlo en el juego.
